@@ -1,0 +1,9 @@
+pyspark==4.0.1
+pandas
+pyarrow
+requests
+minio
+matplotlib
+# notebooks
+ipykernel
+nbconvert

@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from pyspark.sql import SparkSession
+
+from project_config import (
+    DEFAULT_SPARK_DRIVER_HOST,
+    DEFAULT_SPARK_IVY_DIR,
+    DEFAULT_SPARK_MASTER,
+    DEFAULT_SPARK_PACKAGES,
+)
+
+
+def build_spark_session(
+    app_name: str,
+    endpoint: str,
+    access_key: str,
+    secret_key: str,
+    *,
+    master: str | None = None,
+    driver_host: str | None = DEFAULT_SPARK_DRIVER_HOST,
+    packages: str | None = DEFAULT_SPARK_PACKAGES,
+    extra_configs: dict[str, str] | None = None,
+) -> SparkSession:
+    """Create a SparkSession connected to the cluster and configured for MinIO (S3A)."""
+    builder = (
+        SparkSession.builder.appName(app_name)
+        .config("spark.hadoop.fs.s3a.endpoint", endpoint)
+        .config("spark.hadoop.fs.s3a.access.key", access_key)
+        .config("spark.hadoop.fs.s3a.secret.key", secret_key)
+        .config("spark.hadoop.fs.s3a.path.style.access", "true")
+        .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
+        .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
+        .config("spark.driver.bindAddress", "0.0.0.0")
+        .config("spark.jars.ivy", DEFAULT_SPARK_IVY_DIR)
+        .config("spark.shuffle.readHostLocalDisk", "false")
+    )
+    if packages:
+        builder = builder.config("spark.jars.packages", packages)
+    if driver_host:
+        builder = builder.config("spark.driver.host", driver_host)
+    for key, value in (extra_configs or {}).items():
+        builder = builder.config(key, value)
+    return builder.master(master or DEFAULT_SPARK_MASTER).getOrCreate()
