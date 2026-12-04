@@ -203,9 +203,13 @@ theo cách riêng và **thêm trường rác + sự cố** để crawler phải 
 | Sự cố giao thức | HTTP 429 + `Retry-After`, 5xx ngẫu nhiên, timeout, mất kết nối SSE, file `.tmp` đang ghi dở | G1–G4 |
 | **Đổi schema giữa chừng** | G1 lên `v3` từ `2025-01-05` (thêm `cbd_congestion_fee`, đổi tên vài trường); G4 đổi layout HTML (class CSS) ở một mốc thời gian | G1, G4 |
 | Event không liên quan | `heartbeat`, `driver_status`, `system_notice` | G3 |
+| **Sửa / huỷ sau khi công bố** | ~3% chuyến có bản sửa (giá, tip, phụ phí, `dropoff`) công bố sau 1–48 giờ ảo; ~0.5% bị huỷ (`status=voided`); mỗi lần sửa tăng `version` và `updated_at` | G1, G2 (file nộp lại) |
+| **Giới hạn thời gian lưu** | G1 chỉ trả dữ liệu `available_at` trong 72 giờ ảo gần nhất; G2 xoá file cũ hơn 7 ngày ảo; G3 chỉ replay được 1 giờ ảo theo `Last-Event-ID`. Crawler chết lâu hơn mức này là **mất dữ liệu thật** | G1, G2, G3 |
+| **Xác thực hết hạn** | G1 cấp access token (OAuth2 client credentials) sống 15 phút thật, trả 401 khi hết hạn; client secret đổi theo lịch (cho phép 2 secret song song trong thời gian chuyển giao) | G1 |
 
 Mỗi nguồn sinh kèm **đáp án (ground truth manifest)**: số chuyến thật theo giờ ảo, danh sách `trip_uid`
-bị nhân bản/làm hỏng có chủ đích, để C5 đối soát.
+bị nhân bản/làm hỏng có chủ đích, và **phiên bản cuối cùng** (`version`, `status`) của mỗi chuyến, để C5
+đối soát.
 
 ---
 
@@ -226,7 +230,8 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 **R1: Canonical schema + module làm sạch** (`src/taxi/schema.py`, `src/taxi/cleaning.py`)
 - Schema `trips_clean` cố định: tên cột snake_case, kiểu cố định (`vendor_id int`, `passenger_count int`,
   `ratecode_id int`, tiền `double`, thời gian `timestamp`), gộp `airport_fee`/`Airport_fee`, giữ
-  `cbd_congestion_fee` và `request_source` (null khi không có); thêm `trip_uid`, `source`, `ingested_at`.
+  `cbd_congestion_fee` và `request_source` (null khi không có); thêm `trip_uid`, `source`, `ingested_at`,
+  `record_version` (1 cho dữ liệu lịch sử), `record_status` (`active`/`voided`), `updated_at`.
 - Hàm đọc **một file** parquet bất kỳ trong 16 phiên bản schema và trả về đúng schema chuẩn.
 - Bảng mã: `payment_type` 0–6, `VendorID` 1–7 (3/4/5 = `UNDOCUMENTED_<n>`), `RatecodeID` 1–6, 99.
 - Cột suy diễn: `trip_duration_min`, `pickup_date`, `pickup_hour`, `day_of_week`, `year`, `month`,
@@ -255,7 +260,7 @@ với hệ thống.
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | G0 | **Lõi simulator**: `trip_uid`, đồng hồ ảo, thư viện chèn rác/sự cố, materialize dữ liệu nguồn, ground truth | R1 (interface), R5 | M | ✅ |
-| G1 | Curb REST API (JSON, cursor, API key, 429/5xx, v2 → v3) | G0 | M | ✅ |
+| G1 | Curb REST API (JSON, cursor, OAuth2 token, 429/5xx, v2 → v3, `updated_since`, truy vấn theo khoảng thời gian) | G0 | M | ✅ |
 | G2 | CMT file drop (CSV.gz mỗi 15 phút ảo, nộp lại, file `.tmp`) | G0 | M | |
 | G3 | Myle/Helix push (SSE, XML + JSON lines, heartbeat, `Last-Event-ID`) | G0 | M | |
 | G4 | TLC public portal (HTML, phân trang, quảng cáo, đổi layout) | G0 | M | |
@@ -270,6 +275,9 @@ với hệ thống.
 - Materialize một lần: 37 file parquet → kho dữ liệu riêng cho từng nguồn, sắp theo `available_at`,
   partition theo giờ ảo (để server đọc nhanh, không quét lại parquet gốc).
 - Thư viện chèn rác/sự cố (mục 3.2) cấu hình theo `simulator.yaml`, seed cố định.
+- Sinh **luồng sửa/huỷ**: với mỗi chuyến được chọn, tạo thêm các bản `version` 2, 3… có `updated_at`
+  riêng; bản sửa được công bố theo `updated_at` như một bản ghi mới.
+- Áp **giới hạn thời gian lưu** cho từng nguồn (mục 3.2): dữ liệu quá hạn không còn lấy được.
 - Ground truth manifest theo giờ ảo × nguồn.
 - Tiêu chí xong: build lại 2 lần ra kết quả giống hệt; tổng số chuyến các nguồn = 136,557,010.
 
@@ -286,13 +294,52 @@ song song. Tiêu chí xong: chạy liên tục ≥ 1 giờ thật không lỗi; 
 | C2 | Crawler file cho G2 (theo dõi listing, tải file mới, bỏ `.tmp`, xử lý file nộp lại) | C0, spec G2 | S | |
 | C3 | Crawler push cho G3 (kết nối SSE dài, reconnect với `Last-Event-ID`, lọc heartbeat) | C0, spec G3 | S | |
 | C4 | Scraper HTML cho G4 (phân trang, parse bảng, chịu được đổi layout) | C0, spec G4 | M | |
-| C5 | Đối soát: dữ liệu đã crawl + chuẩn hoá so với ground truth (thiếu/trùng/hỏng theo giờ ảo × nguồn) | S1, G0 | M | |
+| C5 | Đối soát: dữ liệu đã crawl + chuẩn hoá so với ground truth (thiếu/trùng/hỏng/sai phiên bản theo giờ ảo × nguồn) | S1, G0 | M | |
+| C6 | **Backfill / catch-up**: phát hiện khoảng trống, kéo bù song song theo khoảng thời gian trước khi nguồn hết hạn lưu | C0, C1–C3 | M | |
+| C7 | **Thu thập bản sửa/huỷ** (incremental theo `updated_since` / file nộp lại) và upsert theo `trip_uid` + `version` | C1, C2, G0 (luồng sửa) | M | |
+| C8 | **Phát hiện đổi schema lúc crawl**: kiểm payload theo contract nguồn, gắn cờ + cảnh báo khi lệch | C0, spec G1–G4 | S | |
+| C9 | **Exactly-once vào Kafka**: idempotent producer + transaction ghi payload và checkpoint cùng lúc | C0 | M | |
+| C10 | **Xác thực**: lấy/làm mới token, xoay vòng secret, không lộ secret trong log/envelope | C0, G1 | S | |
 
 **C0**: mọi crawler ghi **payload nguyên bản** lên Kafka trong envelope chung
 `{source, crawler_id, crawled_at, request{url, status, headers}, content_type, payload}`; trạng thái
 (cursor, file đã tải, `Last-Event-ID`) lưu bền (MinIO hoặc Kafka compacted topic), restart không mất/trùng;
 xuất metrics (số request, lỗi, độ trễ so với giờ ảo) vào ES `crawler-metrics`.
 Tiêu chí xong: tắt/bật crawler giữa chừng, C5 vẫn báo 0 bản ghi mất.
+
+**C6: Backfill / catch-up**
+- Metric `crawl_lag` = giờ ảo hiện tại − `available_at` mới nhất đã crawl, theo từng nguồn.
+- Khi khởi động hoặc khi phát hiện khoảng trống (so checkpoint với giờ ảo, hoặc C5 báo thiếu), crawler mở
+  **luồng catch-up** riêng: G1 truy vấn theo khoảng `from/to`, G2 duyệt lại listing, G3 reconnect với
+  `Last-Event-ID` cũ; luồng real-time vẫn chạy song song, không bị chặn.
+- Ưu tiên khoảng sắp hết hạn lưu trước; nếu đã quá hạn thì ghi nhận **mất dữ liệu có chủ đích**
+  (`crawler-gaps`) thay vì im lặng.
+- Tiêu chí xong: tắt crawler 24 giờ ảo rồi bật lại → C5 báo 0 bản ghi mất; tắt quá hạn lưu → khoảng mất
+  được báo đúng trên K4.
+
+**C7: Bản sửa/huỷ**
+- C1 poll thêm endpoint `?updated_since=<checkpoint>`; C2 nhận diện file nộp lại (cùng tên, khác
+  checksum/`revision`) và chỉ gửi các dòng thay đổi.
+- Envelope mang `record_version`; S1 map thành `record_version`, `record_status`, `updated_at` (R1).
+- Speed layer (S2) giữ phiên bản mới nhất trong watermark; bản sửa đến **sau** watermark do batch
+  recompute (B1) xử lý: B1 khử trùng theo `trip_uid` giữ `record_version` lớn nhất, bỏ chuyến `voided`
+  khỏi thống kê. Đây là minh hoạ trực tiếp vai trò "batch sửa sai cho speed" của Lambda.
+- Tiêu chí xong: sau khi B1 chạy lại, mọi chuyến trong silver có đúng phiên bản cuối theo ground truth.
+
+**C8: Phát hiện đổi schema**: mỗi nguồn có contract máy đọc được (JSON Schema cho G1/G3-JSON, XSD hoặc
+danh sách thẻ cho G3-XML, danh sách cột cho G2, selector bắt buộc cho G4) trong `docs/contracts/sources/`.
+Payload lệch contract **vẫn được ghi raw** nhưng envelope có `schema_status=drift` + mô tả khác biệt; ghi sự
+kiện vào ES `crawler-schema-events` và hiện cảnh báo trên K4. Tiêu chí: G1 lên v3 và G4 đổi layout đều
+được phát hiện trong ≤ 1 giờ ảo.
+
+**C9: Exactly-once**: Kafka producer `enable.idempotence=true` + `transactional.id` theo crawler; mỗi lô
+ghi payload vào `raw.*` và checkpoint vào topic compacted `crawler.state` trong **cùng một transaction**;
+consumer (S2, S4) đọc `isolation.level=read_committed`. Tiêu chí: kill -9 crawler ngẫu nhiên 20 lần trong
+1 giờ thật → C5 báo 0 mất, 0 trùng do crawler (trùng do nguồn vẫn còn, adapter xử lý).
+
+**C10: Xác thực**: client credentials lấy từ `.env`/Docker secret, không bao giờ commit; tự làm mới token
+trước khi hết hạn và khi gặp 401 (retry đúng một lần); hỗ trợ hai secret song song khi xoay vòng; header
+`Authorization` bị che trong envelope và log.
 
 ### 4.3 Batch layer
 
@@ -305,7 +352,8 @@ Tiêu chí xong: tắt/bật crawler giữa chừng, C5 vẫn báo 0 bản ghi m
 | B5 | Enrichment: join zone + thời tiết + ngày lễ | B1, X1 | S | |
 
 **B1**: (a) đọc từng file parquet lịch sử bằng R1; (b) đọc raw crawl đã archive (S4) qua **adapter S1** rồi
-R1; ghi `silver/trips_clean` partition `year/month`, idempotent, khử trùng theo `trip_uid`. Phần (a) làm
+R1; ghi `silver/trips_clean` partition `year/month`, idempotent, khử trùng theo `trip_uid` giữ
+`record_version` lớn nhất (C7). Phần (a) làm
 trước, không cần chờ S1; phần (b) ghép vào khi S1 xong. Tiêu chí: số dòng silver lịch sử = bronze; phần
 crawl khớp ground truth sau khử trùng.
 
@@ -388,13 +436,14 @@ batch phủ tới mốc lần recompute gần nhất, real-time phủ phần sau
 | K1 | Dashboard tổng quan (batch) | B4, X2 | M | |
 | K2 | Dashboard real-time | S2, S3, V1 | M | ✅ |
 | K3 | Dashboard ML / điều phối | A2, A3, A4 | S | |
-| K4 | Dashboard crawler / nguồn dữ liệu | C0, C5 | S | |
+| K4 | Dashboard crawler / nguồn dữ liệu | C0, C5, C6, C8 | S | |
 
 - **K1**: KPI, xu hướng tháng/năm, heatmap giờ × thứ, bản đồ zone, top route, thanh toán/tip, chất lượng
   dữ liệu.
 - **K2**: số chuyến theo zone mỗi 5 phút, cảnh báo bất thường, độ trễ pipeline.
 - **K3**: dự báo vs thực tế, zone cần điều phối, chuyến nghi gian lận.
-- **K4**: throughput từng nguồn, lỗi 429/5xx, bản ghi hỏng (DLQ), độ trễ crawl so với giờ ảo, kết quả đối
+- **K4**: throughput từng nguồn, lỗi 429/5xx/401, bản ghi hỏng (DLQ), `crawl_lag` + trạng thái catch-up
+  (C6), khoảng dữ liệu mất, cảnh báo đổi schema (C8), số bản sửa/huỷ (C7), kết quả đối
   soát C5: minh hoạ trực tiếp **velocity** và **variety**.
 
 ### 4.9 Bàn giao
@@ -454,6 +503,10 @@ flowchart LR
     C0 --> C2 & C3 & C4
     C2 & C3 & C4 --> S2
     C0 --> S4[S4 Archive raw]
+    C0 --> C9[C9 Exactly-once] & C8[C8 Schema drift] & C10[C10 Auth]
+    C1 --> C6[C6 Backfill] & C7[C7 Corrections]
+    C6 & C8 --> K4
+    C7 -.->|upsert theo version| B1
     S1 --> C5[C5 Reconciliation] --> K4[K4 Crawler dashboard]
     C0 --> K4 --> F
     S2 --> S3[S3 Anomaly]
@@ -517,6 +570,7 @@ Mẹo rút ngắn critical path:
 | Hạ tầng/DevOps | R2, R4, D1, M1, M2 | ngay |
 | Nguồn phụ | G2, G3, G4 (+ G5, G6 nếu còn thời gian) | sau G0 |
 | Crawler phụ | C2, C3, C4 | sau C0 + spec nguồn |
+| Crawler nâng cao | C9, C8, C10 (sau C0); C6, C7 (sau C1) | sau C0 / C1 |
 | Đối soát & giám sát | C5, K4, S4 | sau S1 / C0 |
 | Dữ liệu ngoài | X1, X2 | ngay |
 | Chất lượng dữ liệu | B2 | B1 có dữ liệu |
@@ -530,8 +584,8 @@ Mẹo rút ngắn critical path:
 | Giai đoạn | Mục tiêu | Critical path | Song song |
 |---|---|---|---|
 | 1. Nền tảng & hợp đồng | Schema chuẩn, dev stack, spec + fixtures các nguồn, 80% lịch sử vào bronze | R1, R2, R5, spec G1–G4 | R3, R4, X1, X2, mockup dashboard |
-| 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, B1, B3, B4 | G2–G4, C2–C4, S4, B2, A1 |
-| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, V1, K2 | S3, C5, K4, B5, A2, A3, A4, K1, K3 |
+| 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, B1, B3, B4 | G2–G4, C2–C4, C9, C10, S4, B2, A1 |
+| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, V1, K2 | S3, C5, C6, C7, C8, K4, B5, A2, A3, A4, K1, K3 |
 | 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M3, M4, M5, M6 | M7, D1 |
 | 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
 
@@ -544,8 +598,8 @@ Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev 
 | **TV1** | Batch lead | R1 → R5 → R3 → B1 → B2 → A1 → A3 → V2 → L1 | ✅ R1, R5, B1 |
 | **TV2** | Batch views, serving & dự báo | B3 → B4 → V1 → K1 → X1 → B5 → A2 → A4 → K3 | ✅ B3, B4, V1 |
 | **TV3** | Speed layer | S1 (adapter 4 nguồn) → S2 → S3 → C5 → K2 | ✅ S1, S2, K2 |
-| **TV4** | Hạ tầng & crawler | R2 → R4 → C0 → C1 → C2 → C3 → S4 → K4 → M1 → M2 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
-| **TV5** | Simulator (nguồn giả lập) | spec G1–G4 → G0 → G1 → G2 → G3 → G4 + C4 → X2 → (G5, G6) | ✅ G0, G1 |
+| **TV4** | Hạ tầng & crawler | R2 → R4 → C0 → C1 → C9 → C10 → C2 → C3 → C6 → C7 → C8 → S4 → K4 → M1 → M2 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
+| **TV5** | Simulator (nguồn giả lập) | spec + contract G1–G4 → G0 (gồm sửa/huỷ, hạn lưu) → G1 (gồm OAuth2) → G2 → G3 → G4 + C4 → X2 → (G5, G6) | ✅ G0, G1 |
 | Cả nhóm | | Review PR chéo; D3 demo; D2 báo cáo (mỗi người viết phần mình) | ✅ D3, D2 |
 
 Cặp làm việc chặt: **TV5 (nguồn) ↔ TV4 (crawler) ↔ TV3 (adapter)** cùng dựa trên spec + fixtures của
@@ -556,8 +610,8 @@ Việc từng người trong mỗi giai đoạn:
 | Giai đoạn | TV1 (batch) | TV2 (views/serving/ML) | TV3 (speed) | TV4 (hạ tầng/crawler) | TV5 (simulator) |
 |---|---|---|---|---|---|
 | 1. Nền tảng | **R1**, **R5**, R3 | thiết kế schema batch view + mapping ES | thiết kế adapter + topic + DLQ | **R2**, R4 | **spec + fixtures G1–G4** |
-| 2. Nguồn + batch | **B1** (lịch sử) | **B3**, **B4** | **S1** trên fixtures | **C0**, **C1**, C2 | **G0**, **G1**, G2 |
-| 3. Speed & ML | B2, A1, A3; B1 ghép dữ liệu crawl | **V1**, K1, X1, B5, A2, A4, K3 | **S2**, S3, C5, **K2** | C3, S4, K4, M1, M2 | G3, G4 + C4, X2, (G5, G6) |
+| 2. Nguồn + batch | **B1** (lịch sử) | **B3**, **B4** | **S1** trên fixtures | **C0**, **C1**, C9, C10, C2 | **G0**, **G1**, G2 |
+| 3. Speed & ML | B2, A1, A3; B1 ghép dữ liệu crawl | **V1**, K1, X1, B5, A2, A4, K3 | **S2**, S3, C5, **K2**; adapter cho `record_version` | C3, C6, C7, C8, S4, K4, M1, M2 | G3, G4 + C4, X2, (G5, G6) |
 | 4. Nhiều máy | M4: B1 full 80% | M4: B3/B4 full, train A2 | M5: stream trên cụm | **M3**, M6, M7 | M5: simulator đủ 20% |
 | 5. Bàn giao | báo cáo batch | báo cáo serving/ML | báo cáo stream + demo | báo cáo hạ tầng + hiệu năng | báo cáo nguồn/crawler (3V) |
 
@@ -567,7 +621,7 @@ Việc từng người trong mỗi giai đoạn:
 |---|---|---|
 | Schema `trips_clean` + chữ ký `read_trip_file()`, `clean_trips()` (R1) | TV1 | TV2, TV3, TV5 |
 | Tên biến `.env`, bucket/prefix MinIO, port dịch vụ (R2) | TV4 | tất cả |
-| **Spec + payload mẫu từng nguồn G1–G4** | TV5 | TV4 (crawler), TV3 (adapter) |
+| **Spec + payload mẫu + contract máy đọc được từng nguồn G1–G4** | TV5 | TV4 (crawler, C8), TV3 (adapter) |
 | **Envelope raw trên Kafka + tên topic `raw.*` + DLQ** (C0) | TV4 | TV3, TV1 (archive → batch) |
 | Schema các batch view `gold/*` (B3) | TV2 | TV1, TV3 (baseline S3) |
 | Tên index + mapping Elasticsearch (V1) | TV2 | TV3, TV4 (crawler metrics), TV5 |
@@ -583,9 +637,9 @@ Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.examp
 |---|---|
 | N1 | **Tái lập**: toàn bộ chạy được từ repo sạch với `.env` + Docker Compose; không hard-code IP/đường dẫn |
 | N2 | **Không phụ thuộc môi trường**: cùng một code chạy dev 1 máy và cụm nhiều máy, chỉ khác `.env` + compose file (mục 3.1) |
-| N3 | **Idempotent**: chạy lại batch không nhân đôi dữ liệu; streaming và crawler có checkpoint, restart không mất/trùng |
+| N3 | **Idempotent / exactly-once**: chạy lại batch không nhân đôi dữ liệu; streaming có checkpoint; crawler ghi Kafka exactly-once (C9) và tự kéo bù khi bị gián đoạn (C6) |
 | N4 | **Nhất quán batch/stream**: cùng dữ liệu đầu vào → cùng số liệu aggregate (test so sánh) |
-| N5 | **Đúng dữ liệu crawl**: sau chuẩn hoá + khử trùng, dữ liệu crawl khớp ground truth (C5); mọi bản ghi bị loại đều nằm trong DLQ kèm lý do |
+| N5 | **Đúng dữ liệu crawl**: sau chuẩn hoá + khử trùng, dữ liệu crawl khớp ground truth kể cả phiên bản cuối của chuyến bị sửa/huỷ (C5, C7); mọi bản ghi bị loại đều nằm trong DLQ kèm lý do; mất dữ liệu do quá hạn lưu phải được báo, không im lặng |
 | N6 | **Simulator tái lập**: cùng seed + cùng cấu hình → cùng payload, cùng rác, cùng sự cố |
 | N7 | **Hiệu năng**: trên dev, job chạy xong trên dữ liệu mẫu trong vài phút; trên cụm, B1 full 80% hoàn thành trong một lần chạy, stream end-to-end < 30 s ở `SIM_SPEEDUP` mặc định |
 | N8 | **Kiểm thử**: unit test cho R1 (mọi phiên bản schema, mọi cờ DQ) và S1 (fixtures mọi nguồn, mọi loại rác); test tích hợp nhỏ cho G→C→S2; CI chạy `ruff` + `pytest` |
