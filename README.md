@@ -15,6 +15,7 @@ cp .env.example .env   # then edit hosts and credentials
 ```
 
 Full setup, pipeline and notebook order: [`docs/README.md`](docs/README.md).
+Project requirements and feature roadmap: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
 
 ## Layout
 
