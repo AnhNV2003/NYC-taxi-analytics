@@ -130,6 +130,10 @@ flowchart LR
     GOLD --> ES
     SSS --> ES
     SILVER --> SQL
+    ORCH{{Orchestrator<br/>batch recompute + cutoff}} -.->|lịch chạy| BATCH
+    ORCH -.->|đổi alias + dọn real-time| ES
+    ES --> API[Query API<br/>ghép batch + real-time]
+    ML -.->|sai số cao → retrain| ORCH
     GOLD --> ML --> ES
     ES --> KIB
     KIB -.->|decision feedback:<br/>điều phối theo dự báo| ML
@@ -145,7 +149,10 @@ Quyết định thiết kế:
 | Velocity | Đồng hồ ảo `SIM_START=2023-09-01`, `SIM_SPEEDUP` (mặc định 60: 1 giờ dữ liệu = 1 phút thật, ≈ 84 chuyến/giây tổng). Nguồn chỉ "công bố" bản ghi có `available_at ≤ giờ ảo hiện tại` |
 | Event time | `tpep_pickup_datetime` là event time; `available_at` (thời điểm nguồn công bố) tạo độ trễ thực tế; streaming có watermark cho dữ liệu đến muộn |
 | Kafka | Mỗi nguồn một topic raw (`raw.curb.api`, `raw.cmt.files`, `raw.mh.push`, `raw.portal.html`) chứa **payload nguyên bản** bọc trong envelope chung; chuẩn hoá ở speed layer bằng adapter theo nguồn |
-| Serving | Elasticsearch: index `batch-*`, `realtime-*`, `ml-*`, `crawler-*`; alias chung để Kibana truy vấn liền mạch qua mốc batch/speed |
+| Master dataset | `bronze/` **bất biến, chỉ ghi thêm**: không sửa/xoá; bản sửa đi vào như phiên bản mới. Batch layer luôn tính lại được toàn bộ từ bronze (O1) |
+| Batch recompute | Orchestrator chạy định kỳ theo giờ ảo (mặc định mỗi ngày ảo): B1 → B3 → B4 → đánh giá ML; mỗi lần chạy có `run_id` và `batch_cutoff` (O2) |
+| Serving | Elasticsearch: index `batch-*`, `realtime-*`, `ml-*`, `crawler-*`. Batch view ghi vào index mới mỗi lần chạy rồi đổi alias nguyên khối (O3). Alias hợp nhất có **filter theo `batch_cutoff`**: batch phủ `< cutoff`, real-time phủ `≥ cutoff`, không đếm trùng (O4) |
+| Query | Query API ghép batch + real-time theo cutoff; Spark SQL cho truy vấn ad-hoc (O5, V2) |
 
 ### 3.1 Hai môi trường: dev trên 1 máy, triển khai cuối trên nhiều máy
 
@@ -399,7 +406,68 @@ chuyến bất thường theo luật.
 | V2 | Spark SQL / notebook truy vấn ad-hoc trên silver/gold | B1 | S | |
 
 **V1**: mapping cố định, alias `zone-demand` trỏ cả `batch-zone_hourly_demand` lẫn `realtime-zone-demand`;
-batch phủ tới mốc lần recompute gần nhất, real-time phủ phần sau mốc đó.
+batch phủ tới mốc lần recompute gần nhất, real-time phủ phần sau mốc đó. Cơ chế cụ thể ở O3/O4.
+
+### 4.5.1 Điều phối Lambda (orchestration)
+
+Phần làm cho batch layer và speed layer **phối hợp đúng kiểu Lambda**: batch tính lại định kỳ, speed chỉ
+bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình được cập nhật theo dữ liệu mới.
+
+| ID | Feature | Phụ thuộc | Cỡ | CP |
+|---|---|---|---|---|
+| O1 | Master dataset bất biến (bronze append-only + kiểm tra) | R3, S4 | S | |
+| O2 | **Orchestrator batch recompute** theo lịch giờ ảo, theo dõi từng lần chạy | B4 | M | ✅ |
+| O3 | **Đổi batch view nguyên khối** (index theo phiên bản + đổi alias) | B4 | S | ✅ |
+| O4 | **Bàn giao batch/speed tại `batch_cutoff`** (alias có filter + dọn real-time cũ) | O2, O3, V1, S2 | M | ✅ |
+| O5 | **Query API hợp nhất** batch + real-time | O4 | M | ✅ |
+| O6 | Feedback loop ML: đánh giá sau mỗi recompute, theo dõi sai số real-time, retrain khi vượt ngưỡng | A2, O2, S2 | M | |
+| O7 | Test end-to-end kiến trúc Lambda (`make test-lambda`) | O4, C7 | M | |
+
+**O1: Master dataset bất biến**
+- Layout `bronze/historical/year=/month=/` (80% lịch sử) và `bronze/crawl/<source>/ingest_date=/` (S4).
+- Job chỉ ghi thêm vào bronze, tên file có `run_id`; bật **versioning** trên bucket MinIO để lỡ ghi đè vẫn
+  khôi phục được; credential của batch/stream job chỉ có quyền ghi bronze, không có quyền xoá.
+- Tiêu chí xong: test kiểm tra không job nào ghi đè hay xoá object trong `bronze/`.
+
+**O2: Orchestrator batch recompute** (`src/orchestrator/`)
+- Service nhẹ (Python + APScheduler, chạy trong container) đọc đồng hồ ảo, mặc định mỗi **1 ngày ảo** chạy
+  chuỗi `spark-submit`: B1 → B3 → O3 → O4 → O6 (đánh giá). Lỗi bước nào thì dừng chuỗi, giữ nguyên view cũ.
+  (Airflow là lựa chọn thay thế nếu RAM cho phép; interface các job không đổi.)
+- `batch_cutoff` = giờ ảo lúc bắt đầu chạy − biên trễ (`BATCH_LATENESS`, mặc định 6 giờ ảo); B1 chỉ lấy
+  bản ghi có event time `< batch_cutoff`.
+- Mỗi lần chạy ghi ES `batch-runs` (`run_id`, `batch_cutoff`, thời lượng từng bước, số dòng, trạng thái);
+  có lệnh chạy tay (`make recompute`) cho demo.
+- Tiêu chí xong: chạy liên tục ≥ 3 chu kỳ trên dữ liệu mẫu; một bước lỗi thì dashboard vẫn đọc view cũ.
+
+**O3: Đổi batch view nguyên khối**: B4 ghi vào index mới `batch-<view>-r<run_id>`; khi ghi xong và kiểm
+đếm khớp với `gold/` mới đổi alias `batch-<view>` sang index mới trong **một** lệnh `_aliases`; giữ 2 phiên
+bản gần nhất để rollback, xoá bản cũ hơn. Dashboard không bao giờ thấy view đang ghi dở.
+
+**O4: Bàn giao batch/speed tại cutoff**
+- Index ES `lambda-state`: một document cho mỗi view (`batch_cutoff`, `run_id`, index batch đang dùng).
+- Alias hợp nhất (ví dụ `zone-demand`) gồm index batch với **filter `window_start < batch_cutoff`** và index
+  real-time với **filter `window_start >= batch_cutoff`**. O2 cập nhật cả hai filter + `lambda-state` trong
+  cùng một lệnh `_aliases`, nên không có lúc nào bị đếm trùng hoặc hụt.
+- Sau khi đổi alias, dọn real-time view cũ: `delete_by_query` các cửa sổ `< batch_cutoff − giữ lại`
+  (`REALTIME_RETENTION`, để còn so sánh batch vs stream cho N4).
+- Tiêu chí xong: tổng số chuyến qua alias theo từng giờ = ground truth (sau khử trùng/phiên bản cuối) ở cả
+  hai phía của mốc cutoff, trước và sau mỗi lần recompute.
+
+**O5: Query API hợp nhất** (`src/serving/api.py`, FastAPI): `GET /demand?zone=&from=&to=&grain=`,
+`GET /kpi?from=&to=`, `GET /forecast?zone=&horizon=`, `GET /lambda/state`. API đọc `lambda-state`, lấy phần
+`< cutoff` từ batch và `≥ cutoff` từ real-time, trả kèm `served_from` cho từng khoảng. Đây là thành phần
+"query" trong sơ đồ đề bài, dùng được cho ứng dụng điều phối ngoài Kibana.
+
+**O6: Feedback loop ML**
+- Sau mỗi recompute: đánh giá mô hình A2 trên dữ liệu mới nhất của batch, ghi `ml-eval`.
+- Liên tục: speed layer so sánh số chuyến thực tế với dự báo theo zone × giờ → `ml-forecast-error`.
+- Sai số (MAE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3 và đánh dấu để O2 **train lại** ở lần chạy
+  kế tiếp. Mô hình lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ dùng phiên bản mới nếu tốt hơn.
+
+**O7: Test end-to-end Lambda** (chạy trên dev stack + dữ liệu mẫu, không đưa vào CI vì nặng): chạy simulator
++ crawler + S2 trong N giờ ảo, gọi recompute, rồi kiểm tra (a) tổng qua alias/API khớp ground truth quanh mốc
+cutoff; (b) bản sửa đến muộn (C7) được batch sửa đúng; (c) real-time cũ đã được dọn; (d) recompute lỗi giữa
+chừng không làm hỏng view đang phục vụ. Chạy lại trên cụm ở M6.
 
 ### 4.6 Analytics & ML
 
@@ -408,7 +476,7 @@ batch phủ tới mốc lần recompute gần nhất, real-time phủ phần sau
 | A1 | Phân tích thống kê & xu hướng (bài toán 2.1) | B3 | M | |
 | A2 | Dự báo nhu cầu theo zone × giờ (bài toán 2.3) | B3, B5 | L | ✅* |
 | A3 | Phát hiện chuyến gian lận / lỗi đồng hồ (bài toán 2.4) | B1 | M | |
-| A4 | Feedback loop: dự báo → ES → dashboard điều phối | A2, V1 | S | ✅* |
+| A4 | Feedback loop: dự báo → ES → dashboard điều phối | A2, V1, O5 | S | ✅* |
 
 \* thuộc critical path của **phần ML**, chạy song song với chuỗi streaming (mục 5).
 
@@ -462,11 +530,13 @@ Chỉ bắt đầu sau **feature freeze**: mọi feature chạy đúng trên 1 m
 |---|---|---|---|---|
 | M1 | Kiểm kê máy + mạng: danh sách máy, IP Tailscale, phân vai trò, mở port, đồng bộ giờ | — (làm sớm) | S | |
 | M2 | Compose + `.env` cho từng vai trò máy: Kafka 3 broker, ES cluster, MinIO distributed, Spark workers, simulator, crawlers | R2 (làm sớm) | M | |
-| M3 | Dựng cụm thật | F, M1, M2 | M | ✅ |
+| M3 | Dựng cụm thật (bằng M9) | F, M1, M2, M9 | M | ✅ |
 | M4 | Batch đủ dữ liệu: nạp 80% lịch sử (552M chuyến), B1 → B4, train A2 | M3 | M | ✅ |
 | M5 | Stream trên cụm: simulator đủ 20% + crawler + S2/S3 trên Spark cluster | M3 | S | ✅ |
-| M6 | Tuning + đo đạc: thời gian batch, độ trễ stream, throughput crawler, `SIM_SPEEDUP` tối đa | M4, M5 | M | ✅ |
+| M6 | Tuning + đo đạc: thời gian batch recompute, độ trễ stream, throughput crawler, `SIM_SPEEDUP` tối đa; chạy lại O7 trên cụm | M4, M5 | M | ✅ |
 | M7 | Kịch bản chịu lỗi cho demo: tắt 1 broker / 1 worker / 1 node ES / 1 crawler mà không mất dữ liệu | M5 | S | |
+| M8 | *(nếu giảng viên yêu cầu)* Phương án HDFS: compose namenode + datanode; data lake chọn qua `DATA_LAKE_URI` (`s3a://…` hoặc `hdfs://…`), chạy B1 trên HDFS để chứng minh | M2 | M | |
+| M9 | Cài đặt một lệnh + kiểm tra sau cài: `scripts/deploy.sh <vai-trò>` (hoặc Ansible) cho từng máy; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, MinIO đủ node, Spark workers, đồng hồ simulator, crawler `/health`, `lambda-state` | M2 | M | |
 
 ### 4.11 Dọn code legacy (không chặn việc khác)
 
@@ -490,10 +560,18 @@ flowchart LR
     R5 --> B1[B1 Bronze→Silver]:::cp
     R3[R3 Bronze 80%] --> B1
     S1 -.->|phần crawl| B1
-    B1 --> B3[B3 Batch views]:::cp --> B4[B4 Views→ES]:::cp --> V1[V1 Serving alias]:::cp
+    B1 --> B3[B3 Batch views]:::cp --> B4[B4 Views→ES]:::cp --> O3[O3 View swap]:::cp --> O2[O2 Orchestrator]:::cp --> V1[V1 Serving alias]:::cp
+    V1 --> O4[O4 Cutoff handoff]:::cp --> O5[O5 Query API]:::cp
+    O4 --> O7[O7 Lambda E2E test] --> F
+    R3 & S4 --> O1[O1 Immutable bronze]
+    O2 & A2 --> O6[O6 ML feedback] --> K3
+    O5 --> A4
+    M2 --> M9[M9 Deploy + healthcheck] --> M3
+    M2 --> M8[M8 HDFS option]
     S2 --> V1
+    S2 --> O4
     R2 --> B4
-    V1 --> K2[K2 Real-time dashboard]:::cp --> F{{Feature freeze<br/>chạy đúng trên 1 máy}}:::cp
+    O5 --> K2[K2 Real-time dashboard]:::cp --> F{{Feature freeze<br/>chạy đúng trên 1 máy}}:::cp
     F --> M3[M3 Dựng cụm]:::cp --> M4[M4 Full batch]:::cp --> M6[M6 Tuning + đo đạc]:::cp
     M3 --> M5[M5 Stream trên cụm]:::cp --> M6
     M6 --> D3[D3 Demo]:::cp --> D2[D2 Report]:::cp
@@ -534,13 +612,14 @@ flowchart LR
 
 ### 5.2 Critical path: làm nhanh nhất có thể
 
-Ba chuỗi tuần tự hội tụ tại **S2/V1** → dashboard real-time → *feature freeze* → triển khai nhiều máy → demo:
+Các chuỗi tuần tự hội tụ tại **S2/V1** → bàn giao batch/speed (O4) → query API → dashboard real-time →
+*feature freeze* → triển khai nhiều máy → demo:
 
 ```
 Chuỗi nguồn  :  R1 ─► R5 ─► G0 ─► G1 ─┐
 Chuỗi crawler:  R2 ─► C0 ─────────────┼─► C1 ─┐
 Chuỗi adapter:  R1 ─► S1 ─────────────────────┼─► S2 ─┐
-Chuỗi batch  :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ───────────┴─► V1 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
+Chuỗi batch  :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ─► O3 ─► O2 ┴─► V1 ─► O4 ─► O5 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
 ```
 
 | Thứ tự | Việc | Vì sao phải nhanh |
@@ -552,7 +631,7 @@ Chuỗi batch  :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ──────�
 | 4 | **G1 + C0 → C1** | Nguồn lớn nhất (78% chuyến); đủ để chạy speed layer end-to-end |
 | 5 | **B1 (phần lịch sử) → B3 → B4** | Job nặng nhất; nguồn của dashboard, baseline anomaly, ML |
 | 6 | **S1 → S2** | Phần khó nhất (nhiều format, watermark, dedupe, checkpoint) |
-| 7 | **V1 → K2** | Ghép hai layer: phần chứng minh "Lambda" |
+| 7 | **O3 → O2 → V1 → O4 → O5 → K2** | Ghép hai layer đúng nghĩa Lambda: recompute định kỳ, bàn giao tại cutoff, không trùng/hụt |
 | 8 | **M3 → M4/M5 → M6 → D3** | Chạy thật trên nhiều máy; số liệu hiệu năng cho báo cáo |
 
 Mẹo rút ngắn critical path:
@@ -577,6 +656,8 @@ Mẹo rút ngắn critical path:
 | Phân tích | A1, V2, A3 | B3 / B1 có dữ liệu |
 | ML | B5 → A2 → A4 | B1 + X1; A2 cần B3 |
 | Dashboard | Mockup K1–K4 | ngay (dữ liệu mẫu) |
+| Điều phối Lambda | O1 (sau R3/S4), O6 (sau A2 + O2), O7 (sau O4) | |
+| Triển khai | M8, M9 | sau M2 |
 | Dọn dẹp | L1 | sau B1 |
 
 ### 5.4 Lộ trình theo giai đoạn
@@ -585,8 +666,8 @@ Mẹo rút ngắn critical path:
 |---|---|---|---|
 | 1. Nền tảng & hợp đồng | Schema chuẩn, dev stack, spec + fixtures các nguồn, 80% lịch sử vào bronze | R1, R2, R5, spec G1–G4 | R3, R4, X1, X2, mockup dashboard |
 | 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, B1, B3, B4 | G2–G4, C2–C4, C9, C10, S4, B2, A1 |
-| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, V1, K2 | S3, C5, C6, C7, C8, K4, B5, A2, A3, A4, K1, K3 |
-| 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M3, M4, M5, M6 | M7, D1 |
+| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, O3, O2, V1, O4, O5, K2 | S3, C5, C6, C7, C8, K4, O1, O6, O7, B5, A2, A3, A4, K1, K3 |
+| 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M9, M3, M4, M5, M6 | M7, M8, D1 |
 | 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
 
 Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev stack R2 + dữ liệu mẫu R5).
@@ -595,11 +676,11 @@ Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev 
 
 | Người | Vai trò | Việc (theo thứ tự) | Critical path |
 |---|---|---|---|
-| **TV1** | Batch lead | R1 → R5 → R3 → B1 → B2 → A1 → A3 → V2 → L1 | ✅ R1, R5, B1 |
-| **TV2** | Batch views, serving & dự báo | B3 → B4 → V1 → K1 → X1 → B5 → A2 → A4 → K3 | ✅ B3, B4, V1 |
-| **TV3** | Speed layer | S1 (adapter 4 nguồn) → S2 → S3 → C5 → K2 | ✅ S1, S2, K2 |
-| **TV4** | Hạ tầng & crawler | R2 → R4 → C0 → C1 → C9 → C10 → C2 → C3 → C6 → C7 → C8 → S4 → K4 → M1 → M2 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
-| **TV5** | Simulator (nguồn giả lập) | spec + contract G1–G4 → G0 (gồm sửa/huỷ, hạn lưu) → G1 (gồm OAuth2) → G2 → G3 → G4 + C4 → X2 → (G5, G6) | ✅ G0, G1 |
+| **TV1** | Batch lead | R1 → R5 → R3 → B1 → O1 → O2 → B2 → A1 → A3 → O6 → V2 → L1 | ✅ R1, R5, B1, O2 |
+| **TV2** | Batch views, serving & dự báo | B3 → B4 → O3 → V1 → O4 → O5 → K1 → B5 → A2 → A4 → K3 | ✅ B3, B4, O3, V1, O4, O5 |
+| **TV3** | Speed layer | S1 (adapter 4 nguồn) → S2 → S3 → C5 → K2 → O7 | ✅ S1, S2, K2 |
+| **TV4** | Hạ tầng & crawler | R2 → R4 → C0 → C1 → C9 → C10 → C2 → C3 → C6 → C7 → C8 → S4 → K4 → M1 → M2 → M9 → M8 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
+| **TV5** | Simulator (nguồn giả lập) | spec + contract G1–G4 → G0 (gồm sửa/huỷ, hạn lưu) → G1 (gồm OAuth2) → G2 → G3 → G4 + C4 → X1 → X2 → (G5, G6) | ✅ G0, G1 |
 | Cả nhóm | | Review PR chéo; D3 demo; D2 báo cáo (mỗi người viết phần mình) | ✅ D3, D2 |
 
 Cặp làm việc chặt: **TV5 (nguồn) ↔ TV4 (crawler) ↔ TV3 (adapter)** cùng dựa trên spec + fixtures của
@@ -610,9 +691,9 @@ Việc từng người trong mỗi giai đoạn:
 | Giai đoạn | TV1 (batch) | TV2 (views/serving/ML) | TV3 (speed) | TV4 (hạ tầng/crawler) | TV5 (simulator) |
 |---|---|---|---|---|---|
 | 1. Nền tảng | **R1**, **R5**, R3 | thiết kế schema batch view + mapping ES | thiết kế adapter + topic + DLQ | **R2**, R4 | **spec + fixtures G1–G4** |
-| 2. Nguồn + batch | **B1** (lịch sử) | **B3**, **B4** | **S1** trên fixtures | **C0**, **C1**, C9, C10, C2 | **G0**, **G1**, G2 |
-| 3. Speed & ML | B2, A1, A3; B1 ghép dữ liệu crawl | **V1**, K1, X1, B5, A2, A4, K3 | **S2**, S3, C5, **K2**; adapter cho `record_version` | C3, C6, C7, C8, S4, K4, M1, M2 | G3, G4 + C4, X2, (G5, G6) |
-| 4. Nhiều máy | M4: B1 full 80% | M4: B3/B4 full, train A2 | M5: stream trên cụm | **M3**, M6, M7 | M5: simulator đủ 20% |
+| 2. Nguồn + batch | **B1** (lịch sử), O1 | **B3**, **B4**, **O3** | **S1** trên fixtures | **C0**, **C1**, C9, C10, C2 | **G0**, **G1**, G2 |
+| 3. Speed & ML | **O2**, B2, A1, A3, O6; B1 ghép dữ liệu crawl | **V1**, **O4**, **O5**, K1, B5, A2, A4, K3 | **S2**, S3, C5, **K2**, O7; adapter cho `record_version` | C3, C6, C7, C8, S4, K4, M1, M2, M9 | G3, G4 + C4, X1, X2, (G5, G6) |
+| 4. Nhiều máy | M4: B1 full 80% | M4: B3/B4 full, train A2 | M5: stream trên cụm | **M3**, M6, M7, M8 | M5: simulator đủ 20% |
 | 5. Bàn giao | báo cáo batch | báo cáo serving/ML | báo cáo stream + demo | báo cáo hạ tầng + hiệu năng | báo cáo nguồn/crawler (3V) |
 
 "Hợp đồng" chốt trong **1–2 ngày đầu**, để 5 người code song song mà không chờ nhau:
@@ -625,6 +706,7 @@ Việc từng người trong mỗi giai đoạn:
 | **Envelope raw trên Kafka + tên topic `raw.*` + DLQ** (C0) | TV4 | TV3, TV1 (archive → batch) |
 | Schema các batch view `gold/*` (B3) | TV2 | TV1, TV3 (baseline S3) |
 | Tên index + mapping Elasticsearch (V1) | TV2 | TV3, TV4 (crawler metrics), TV5 |
+| Quy ước `batch_cutoff`, `lambda-state`, alias có filter, khoá cửa sổ real-time (O4) | TV2 | TV1 (O2), TV3 (S2) |
 
 Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.example`, `docs/contracts/*.md`,
 `tests/fixtures/sources/*`), merge vào `main` trước khi ai đó code dựa trên nó.
@@ -638,7 +720,8 @@ Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.examp
 | N1 | **Tái lập**: toàn bộ chạy được từ repo sạch với `.env` + Docker Compose; không hard-code IP/đường dẫn |
 | N2 | **Không phụ thuộc môi trường**: cùng một code chạy dev 1 máy và cụm nhiều máy, chỉ khác `.env` + compose file (mục 3.1) |
 | N3 | **Idempotent / exactly-once**: chạy lại batch không nhân đôi dữ liệu; streaming có checkpoint; crawler ghi Kafka exactly-once (C9) và tự kéo bù khi bị gián đoạn (C6) |
-| N4 | **Nhất quán batch/stream**: cùng dữ liệu đầu vào → cùng số liệu aggregate (test so sánh) |
+| N4 | **Nhất quán batch/stream**: cùng dữ liệu đầu vào → cùng số liệu aggregate (test so sánh); truy vấn qua alias/API không đếm trùng, không hụt quanh `batch_cutoff` (O7) |
+| N4b | **Phục vụ không gián đoạn**: recompute đang chạy hoặc bị lỗi không làm dashboard/API mất dữ liệu (O3) |
 | N5 | **Đúng dữ liệu crawl**: sau chuẩn hoá + khử trùng, dữ liệu crawl khớp ground truth kể cả phiên bản cuối của chuyến bị sửa/huỷ (C5, C7); mọi bản ghi bị loại đều nằm trong DLQ kèm lý do; mất dữ liệu do quá hạn lưu phải được báo, không im lặng |
 | N6 | **Simulator tái lập**: cùng seed + cùng cấu hình → cùng payload, cùng rác, cùng sự cố |
 | N7 | **Hiệu năng**: trên dev, job chạy xong trên dữ liệu mẫu trong vài phút; trên cụm, B1 full 80% hoàn thành trong một lần chạy, stream end-to-end < 30 s ở `SIM_SPEEDUP` mặc định |
@@ -654,7 +737,8 @@ Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.examp
    không?
 2. Deadline, tiêu chí chấm, hình thức báo cáo: chưa có trong PDF, có thể nằm trong
    `Project-registration.xlsx` (nhóm đã chốt 5 thành viên).
-3. Có bắt buộc HDFS/Hadoop như sơ đồ đề bài không, hay MinIO (S3) được chấp nhận thay thế?
+3. Có bắt buộc HDFS/Hadoop như sơ đồ đề bài không, hay MinIO (S3) được chấp nhận thay thế? (Nếu bắt buộc:
+   làm M8.)
 4. Có cần thêm MongoDB, hay Elasticsearch đủ cho serving layer?
 5. `SIM_SPEEDUP` và mốc bắt đầu simulator khi demo (chạy hết 37 tháng ở tốc độ 60× mất khoảng 19 ngày
    thật, nên demo sẽ bắt đầu ở một mốc gần cuối hoặc tăng tốc).
