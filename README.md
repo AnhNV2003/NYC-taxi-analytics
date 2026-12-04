@@ -16,6 +16,7 @@ cp .env.example .env   # then edit hosts and credentials
 
 Full setup, pipeline and notebook order: [`docs/README.md`](docs/README.md).
 Project requirements and feature roadmap: [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md).
+Data exploration findings (EDA v1): [`docs/DATA_INSIGHTS.md`](docs/DATA_INSIGHTS.md).
 
 ## Layout
 

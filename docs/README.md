@@ -136,6 +136,7 @@ Hoặc các shell script (`run_benchmark.sh`, ...) đã tự detect và set.
 ## Tài Liệu Chính
 
 - `REQUIREMENTS.md`: **requirements của final project** (Lambda architecture), thứ tự và phụ thuộc giữa các feature.
+- `DATA_INSIGHTS.md`: kết quả khám phá dữ liệu (EDA v1) và hệ quả cho làm sạch, ML, dashboard.
 - `PROJECT_BRIEF.md`: đề bài gốc của project legacy (query optimization).
 - `SPARK_SETUP.md`: kiến trúc Spark + MinIO.
 - `DATA_DICTIONARY.md`: schema `trips_clean`.
