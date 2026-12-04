@@ -50,7 +50,14 @@ Chất lượng dữ liệu (quét toàn bộ 689M dòng):
 | Thời lượng = 0 | 1,462,026 | 0.21% |
 | Dropoff trước pickup | 83,447 | 0.01% |
 | Pickup nằm ngoài tháng của file | 19,520 | ~0% |
-| Giá trị cực đoan | pickup năm 2001 và 2098, `trip_distance` 19 triệu dặm, `fare_amount` −133 triệu | |
+| Giá trị cực đoan | pickup năm 2001 và 2098, `trip_distance` 19 triệu dặm, `fare_amount` −133 triệu, `tip_amount` +133 triệu | |
+| Dòng trùng chính xác (cùng hãng, giờ đón/trả, zone, quãng đường, tiền) | 124,491 | 0.02% |
+| Dòng tiền âm có dòng dương khớp (cặp huỷ/hoàn tiền) | 2,497,015 / 4,967,499 dòng âm | 50% số dòng âm |
+| Helix (VendorID 7): dropoff = pickup | 951,144 | 100% dòng của hãng |
+| `payment_type = 0` theo năm | 2024: 9.9%, 2025: 23.8%, 2026: 26.5% | |
+| Tip tiền mặt không được ghi (`payment_type = 2`, tip = 0) | 99.99% chuyến tiền mặt | |
+
+Chi tiết khảo sát và hệ quả: `docs/DATA_INSIGHTS.md` (EDA v1).
 
 Mã chưa có trong code hiện tại: `payment_type = 0` (Flex Fare), `VendorID` 3/4/5 (không có trong data
 dictionary), 6 (Myle), 7 (Helix); `request_source` (HV0003, HV0005, A, CC, EH…) chưa có tài liệu.
@@ -229,7 +236,7 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
-| R1 | **Canonical schema + module làm sạch dùng chung** | — | M | ✅ |
+| R1 | **Canonical schema + khung làm sạch dùng chung** (quy tắc cụ thể: nhóm DC) | — | M | ✅ |
 | R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (MinIO, Kafka, Elasticsearch, Kibana, Airflow) + `.env.dev` | — | M | ✅ |
 | R3 | Nạp **80% lịch sử** (2016-01 → 2023-08) vào MinIO bronze | dữ liệu đã tải | S | |
 | R4 | CI: GitHub Actions chạy `ruff` + `pytest`, đặt làm required check của `main` | — | S | |
@@ -244,9 +251,8 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 - Bảng mã: `payment_type` 0–6, `VendorID` 1–7 (3/4/5 = `UNDOCUMENTED_<n>`), `RatecodeID` 1–6, 99.
 - Cột suy diễn: `trip_duration_min`, `pickup_date`, `pickup_hour`, `day_of_week`, `year`, `month`,
   `avg_speed_mph`.
-- `dq_flags` theo bảng chất lượng mục 2: `missing_meter_data`, `non_positive_distance`, `negative_amount`,
-  `zero_passengers`, `unknown_zone`, `bad_duration`, `out_of_period`, `outlier_value`. Cột `is_valid` =
-  không có cờ nào trong nhóm "loại khỏi thống kê".
+- Khung làm sạch `clean_trips(df, rules)`: áp rulebook (DC1) và sinh `dq_flags`, các cột `is_valid_*`.
+  Danh sách cờ và ngưỡng cụ thể do nhóm DC định nghĩa dựa trên EDA (mục 4.0.2).
 - **Hàm thuần trên DataFrame**, dùng được cho batch (`spark.read`) lẫn streaming (`readStream`).
 - Tiêu chí xong: unit test cho từng phiên bản schema và từng cờ.
 
@@ -259,6 +265,194 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 
 **R5: Dữ liệu mẫu**: script tạo `dataset/sample/`: lịch sử 3 tháng (2023-06 → 2023-08), giả lập 1 tuần
 (2023-09-01 → 2023-09-07), cộng 1 file đại diện cho mỗi phiên bản schema (test R1).
+
+### 4.0.1 Khám phá dữ liệu (EDA)
+
+Mục tiêu: hiểu dữ liệu đủ sâu để (1) đặt quy tắc làm sạch có căn cứ, (2) chọn batch view và biểu đồ
+dashboard, (3) chọn bài toán, feature và baseline cho ML.
+
+**EDA v1** (quét nhanh toàn bộ 689M dòng) đã có trong `docs/DATA_INSIGHTS.md`. Nhóm E làm lại **bằng PySpark,
+tái lập được, nằm trong repo**, và đào sâu những phần v1 chưa có.
+
+Quy ước:
+- Tính toán nằm trong `src/taxi/eda/*.py` (chạy bằng `spark-submit`; trên dev dùng `local[*]` với dữ liệu mẫu
+  R5 hoặc toàn bộ dữ liệu). Notebook `notebooks/eda/E<n>_*.ipynb` chỉ đọc kết quả để vẽ và trình bày.
+- Kết quả ghi `gold/eda/*` (parquet nhỏ) để vẽ lại và đưa lên Kibana. Một lệnh `make eda` chạy lại tất cả.
+- Mỗi phát hiện ghi vào `docs/DATA_INSIGHTS.md` theo mẫu: **quan sát → số liệu → hệ quả** (cho làm sạch,
+  ML hoặc dashboard).
+
+| ID | Nội dung | Câu hỏi phải trả lời | Đầu ra | Phụ thuộc | Cỡ | CP |
+|---|---|---|---|---|---|---|
+| E1 | **Profiling từng cột × tháng** | Cột nào thiếu, khi nào, vì sao? Kiểu dữ liệu đổi ở đâu? Mã nào ngoài data dictionary? | `gold/eda/column_profile` | R1 (`read_trip_file`), R5 | S | ✅ |
+| E2 | Phân tích đơn biến + outlier | Phân phối từng biến ra sao? Đâu là giá trị bất hợp lý, ngưỡng cắt hợp lý là bao nhiêu? | `gold/eda/distributions`, bảng ngưỡng đề xuất cho DC4 | E1 | M | |
+| E3 | Hai biến + tương quan | Biến nào quyết định giá, tip? Tổng tiền có khớp các thành phần không? | Ma trận tương quan, mô hình giá kỳ vọng | E1 | M | |
+| E4 | Thời gian | Xu hướng, mùa vụ, ngày bất thường, điểm gãy cấu trúc; dự báo khó đến đâu? | `gold/eda/daily`, `gold/eda/seasonality`, baseline dự báo cho A2 | E1 | M | |
+| E5 | Không gian | Nhu cầu tập trung ở đâu, dòng xe lệch thế nào theo giờ, zone nào thay đổi qua các năm? | `gold/eda/zone_*`, ma trận OD, cụm zone | E1, X2 | M | |
+| E6 | **Chất lượng, hãng và độ lệch 80/20** | Lỗi nào theo hãng, trùng lặp, cặp huỷ; phân phối 20% giả lập có lệch so với 80% lịch sử? | Danh sách vấn đề + đề xuất quy tắc cho DC1–DC4; PSI/KS theo biến | E1 | S | ✅ |
+| E7 | Báo cáo EDA | Tổng hợp, liên kết mỗi phát hiện tới quy tắc DC, feature ML, biểu đồ dashboard | `docs/DATA_INSIGHTS.md` hoàn chỉnh + notebook trình bày | E1–E6 | S | |
+
+Nội dung bắt buộc từng phần:
+
+- **E1**:
+  - Với mỗi cột × tháng: kiểu (theo 16 phiên bản schema), tỷ lệ null / 0 / âm, min, max, p0.1, p1, p25,
+    p50, p75, p99, p99.9, số giá trị phân biệt.
+  - Tần suất mã của `payment_type`, `RatecodeID`, `VendorID`, `store_and_fwd_flag`, `request_source`.
+  - Giải thích được các "khoảng null có lý do": `congestion_surcharge` trước 2019, `airport_fee` trước
+    2021, `cbd_congestion_fee` trước 2025-01.
+- **E2**:
+  - Histogram (thang log) của quãng đường, fare, tip, tolls, total, thời lượng, tốc độ, số khách.
+  - So sánh ngưỡng theo percentile, theo IQR và theo nghiệp vụ.
+  - Gom các "cụm lỗi": fare âm, tip 133 triệu, quãng đường 19 triệu dặm, thời lượng âm hoặc > 24 giờ.
+- **E3**:
+  - Ma trận tương quan Pearson và Spearman.
+  - Giá theo quãng đường và thời lượng, tách theo `RatecodeID` và theo giai đoạn cước (trước/sau 12/2022).
+  - Tip theo cách thanh toán và loại chuyến.
+  - Kiểm tra `total ≈ fare + extra + mta_tax + tip + tolls + improvement + congestion + airport + cbd`.
+- **E4**:
+  - Xu hướng năm/tháng; mùa vụ giờ × thứ × tháng; ngày lễ; ngày bất thường (z-score theo cùng thứ).
+  - Autocorrelation và baseline dự báo (WAPE của lag 24h, lag 168h, trung bình cùng khung giờ 4 tuần).
+  - Các điểm gãy: COVID 2020-03, phụ phí 2019-02, tăng cước 2022-12, phí CBD 2025-01.
+- **E5**:
+  - Độ tập trung (đường Lorenz, chỉ số Gini), top zone/OD, ma trận OD.
+  - Dòng xe ròng (dropoff − pickup) theo zone × giờ.
+  - Hồi phục sau COVID theo zone, xu hướng ra ngoại ô năm 2025, sân bay.
+  - Phân cụm zone theo profile 168 giờ.
+- **E6**:
+  - So sánh các hãng (Helix không có giờ trả khách, hoàn tiền của hãng 2, `payment_type = 0` tăng tới 26%).
+  - Dòng trùng, cặp huỷ/hoàn tiền, timestamp ngoài tháng.
+  - Độ lệch phân phối 80% so với 20% (PSI, KS theo từng biến chính) để biết train/test lệch đến đâu.
+
+Tiêu chí xong nhóm E: mọi số liệu trong `docs/DATA_INSIGHTS.md` tái lập được bằng `make eda`; mọi quy tắc DC
+có dẫn chứng từ một phát hiện E.
+
+### 4.0.2 Làm sạch & chuẩn bị dữ liệu (lưu trữ + sẵn sàng cho ML)
+
+Nguyên tắc:
+
+- **Không xoá dữ liệu gốc**: bronze bất biến (O1); làm sạch sinh ra silver.
+- Mỗi dòng bronze nằm ở **đúng một** trong hai nơi:
+  - `silver/trips_clean`: gồm cả dòng tốt lẫn dòng bị gắn cờ (`dq_flags`).
+  - `silver/trips_quarantine`: dòng hỏng cấu trúc, không parse được, kèm lý do.
+
+  Phải luôn đếm khớp: `bronze = silver + quarantine`.
+- **Gắn cờ thay vì xoá**. Mỗi mục đích dùng một cột hợp lệ riêng, vì một dòng xấu với mục đích này vẫn
+  có thể dùng cho mục đích khác:
+  - `is_valid_demand`: đếm chuyến, nhu cầu.
+  - `is_valid_fare`: giá, doanh thu, mô hình giá.
+  - `is_valid_duration`: thời lượng, tốc độ.
+  - `is_valid_tip`: tip.
+- **Quy tắc khai báo** trong `conf/cleaning_rules.yaml`, có version. Mỗi quy tắc gồm `id`, điều kiện, hành
+  động (`fix` / `flag` / `quarantine`), các cột `is_valid_*` bị ảnh hưởng, và dẫn chứng EDA. Batch (B1) và
+  stream (S2) dùng **cùng một** rulebook.
+
+| ID | Feature | Phụ thuộc | Cỡ | CP |
+|---|---|---|---|---|
+| DC1 | **Rulebook + engine**: YAML → biểu thức Spark; sinh `dq_flags array<string>`, `is_valid_*`, `dq_rule_version` | R1, E1, E6 | S | ✅ |
+| DC2 | **Chuẩn hoá & sửa lỗi sửa được** (phí chưa áp dụng, mã, múi giờ, dữ liệu thiếu có hệ thống) | DC1 | M | ✅ |
+| DC3 | **Khử trùng & ghép cặp huỷ/hoàn tiền** | DC1 | M | ✅ |
+| DC4 | **Giá trị bất hợp lý & outlier** (ngưỡng từ E2, giá lệch mô hình từ E3) | DC1, E2, E3 | M | ✅ |
+| DC5 | **Lưu trữ silver + quarantine**: layout, partition, nén, ghi idempotent, cột lineage | DC2–DC4 | S | ✅ |
+| DC6 | Cổng kiểm tra chất lượng (DQ gates) trong DAG + báo cáo DQ (B2) | B1, E1 | M | |
+| DC7 | **Bộ dữ liệu sẵn sàng cho ML** (`ml/*`) + chia train/validation/test theo thời gian | B1, B5, E4, E5 | L | ✅* |
+| DC8 | Phiên bản & lineage dữ liệu (silver, gold, ml, model) | DC5 | S | |
+
+\* critical path của phần ML.
+
+**DC2: Chuẩn hoá & sửa lỗi sửa được**
+
+| Vấn đề (từ EDA) | Xử lý |
+|---|---|
+| 16 phiên bản schema, `airport_fee` / `Airport_fee` | R1 ép kiểu và gộp tên |
+| `congestion_surcharge` null 2016–2018, `airport_fee` null trước 2021, `cbd_congestion_fee` null trước 2025-01 | Điền **0** khi phí **chưa có hiệu lực** tại thời điểm chuyến (theo bảng ngày hiệu lực). Để null và gắn cờ `missing_fee` khi lẽ ra phải có |
+| `payment_type = 0` kèm null `passenger_count`, `RatecodeID`, `store_and_fwd_flag` (30M dòng; 24–27% năm 2025–26) | **Không** impute số khách. Map thành `unknown_flex`, gắn cờ `missing_meter_data`, đặt `is_valid_tip` = false. Loại khỏi mọi thống kê về thanh toán và số khách |
+| `RatecodeID = 99` (2.5M) hoặc null | Map thành `unknown` |
+| VendorID 3/4/5 không có trong data dictionary | Map thành `UNDOCUMENTED_<n>` |
+| Helix (VendorID 7): dropoff = pickup ở 100% dòng | `trip_duration_min`, `avg_speed_mph` = null; cờ `no_dropoff_time`; `is_valid_duration` = false. Vẫn dùng để đếm chuyến |
+| Tip tiền mặt không được ghi (99.99% = 0) | Cột `tip_recorded` = (`payment_type = 1`); phân tích tip chỉ dùng dòng có `tip_recorded` |
+| Timestamp là giờ địa phương, không có offset | Gắn múi giờ `America/New_York`; xử lý giờ lặp/thiếu khi đổi DST |
+| Dữ liệu crawl (cent, km, nhiều định dạng ngày…) | Đã quy đổi ở adapter S1 trước khi vào DC |
+
+**DC3: Khử trùng & ghép cặp huỷ**
+
+- **Trùng chính xác** (cùng hãng, giờ đón/trả, zone đón/trả, quãng đường, fare, total): 124,491 dòng. Giữ
+  một bản, các bản thừa gắn cờ `duplicate` và loại khỏi mọi thống kê.
+- **Cặp huỷ/hoàn tiền**: có 4.97M dòng fare âm, trong đó 2.50M dòng khớp với một dòng dương của cùng chuyến.
+  Cả hai dòng của cặp đặt `record_status = voided`: không tính vào số chuyến hay doanh thu. Dòng âm không
+  khớp gắn cờ `negative_amount` (điều chỉnh hoặc hoàn một phần): tính vào doanh thu thuần nhưng loại khỏi
+  mô hình giá.
+- **Dữ liệu crawl**: khử trùng theo `trip_uid`, giữ `record_version` lớn nhất (C7).
+
+**DC4: Giá trị bất hợp lý & outlier** (ngưỡng ban đầu lấy từ EDA v1; E2 chốt lại)
+
+| Quy tắc | Ngưỡng đề xuất | Hành động |
+|---|---|---|
+| Quãng đường | `≤ 0` hoặc `> 100` dặm (p99.9 = 27.9) | cờ `bad_distance` |
+| Thời lượng | `≤ 1` phút, `> 4` giờ (p99 = 64 phút), hoặc dropoff trước pickup | cờ `bad_duration` |
+| Tốc độ | `> 80` mph (0.08% số dòng) | cờ `implausible_speed` |
+| Số tiền | fare/total `≤ 0` (ngoài cặp huỷ), fare `> $1,000`, tip `> fare` hoặc `> $500`, tolls `> $200` | cờ `bad_amount` |
+| Giá lệch mô hình | Phần dư so với giá kỳ vọng `> 5σ`. EDA v1: fare ≈ 2.41 + 2.60 × dặm + 0.50 × phút, σ phần dư = $1.33. Ước lượng lại theo giai đoạn cước và `RatecodeID` | cờ `fare_residual_outlier`: ứng viên gian lận cho A3, **không** loại khỏi doanh thu |
+| Tổng tiền không khớp thành phần | `|total − Σ thành phần| > $0.05` | cờ `inconsistent_total` |
+| Số khách | `0` hoặc `> 6` | cờ `bad_passenger_count`; số khách = null trong bộ ML |
+| Zone | 264/265 (unknown / ngoài NYC) | cờ `unknown_zone` |
+| Thời điểm | pickup lệch sang tháng kề | cờ `out_of_period` |
+| Thời điểm | pickup ngoài khoảng dữ liệu (như năm 2001, 2098) | **quarantine** |
+| Cấu trúc | thiếu cột bắt buộc, kiểu không ép được | **quarantine** |
+
+Ánh xạ cờ → cột hợp lệ được khai báo trong rulebook. Ví dụ: `bad_amount` làm `is_valid_fare` = false nhưng
+không ảnh hưởng `is_valid_demand`. EDA v1 ước tính khoảng 96% dòng hợp lệ cho mọi mục đích.
+
+**DC5: Lưu trữ silver**
+
+- `silver/trips_clean/year=/month=/`: parquet nén ZSTD, file 128–256 MB, sắp xếp theo `pickup_datetime`
+  trong mỗi partition (lọc theo thời gian nhanh hơn).
+- Ghi bằng *dynamic partition overwrite*: chạy lại không nhân đôi (N3).
+- `silver/trips_quarantine/`: dòng hỏng kèm `reject_reason`, file nguồn, vị trí dòng.
+- Cột lineage trên mỗi dòng: `source_file`, `source_row`, `trip_uid`, `dq_rule_version`, `batch_run_id`.
+- Mặc định dùng parquet và ghi đè các partition bị ảnh hưởng. Nếu upsert bản sửa (C7) quá chậm thì cân
+  nhắc Delta Lake hoặc Apache Iceberg.
+- Tiêu chí xong: đếm khớp `bronze = silver + quarantine` theo từng file; chạy lại hai lần ra cùng kết quả.
+
+**DC6: Cổng kiểm tra chất lượng** (task trong DAG `lambda_recompute`, ngay sau B1)
+
+- Các kiểm tra:
+  - Đếm khớp bronze/silver/quarantine.
+  - Tỷ lệ từng cờ theo tháng nằm trong dải kỳ vọng lấy từ E1/E6 (ví dụ `missing_meter_data` ≤ 30%).
+  - Cột bắt buộc không null bất thường.
+  - Phân phối các biến chính không trôi (PSI < 0.2 so với baseline).
+- Mức **error** thì dừng DAG và giữ nguyên view cũ; mức **warn** thì ghi cảnh báo.
+- Kết quả ghi `gold/dq_report` và ES `dq-checks`, dùng cho B2 và dashboard chất lượng dữ liệu. Tự viết bằng
+  PySpark; dùng Great Expectations nếu nhóm muốn.
+
+**DC7: Bộ dữ liệu sẵn sàng cho ML** (`ml/<dataset>/`, parquet partition theo tháng, kèm `_meta.json`: schema,
+khoảng thời gian, số dòng, rule version, cách chia tập)
+
+| Bộ dữ liệu | Grain | Lọc | Feature chính | Nhãn | Dùng cho |
+|---|---|---|---|---|---|
+| `ml/demand_zone_hour` | zone × giờ, **lưới đầy đủ** kể cả giờ không có chuyến | `is_valid_demand`, bỏ zone 264/265 | Lịch (giờ, thứ, tháng, ngày lễ, trước/sau lễ); lag 1h/24h/168h; trung bình cùng khung giờ 4 tuần; thời tiết (X1); cụm zone (E5); cờ giai đoạn (COVID, sau tăng cước) | Số chuyến đón giờ h+1 … h+3 | A2 |
+| `ml/trip_fare` | chuyến | `is_valid_fare` + `is_valid_duration`, `RatecodeID = 1` | Quãng đường, thời lượng, giờ, zone đón/trả, sân bay, tolls, giai đoạn cước | fare (để tính phần dư) | A3 |
+| `ml/trip_tip` | chuyến trả bằng thẻ | `is_valid_tip` | Loại chuyến, giờ, zone, hãng, fare | tip %, có/không tip | A1 (phân tích tip) |
+
+Quy tắc chia tập và chống rò rỉ:
+
+- **Chia theo thời gian, không chia ngẫu nhiên.**
+  - Bộ nhu cầu: train 2016-01 → 2022-11, validation 2022-12 → 2023-08, **test = dữ liệu crawl từ 2023-09**
+    (phần 20% giả lập). So sánh hai cách xử lý giai đoạn COVID (2020-03 → 2021-06): bỏ hẳn, hoặc giữ kèm cờ.
+  - Bộ giá: cước thay đổi 12/2022, nên chỉ train trên dữ liệu sau mốc này (2022-12 → 2023-06), validation
+    2023-07 → 2023-08, test là dữ liệu crawl.
+- Lag và rolling chỉ dùng dữ liệu trước mốc dự báo; scaler và encoder chỉ fit trên train.
+- Thời tiết dùng giá trị quan sát. Bản demo dùng thời tiết thực tế thay cho dự báo thời tiết; báo cáo phải
+  ghi rõ giả định này.
+- Gian lận hiếm: nhãn lấy từ chuyến gian lận simulator chèn vào có chủ đích (G0) cộng với nhãn theo luật;
+  dùng class weight.
+- **Một code sinh feature** dùng chung cho train (batch) và chấm điểm real-time (S2/S3), để không lệch
+  giữa train và serving.
+
+**DC8: Phiên bản & lineage**
+
+- Mỗi lần chạy ghi `_meta.json` cho silver, gold và ml: `run_id`, `dq_rule_version`, danh sách file đầu vào
+  kèm checksum, số dòng.
+- Model (A2/A3) lưu kèm phiên bản bộ dữ liệu đã dùng để train.
+- Bật versioning trên MinIO (O1) để khôi phục được khi cần.
 
 ### 4.1 Nguồn giả lập (simulator)
 
@@ -353,8 +547,8 @@ trước khi hết hạn và khi gặp 401 (retry đúng một lần); hỗ tr�
 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
-| B1 | Job bronze → silver (`trips_clean`): parquet lịch sử **+ raw crawl đã archive** | R1, R3, S1 | M | ✅ |
-| B2 | Báo cáo chất lượng dữ liệu (DQ report), tách theo nguồn | B1 | S | |
+| B1 | Job bronze → silver (`trips_clean`): parquet lịch sử **+ raw crawl đã archive**, áp DC2–DC5 | R1, DC1–DC5, R3, S1 | M | ✅ |
+| B2 | Báo cáo chất lượng dữ liệu (DQ report), tách theo nguồn: đầu ra của DC6 | DC6 | S | |
 | B3 | Job silver → gold (batch views) | B1 | M | ✅ |
 | B4 | Đẩy batch views lên Elasticsearch | B3, R2 | S | ✅ |
 | B5 | Enrichment: join zone + thời tiết + ngày lễ | B1, X1 | S | |
@@ -483,8 +677,8 @@ chừng không làm hỏng view đang phục vụ. Chạy lại trên cụm ở 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | A1 | Phân tích thống kê & xu hướng (bài toán 2.1) | B3 | M | |
-| A2 | Dự báo nhu cầu theo zone × giờ (bài toán 2.3) | B3, B5 | L | ✅* |
-| A3 | Phát hiện chuyến gian lận / lỗi đồng hồ (bài toán 2.4) | B1 | M | |
+| A2 | Dự báo nhu cầu theo zone × giờ (bài toán 2.3) | DC7, B5 | L | ✅* |
+| A3 | Phát hiện chuyến gian lận / lỗi đồng hồ (bài toán 2.4) | DC7 | M | |
 | A4 | Feedback loop: dự báo → ES → dashboard điều phối | A2, V1, O5 | S | ✅* |
 
 \* thuộc critical path của **phần ML**, chạy song song với chuỗi streaming (mục 5).
@@ -492,9 +686,11 @@ chừng không làm hỏng view đang phục vụ. Chạy lại trên cụm ở 
 - **A1**: xu hướng 2016 → nay, mùa vụ giờ/thứ/tháng, top zone/route, tip theo thanh toán, tác động phụ phí
   congestion (2019) và CBD (2025).
 - **A2**: Spark MLlib (GBTRegressor/RandomForest) dự báo số chuyến zone × giờ; feature: giờ, thứ, ngày lễ,
-  thời tiết, lag 1h/24h/168h. **Train trên 80% lịch sử, đánh giá trên dữ liệu crawl (20%)**: kiểm tra
-  out-of-time thật; so với baseline "cùng giờ tuần trước" bằng MAE/RMSE. Dự báo ghi `ml-demand-forecast`.
-- **A3**: luật nghiệp vụ (`dq_flags`) + mô hình không giám sát (KMeans/khoảng cách tới tâm cụm trên giá,
+  thời tiết, lag 1h/24h/168h, dùng bộ `ml/demand_zone_hour` (DC7). **Train/validation trên 80% lịch sử, test
+  trên dữ liệu crawl (20%)**: kiểm tra out-of-time thật. Phải thắng baseline tốt nhất của EDA (trung bình
+  cùng khung giờ 4 tuần: WAPE 19.3% trên 60 zone lớn nhất, năm 2024). Dự báo ghi `ml-demand-forecast`.
+- **A3**: giá kỳ vọng + phần dư (bộ `ml/trip_fare`, DC7; EDA: giá gần như tất định, SD phần dư $1.33), luật
+  nghiệp vụ (`dq_flags`) + mô hình không giám sát (KMeans/khoảng cách tới tâm cụm trên giá,
   quãng đường, thời lượng, tốc độ); chấm điểm cả chuyến real-time.
 - **A4**: dashboard "điều phối": zone sắp thiếu xe = dự báo cao nhưng hiện tại thấp (*decision making
   feedback loop*).
@@ -566,7 +762,15 @@ flowchart LR
     R2[R2 Dev stack]:::cp --> C0[C0 Crawler framework]:::cp --> C1
     C1 --> S2[S2 Streaming job]:::cp
     R1 --> S1[S1 Source adapters]:::cp --> S2
-    R5 --> B1[B1 Bronze→Silver]:::cp
+    R5 --> E1[E1 + E6 Profiling + DQ EDA]:::cp --> DC[DC1–DC5 Cleaning rules + silver]:::cp --> B1[B1 Bronze→Silver]:::cp
+    R5 --> E2[E2–E5 EDA chi tiết] --> E7[E7 EDA report]
+    E1 --> E7
+    DC --> S2
+    B1 --> DC6[DC6 DQ gates]
+    B1 --> DC7[DC7 ML datasets]
+    E2 --> DC7
+    DC7 --> A2 & A3
+    DC --> DC8[DC8 Lineage]
     R3[R3 Bronze 80%] --> B1
     S1 -.->|phần crawl| B1
     B1 --> B3[B3 Batch views]:::cp --> B4[B4 Views→ES]:::cp --> O3[O3 View swap]:::cp --> O2[O2 Airflow DAG]:::cp --> V1[V1 Serving alias]:::cp
@@ -598,8 +802,8 @@ flowchart LR
     C0 --> K4 --> F
     S2 --> S3[S3 Anomaly]
     B3 --> S3 --> K2
-    B1 --> B2[B2 DQ report]
-    B1 --> A3[A3 Fraud]
+    DC6 --> B2[B2 DQ report]
+    A3[A3 Fraud]
     B1 --> V2[V2 Ad-hoc SQL]
     B3 --> A1[A1 Trend stats]
     X1[X1 Weather/holiday] --> B5[B5 Enrichment] --> A2[A2 Forecast]
@@ -628,7 +832,7 @@ Các chuỗi tuần tự hội tụ tại **S2/V1** → bàn giao batch/speed (O
 Chuỗi nguồn  :  R1 ─► R5 ─► G0 ─► G1 ─┐
 Chuỗi crawler:  R2 ─► C0 ─────────────┼─► C1 ─┐
 Chuỗi adapter:  R1 ─► S1 ─────────────────────┼─► S2 ─┐
-Chuỗi batch  :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ─► O3 ─► O2 ┴─► V1 ─► O4 ─► O5 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
+Chuỗi batch  :  R1 ─► R5 ─► E1/E6 ─► DC1–DC5 ─► B1 ─► B3 ─► B4 ─► O3 ─► O2 ┴─► V1 ─► O4 ─► O5 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
 ```
 
 | Thứ tự | Việc | Vì sao phải nhanh |
@@ -638,6 +842,7 @@ Chuỗi batch  :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ─► O3 ─► O2
 | 2 | **R5 → G0** | Không có lõi simulator thì không có dữ liệu "sống" để crawl |
 | 3 | **Spec + fixtures của G1–G4** (ngày 1–2) | Mở khoá C1–C4 và S1 làm song song khi simulator chưa xong |
 | 4 | **G1 + C0 → C1** | Nguồn lớn nhất (78% chuyến); đủ để chạy speed layer end-to-end |
+| 4′ | **E1/E6 → DC1–DC5** | Quy tắc làm sạch phải có căn cứ từ EDA trước khi chạy B1 trên toàn bộ dữ liệu. EDA v1 (`docs/DATA_INSIGHTS.md`) đã có, nên DC bắt đầu được ngay ngày 1 |
 | 5 | **B1 (phần lịch sử) → B3 → B4** | Job nặng nhất; nguồn của dashboard, baseline anomaly, ML |
 | 6 | **S1 → S2** | Phần khó nhất (nhiều format, watermark, dedupe, checkpoint) |
 | 7 | **O3 → O2 → V1 → O4 → O5 → K2** | Ghép hai layer đúng nghĩa Lambda: recompute định kỳ, bàn giao tại cutoff, không trùng/hụt |
@@ -648,6 +853,7 @@ Mẹo rút ngắn critical path:
 - G1 và C1 làm trước (nguồn chiếm 78%); G2–G4 và C2–C4 **không chặn** S2: S2 chạy được với 1 nguồn rồi
   thêm nguồn sau.
 - B1 phần lịch sử không chờ crawler; phần dữ liệu crawl ghép vào sau.
+- Rulebook DC là file cấu hình: B1 chạy với bản rule đầu tiên, các rule sau bổ sung không cần sửa code B1.
 - Giai đoạn nhiều máy (M3 → M6) không nén được nhiều (cần cả nhóm, máy thật, mạng ổn định): **đạt feature
   freeze càng sớm càng tốt**, M1/M2 chuẩn bị song song từ trước.
 
@@ -661,9 +867,11 @@ Mẹo rút ngắn critical path:
 | Crawler nâng cao | C9, C8, C10 (sau C0); C6, C7 (sau C1) | sau C0 / C1 |
 | Đối soát & giám sát | C5, K4, S4 | sau S1 / C0 |
 | Dữ liệu ngoài | X1, X2 | ngay |
-| Chất lượng dữ liệu | B2 | B1 có dữ liệu |
+| EDA chi tiết | E2, E3, E4, E5 → E7 | sau R5 (mẫu); chạy lại trên toàn bộ dữ liệu |
+| Chất lượng dữ liệu | DC6 → B2, DC8 | B1 có dữ liệu |
+| Dữ liệu cho ML | DC7 | B1 + E4/E5 |
 | Phân tích | A1, V2, A3 | B3 / B1 có dữ liệu |
-| ML | B5 → A2 → A4 | B1 + X1; A2 cần B3 |
+| ML | B5 → DC7 → A2 → A4; DC7 → A3 | B1 + X1 |
 | Dashboard | Mockup K1–K4 | ngay (dữ liệu mẫu) |
 | Điều phối Lambda | O1 (sau R3/S4), O6 (sau A2 + O2), O7 (sau O4) | |
 | Triển khai | M8, M9 | sau M2 |
@@ -673,9 +881,9 @@ Mẹo rút ngắn critical path:
 
 | Giai đoạn | Mục tiêu | Critical path | Song song |
 |---|---|---|---|
-| 1. Nền tảng & hợp đồng | Schema chuẩn, dev stack, spec + fixtures các nguồn, 80% lịch sử vào bronze | R1, R2, R5, spec G1–G4 | R3, R4, X1, X2, mockup dashboard |
-| 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, B1, B3, B4 | G2–G4, C2–C4, C9, C10, S4, B2, A1 |
-| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, O3, O2, V1, O4, O5, K2 | S3, C5, C6, C7, C8, K4, O1, O6, O7, B5, A2, A3, A4, K1, K3 |
+| 1. Nền tảng & hợp đồng | Schema chuẩn, dev stack, spec + fixtures các nguồn, 80% lịch sử vào bronze | R1, R2, R5, E1, E6, DC1–DC4, spec G1–G4 | R3, R4, E2–E5, X1, X2, mockup dashboard |
+| 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, DC5, B1, B3, B4 | G2–G4, C2–C4, C9, C10, S4, DC6, B2, DC8, E7, A1 |
+| 3. Speed layer & hợp nhất | Stream end-to-end vào ES; serving liền mạch; ML | S1, S2, O3, O2, V1, O4, O5, K2 | S3, C5, C6, C7, C8, K4, O1, O6, O7, B5, DC7, A2, A3, A4, K1, K3 |
 | 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M9, M3, M4, M5, M6 | M7, M8, D1 |
 | 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
 
@@ -685,10 +893,10 @@ Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev 
 
 | Người | Vai trò | Việc (theo thứ tự) | Critical path |
 |---|---|---|---|
-| **TV1** | Batch lead | R1 → R5 → R3 → B1 → O1 → O2 → B2 → A1 → A3 → O6 → V2 → L1 | ✅ R1, R5, B1, O2 |
-| **TV2** | Batch views, serving & dự báo | B3 → B4 → O3 → V1 → O4 → O5 → K1 → B5 → A2 → A4 → K3 | ✅ B3, B4, O3, V1, O4, O5 |
-| **TV3** | Speed layer | S1 (adapter 4 nguồn) → S2 → S3 → C5 → K2 → O7 | ✅ S1, S2, K2 |
-| **TV4** | Hạ tầng & crawler | R2 → R4 → C0 → C1 → C9 → C10 → C2 → C3 → C6 → C7 → C8 → S4 → K4 → M1 → M2 → M9 → M8 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
+| **TV1** | Batch lead + chất lượng dữ liệu | R1 → R5 → E1 → E6 → DC1 → DC2 → DC3 → DC4 → DC5 → R3 → B1 → DC6 + B2 → O2 → E2 → E3 → E7 → A1 → V2 → L1 | ✅ R1, R5, E1, E6, DC1–DC5, B1, O2 |
+| **TV2** | Batch views, serving & dự báo | B3 → B4 → O3 → V1 → O4 → O5 → E4 → E5 → DC7 → K1 → B5 → A2 → O6 → A4 → K3 | ✅ B3, B4, O3, V1, O4, O5 |
+| **TV3** | Speed layer + phát hiện gian lận | S1 (adapter 4 nguồn) → S2 → S3 → A3 → C5 → K2 → O7 | ✅ S1, S2, K2 |
+| **TV4** | Hạ tầng & crawler | R2 → R4 → O1 → DC8 → C0 → C1 → C9 → C10 → C2 → C3 → C6 → C7 → C8 → S4 → K4 → M1 → M2 → M9 → M8 → **dẫn dắt M3–M7** | ✅ R2, C0, C1, M3 → M6 |
 | **TV5** | Simulator (nguồn giả lập) | spec + contract G1–G4 → G0 (gồm sửa/huỷ, hạn lưu) → G1 (gồm OAuth2) → G2 → G3 → G4 + C4 → X1 → X2 → (G5, G6) | ✅ G0, G1 |
 | Cả nhóm | | Review PR chéo; D3 demo; D2 báo cáo (mỗi người viết phần mình) | ✅ D3, D2 |
 
@@ -699,9 +907,9 @@ Việc từng người trong mỗi giai đoạn:
 
 | Giai đoạn | TV1 (batch) | TV2 (views/serving/ML) | TV3 (speed) | TV4 (hạ tầng/crawler) | TV5 (simulator) |
 |---|---|---|---|---|---|
-| 1. Nền tảng | **R1**, **R5**, R3 | thiết kế schema batch view + mapping ES | thiết kế adapter + topic + DLQ | **R2**, R4 | **spec + fixtures G1–G4** |
-| 2. Nguồn + batch | **B1** (lịch sử), O1 | **B3**, **B4**, **O3** | **S1** trên fixtures | **C0**, **C1**, C9, C10, C2 | **G0**, **G1**, G2 |
-| 3. Speed & ML | **O2**, B2, A1, A3, O6; B1 ghép dữ liệu crawl | **V1**, **O4**, **O5**, K1, B5, A2, A4, K3 | **S2**, S3, C5, **K2**, O7; adapter cho `record_version` | C3, C6, C7, C8, S4, K4, M1, M2, M9 | G3, G4 + C4, X1, X2, (G5, G6) |
+| 1. Nền tảng | **R1**, **R5**, **E1**, **E6**, **DC1–DC4**, R3 | thiết kế schema batch view + mapping ES; E4, E5 trên mẫu | thiết kế adapter + topic + DLQ | **R2**, R4, O1 | **spec + fixtures G1–G4** |
+| 2. Nguồn + batch | **DC5**, **B1** (lịch sử), DC6, B2, E2, E3, E7 | **B3**, **B4**, **O3** | **S1** trên fixtures | **C0**, **C1**, C9, C10, C2 | **G0**, **G1**, G2 |
+| 3. Speed & ML | **O2**, A1, V2; B1 ghép dữ liệu crawl; EDA lại trên toàn bộ dữ liệu | **V1**, **O4**, **O5**, DC7, K1, B5, A2, O6, A4, K3 | **S2**, S3, A3, C5, **K2**, O7; adapter cho `record_version` | DC8, C3, C6, C7, C8, S4, K4, M1, M2, M9 | G3, G4 + C4, X1, X2, (G5, G6) |
 | 4. Nhiều máy | M4: B1 full 80% | M4: B3/B4 full, train A2 | M5: stream trên cụm | **M3**, M6, M7, M8 | M5: simulator đủ 20% |
 | 5. Bàn giao | báo cáo batch | báo cáo serving/ML | báo cáo stream + demo | báo cáo hạ tầng + hiệu năng | báo cáo nguồn/crawler (3V) |
 
@@ -710,6 +918,8 @@ Việc từng người trong mỗi giai đoạn:
 | Hợp đồng | Chủ sở hữu | Người dùng |
 |---|---|---|
 | Schema `trips_clean` + chữ ký `read_trip_file()`, `clean_trips()` (R1) | TV1 | TV2, TV3, TV5 |
+| Rulebook `conf/cleaning_rules.yaml`: danh sách `dq_flags`, ý nghĩa các cột `is_valid_*` (DC1) | TV1 | TV2, TV3 |
+| Schema bộ dữ liệu ML `ml/*` + quy tắc chia train/validation/test (DC7) | TV2 | TV1, TV3 (A3) |
 | Tên biến `.env`, bucket/prefix MinIO, port dịch vụ (R2) | TV4 | tất cả |
 | **Spec + payload mẫu + contract máy đọc được từng nguồn G1–G4** | TV5 | TV4 (crawler, C8), TV3 (adapter) |
 | **Envelope raw trên Kafka + tên topic `raw.*` + DLQ** (C0) | TV4 | TV3, TV1 (archive → batch) |
@@ -734,7 +944,9 @@ Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.examp
 | N5 | **Đúng dữ liệu crawl**: sau chuẩn hoá + khử trùng, dữ liệu crawl khớp ground truth kể cả phiên bản cuối của chuyến bị sửa/huỷ (C5, C7); mọi bản ghi bị loại đều nằm trong DLQ kèm lý do; mất dữ liệu do quá hạn lưu phải được báo, không im lặng |
 | N6 | **Simulator tái lập**: cùng seed + cùng cấu hình → cùng payload, cùng rác, cùng sự cố |
 | N7 | **Hiệu năng**: trên dev, job chạy xong trên dữ liệu mẫu trong vài phút; trên cụm, B1 full 80% hoàn thành trong một lần chạy, stream end-to-end < 30 s ở `SIM_SPEEDUP` mặc định |
-| N8 | **Kiểm thử**: unit test cho R1 (mọi phiên bản schema, mọi cờ DQ) và S1 (fixtures mọi nguồn, mọi loại rác); test tích hợp nhỏ cho G→C→S2; CI chạy `ruff` + `pytest` |
+| N8 | **Kiểm thử**: unit test cho R1 (mọi phiên bản schema) và mọi quy tắc DC (mỗi cờ có test dương/âm) và S1 (fixtures mọi nguồn, mọi loại rác); test tích hợp nhỏ cho G→C→S2; CI chạy `ruff` + `pytest` |
+| N10 | **Chất lượng dữ liệu có kiểm soát**: mỗi dòng bronze nằm ở đúng một nơi (silver hoặc quarantine); mọi quy tắc làm sạch có dẫn chứng EDA và có version; vi phạm DQ gate mức error thì dừng pipeline (DC6) |
+| N11 | **Dữ liệu ML không rò rỉ**: chia theo thời gian, feature chỉ dùng quá khứ, cùng code sinh feature cho train và scoring real-time (DC7) |
 | N9 | **Quy trình git**: branch `feat/…` + Conventional Commits + PR vào `main` (đã bật branch protection) |
 
 ---

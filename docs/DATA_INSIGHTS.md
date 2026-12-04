@@ -1,0 +1,206 @@
+# Data insights: EDA v1
+
+Khảo sát nhanh **toàn bộ 689,093,408 dòng** yellow taxi 2016-01 → 2026-09 (129 file), để làm căn cứ cho
+quy tắc làm sạch (nhóm DC), batch view, dashboard và ML trong `docs/REQUIREMENTS.md`.
+
+- Công cụ: DuckDB, quét trực tiếp các file parquet. Đây là bản khảo sát nhanh; nhóm E (`REQUIREMENTS.md`
+  mục 4.0.1) sẽ làm lại bằng PySpark để tái lập được và đào sâu thêm.
+- "Hợp lệ" trong tài liệu này dùng bộ lọc tạm: quãng đường 0–100 dặm, fare $0–1,000, total > 0, thời lượng
+  1–240 phút, zone đón khác 264/265, pickup nằm trong tháng của file. Còn lại **664,594,187 dòng (96.4%)**.
+- Mỗi mục ghi theo mẫu: **quan sát → số liệu → hệ quả**.
+
+---
+
+## 1. Profiling cột (E1)
+
+**Null có lý do** (tỷ lệ null theo năm):
+
+| Năm | `passenger_count` | `RatecodeID` | `congestion_surcharge` | `airport_fee` | `cbd_congestion_fee` |
+|---|---|---|---|---|---|
+| 2016–2017 | 0% | 0% | 100% | 100% | 100% |
+| 2018 | 0.06% | 0.06% | 100% | 100% | 100% |
+| 2019 | 0.53% | 0.53% | 6.27% | 100% | 100% |
+| 2020 | 3.29% | 3.29% | 3.29% | 100% | 100% |
+| 2021 | 4.78% | 4.78% | 4.78% | 18.25% | 100% |
+| 2022 | 3.45% | 3.45% | 3.45% | 3.45% | 100% |
+| 2023 | 3.42% | 3.42% | 3.42% | 3.42% | 100% |
+| 2024 | 9.94% | 9.94% | 9.94% | 9.94% | 100% |
+| 2025 | 23.83% | 23.83% | 23.83% | 23.83% | 0% |
+| 2026 | 26.53% | 26.53% | 26.53% | 26.53% | 0% |
+
+- Null 100% ở cột phí = phí **chưa có hiệu lực**: congestion từ 2019-02, airport fee từ 2021, CBD từ 2025-01.
+- Phần null còn lại trùng đúng với nhóm `payment_type = 0` (30,079,375 dòng). Nhóm này null đồng thời
+  `passenger_count`, `RatecodeID`, `store_and_fwd_flag`, và tăng mạnh từ 2024.
+- **Hệ quả** (DC2): phí chưa hiệu lực thì điền 0; nhóm `payment_type = 0` giữ null, không impute, gắn cờ
+  `missing_meter_data`.
+
+**Mã:**
+
+| Cột | Giá trị (số dòng) |
+|---|---|
+| `RatecodeID` | 1: 632,953,142 · null: 30,079,375 · 2 (JFK): 17,637,758 · 5: 3,562,045 · **99**: 2,520,451 · 3: 1,607,037 · 4: 728,980 · 6: 4,620 |
+| `store_and_fwd_flag` | N: 654,885,560 · null: 30,079,375 · Y: 4,128,473 |
+| `VendorID` (2023 →) | 2 (Curb): ~78% · 1 (CMT): ~21% · 7 (Helix): 0.95M dòng từ 2025 · 6 (Myle): rất ít · 3/4/5 chỉ có ở các năm trước |
+
+- **Hệ quả**: `RatecodeID = 99` → `unknown`; VendorID 3/4/5 → `UNDOCUMENTED_<n>`.
+
+## 2. Phân phối & outlier (E2)
+
+Percentile trên **toàn bộ** dòng (chưa lọc):
+
+| Biến | min | p0.1 | p1 | p25 | p50 | p75 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|---|---|
+| Quãng đường (dặm) | −37,264.5 | 0 | 0 | 1.0 | 1.7 | 3.2 | 19.3 | 27.9 | 19,072,628.8 |
+| fare ($) | −133,391,414 | −23.0 | 2.5 | 7.0 | 10.5 | 17.0 | 70.0 | 112.0 | 998,310 |
+| tip ($) | −493.2 | 0 | 0 | 0 | 1.7 | 3.0 | 14.9 | 24.2 | 133,391,363.5 |
+| tolls ($) | −148.2 | 0 | 0 | 0 | 0 | 0 | 6.9 | 17.5 | 5,743.5 |
+| total ($) | −2,567.8 | −27.3 | 4.3 | 10.3 | 14.8 | 22.6 | 90.7 | 140.8 | 1,084,772 |
+| Thời lượng (phút) | −48.5 triệu | 0 | 0.7 | 7.0 | 11.7 | 19.1 | 64.4 | 1,410.9 | 10.3 triệu |
+| Số khách | 0 | 0 | 1 | 1 | 1 | 2 | 6 | 6 | 192 |
+
+- Đuôi phân phối cực dài, và có những lỗi nhập liệu rõ ràng. Ví dụ: một chuyến có fare −133,391,414 và tip
+  +133,391,363.
+- Tốc độ > 80 mph: 0.08% số dòng. Tip > fare (thanh toán thẻ): 0.10%.
+- **Hệ quả** (DC4): ngưỡng đề xuất là quãng đường 0–100 dặm, thời lượng 1 phút – 4 giờ, tốc độ ≤ 80 mph,
+  fare ≤ $1,000, tip ≤ fare và ≤ $500, số khách 1–6.
+
+## 3. Hai biến & mô hình giá (E3)
+
+- **Giá gần như tất định**: với `RatecodeID = 1` năm 2024 (33.7M chuyến), hồi quy cho ra
+  `fare ≈ 2.41 + 2.60 × dặm + 0.50 × phút`.
+  - Chỉ riêng quãng đường đã giải thích 90.6% biến thiên (R² = 0.906); tương quan giữa fare và thời lượng
+    là 0.896.
+  - Độ lệch chuẩn phần dư chỉ **$1.33**.
+- Tỷ lệ chuyến có giá cao hơn kỳ vọng quá 3σ: 0.35% (hãng 1), 0.64% (hãng 2).
+- **Hệ quả**:
+  - Cờ `fare_residual_outlier` (DC4).
+  - A3 phát hiện gian lận bằng phần dư so với giá kỳ vọng.
+  - Phải ước lượng mô hình giá riêng cho từng giai đoạn cước, vì cước tăng từ 12/2022.
+
+## 4. Thời gian (E4)
+
+**Xu hướng theo năm** (chuyến hợp lệ):
+
+| Năm | Chuyến (triệu) | Doanh thu ($ tỷ) | Fare TB | Total TB | Dặm TB | Phút TB | mph | Thẻ % | Tip % (thẻ) |
+|---|---|---|---|---|---|---|---|---|---|
+| 2016 | 127.9 | 2.08 | 13.01 | 16.25 | 3.00 | 14.4 | 11.7 | 66.0 | 20.2 |
+| 2017 | 110.5 | 1.79 | 12.92 | 16.21 | 2.95 | 14.5 | 11.3 | 67.5 | 20.4 |
+| 2018 | 100.0 | 1.63 | 12.96 | 16.31 | 2.96 | 14.5 | 11.3 | 69.8 | 20.1 |
+| 2019 | 82.4 | 1.57 | 13.24 | 19.05 | 3.05 | 14.7 | 11.3 | 72.1 | 22.8 |
+| 2020 | 23.9 | 0.43 | 12.42 | 18.20 | 2.92 | 13.0 | 12.2 | 71.5 | 23.8 |
+| 2021 | 29.9 | 0.58 | 13.30 | 19.55 | 3.21 | 14.1 | 12.4 | 73.7 | 23.9 |
+| 2022 | 38.2 | 0.82 | 14.62 | 21.51 | 3.53 | 15.8 | 12.0 | 76.9 | 23.5 |
+| 2023 | 36.7 | 1.06 | 19.72 | 28.87 | 3.53 | 16.5 | 11.4 | 79.7 | 22.4 |
+| 2024 | 39.4 | 1.13 | 19.75 | 28.58 | 3.43 | 17.0 | 10.9 | 76.1 | 22.1 |
+| 2025 | 43.9 | 1.26 | 19.96 | 28.78 | 3.50 | 17.3 | 11.0 | 68.7 | 22.0 |
+| 2026 (9 tháng) | 31.8 | 0.96 | 21.42 | 30.39 | 3.54 | 17.9 | 10.9 | 65.0 | 21.7 |
+
+- Số chuyến giảm đều từ 2016. COVID làm giảm 71% (2020). Năm 2025 mới hồi về khoảng 53% mức 2019.
+- Giá mỗi chuyến tăng mạnh nhất sau đợt tăng cước 12/2022.
+- Tỷ lệ thanh toán thẻ "giảm" từ 2024 là **giả tạo**: do nhóm `payment_type = 0` tăng lên.
+
+**Theo giờ và thứ** (2024–2025):
+- Ngày thường: đỉnh lúc 18h (7.2% số chuyến cả ngày); tốc độ thấp nhất 8.7 mph lúc 15–17h, cao nhất
+  20 mph lúc 4h sáng.
+- Cuối tuần: cao điểm đêm, 0h chiếm 5.7% và 1h chiếm 4.5% số chuyến cả ngày (ngày thường chỉ 2.0% và 1.0%).
+- Thứ Năm đông nhất (123.7 nghìn chuyến/ngày), thứ Hai ít nhất (97.8 nghìn).
+
+**Theo tháng** (2022–2025, chuyến/ngày): tháng 1 khoảng 92 nghìn, tháng 5 khoảng 117 nghìn, tháng 7–8 khoảng
+95–99 nghìn, tháng 10 khoảng 116 nghìn.
+
+**Ngày bất thường** (z-score so với cùng thứ trong 8 tuần trước, 2024–2025):
+
+| Ngày | Chuyến | z | Ghi chú |
+|---|---|---|---|
+| 2025-07-02 | 100,780 | −13.0 | **Chưa giải thích được**; buổi tối chỉ còn khoảng 55% so với tuần trước |
+| 2024-07-04, 2025-07-04 | 58,937 / 78,122 | −8.2 / −4.8 | Quốc khánh |
+| 2025-11-27 → 29 | 76–94 nghìn | −6.6 → −8.2 | Lễ Tạ ơn |
+| 2024-12-25 | 51,846 | −6.2 | Giáng sinh (ngày thấp nhất 2024–25) |
+| 2024-11-05 | 94,023 | −5.4 | Bầu cử tổng thống |
+| 2024-02-13, 2024-01-07 | 66.7 nghìn / 64.6 nghìn | | Thấp bất thường; nghi do bão tuyết, cần đối chiếu thời tiết |
+| 2024-09-06 → 08 | | +4.6 → +5.0 | Cao bất thường (cần đối chiếu sự kiện) |
+
+**Khả năng dự báo** (zone × giờ, 60 zone lớn nhất, 2024-02 → 2024-12, trung bình 73.7 chuyến/giờ/zone):
+
+| Baseline | WAPE |
+|---|---|
+| Cùng giờ hôm qua | 28.5% |
+| Cùng giờ tuần trước | 22.6% |
+| Trung bình cùng khung giờ 4 tuần trước | **19.3%** |
+| Toàn thành phố, cùng giờ tuần trước | 13.5% |
+
+**Hệ quả**:
+- A2 phải thắng mốc 19.3%.
+- Bắt buộc có thời tiết, ngày lễ và sự kiện (X1); ngày 2025-07-02 là ví dụ không có thì không giải thích được.
+- Dữ liệu có các điểm gãy cấu trúc: phụ phí 2019-02, COVID 2020-03, tăng cước 2022-12, phí CBD 2025-01.
+
+**Tác động chính sách:**
+- Phí CBD (từ 2025-01-05), ngày thường 7–19h, nửa đầu năm, chuyến trong nội vùng CBD (19 zone):
+  - Tốc độ **không đổi**: 7.10 mph cả năm 2024 lẫn 2025.
+  - Số chuyến tăng từ 2.39 triệu lên 2.53 triệu.
+  - Chuyến đi vào CBD từ bên ngoài tăng 10% (3.58 triệu lên 3.95 triệu).
+- Phụ phí congestion 2019-02 (tháng 3–12, so với cùng kỳ): chuyến nội Manhattan giảm 18.5%, nhóm còn lại
+  giảm 16.2%. Xu hướng giảm chung lấn át tác động riêng của phụ phí, nên cần phương pháp
+  difference-in-differences để tách.
+
+## 5. Không gian (E5)
+
+- **Tập trung**: 20 zone chiếm 60.8% số chuyến đón, 50 zone chiếm 93.2%; 31 zone có dưới 1,000 chuyến
+  trong 2 năm (2024–2025).
+- **Theo khu vực** (tỷ trọng chuyến đón):
+
+| Năm | Manhattan | Sân bay (JFK + LGA) | Ngoại ô (không tính sân bay) |
+|---|---|---|---|
+| 2016 | 92.4% | 4.8% | 2.9% |
+| 2019 | 91.8% | 5.8% | 2.5% |
+| 2022 | 90.7% | 7.6% | 1.7% |
+| 2024 | 89.2% | 7.9% | 3.0% |
+| 2025 | 86.5% | 7.0% | **6.5%** |
+
+- **Sân bay** chiếm 7.4% số chuyến nhưng **19.9% doanh thu** (trung bình $77 mỗi chuyến, 39 phút).
+- **Top zone đón** (2024–25): Upper East Side South (3.86M), Midtown Center (3.80M), JFK (3.70M),
+  Upper East Side North (3.43M).
+- **Top cặp OD**: các chuyến ngắn trong Upper East Side (UES South ↔ North, 0.5M chuyến mỗi chiều).
+- **Dòng xe ròng** (dropoff − pickup, trung bình mỗi ngày thường):
+
+| Zone | 7–10h | 17–20h |
+|---|---|---|
+| Midtown Center | +649 | −724 |
+| Midtown East | +226 | −477 |
+| Penn Station | −409 | −140 |
+| UES North / Yorkville East | −310 / −311 | +116 / +131 |
+| JFK Airport | −271 | −787 |
+
+  Buổi sáng xe dồn về khu văn phòng, buổi tối khu văn phòng thiếu xe. JFK luôn có nhiều chuyến đón hơn trả.
+- **Thu nhập** (fare + tip mỗi phút có khách):
+  - Theo giờ: đêm 23–4h $1.5–1.8/phút, ban ngày khoảng $1.2/phút.
+  - Theo zone: LaGuardia $1.71, JFK $1.67; thấp nhất là Harlem $1.16–1.21.
+  - Con số này chưa tính thời gian chờ khách hay xếp hàng ở sân bay.
+- **Hệ quả**:
+  - Proxy "cung sắp có" của một zone = số chuyến trả khách gần đây tại zone đó (dùng cho A4).
+  - Cần các view `zone_net_flow`, `earnings_zone_hour`.
+  - Phân cụm zone theo nhịp hoạt động (E5).
+
+## 6. Chất lượng dữ liệu, hãng, thanh toán (E6)
+
+| Vấn đề | Số liệu | Hệ quả |
+|---|---|---|
+| Helix (VendorID 7) | Dropoff = pickup ở **100%** của 951,144 dòng | Không dùng cho thời lượng và tốc độ (`no_dropoff_time`) |
+| `payment_type = 0` | 9.9% (2024) → 23.8% (2025) → 26.5% (2026); số khách null 100%; hãng 2 có 20.5% fare ≤ 0 | Không impute; loại khỏi thống kê thanh toán, tip, số khách |
+| Fare âm | 4,967,499 dòng, chủ yếu hãng 2 (`payment_type` 0/4/3/2); 2,497,015 dòng khớp với một dòng dương | Ghép cặp → `voided`; phần còn lại là `negative_amount` |
+| Dòng trùng chính xác | 124,491 | Cờ `duplicate` |
+| Pickup ngoài tháng của file | 19,520 dòng (từ 2001-01-01 đến 2098-09-11) | Lệch nhẹ → `out_of_period`; ngoài khoảng dữ liệu → quarantine |
+| Tip tiền mặt | 99.99% bằng 0 | Phân tích tip chỉ dùng chuyến thanh toán thẻ |
+| Tip thẻ theo loại chuyến (2024–25) | Nội Manhattan 24.1% (4.5% không tip); từ sân bay 20.4%; đón ngoài Manhattan **9.7% (60.7% không tip)** | Hiện tượng cần giải thích khi phân tích tip |
+
+**Lệch 80/20**: chưa đo (cần PSI/KS ở E6). Có thể đoán trước vài điểm lệch: giá sau 12/2022, tỷ lệ
+`payment_type = 0`, tỷ trọng ngoại ô 2025. Phải kiểm tra trước khi chốt cách chia tập ML (DC7).
+
+## 7. Việc còn lại cho nhóm E
+
+- E1: profile đủ mọi cột × tháng (bản này mới có các cột chính).
+- E2: histogram có chia bin, tốc độ, các thành phần phụ phí (`extra`, `mta_tax`, `improvement_surcharge`).
+- E3: ma trận tương quan; kiểm tra tổng tiền khớp các thành phần; mô hình giá theo `RatecodeID` và giai đoạn cước.
+- E4: autocorrelation; đối chiếu ngày bất thường với thời tiết (X1).
+- E5: Lorenz/Gini, ma trận OD, phân cụm zone, hồi phục theo zone.
+- E6: PSI/KS giữa 80% và 20%; `request_source` (2026).
