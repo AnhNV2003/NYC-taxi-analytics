@@ -130,7 +130,7 @@ flowchart LR
     GOLD --> ES
     SSS --> ES
     SILVER --> SQL
-    ORCH{{Orchestrator<br/>batch recompute + cutoff}} -.->|lịch chạy| BATCH
+    ORCH{{Apache Airflow<br/>batch recompute + cutoff}} -.->|lịch chạy| BATCH
     ORCH -.->|đổi alias + dọn real-time| ES
     ES --> API[Query API<br/>ghép batch + real-time]
     ML -.->|sai số cao → retrain| ORCH
@@ -150,7 +150,7 @@ Quyết định thiết kế:
 | Event time | `tpep_pickup_datetime` là event time; `available_at` (thời điểm nguồn công bố) tạo độ trễ thực tế; streaming có watermark cho dữ liệu đến muộn |
 | Kafka | Mỗi nguồn một topic raw (`raw.curb.api`, `raw.cmt.files`, `raw.mh.push`, `raw.portal.html`) chứa **payload nguyên bản** bọc trong envelope chung; chuẩn hoá ở speed layer bằng adapter theo nguồn |
 | Master dataset | `bronze/` **bất biến, chỉ ghi thêm**: không sửa/xoá; bản sửa đi vào như phiên bản mới. Batch layer luôn tính lại được toàn bộ từ bronze (O1) |
-| Batch recompute | Orchestrator chạy định kỳ theo giờ ảo (mặc định mỗi ngày ảo): B1 → B3 → B4 → đánh giá ML; mỗi lần chạy có `run_id` và `batch_cutoff` (O2) |
+| Batch recompute | **Apache Airflow** chạy DAG định kỳ theo giờ ảo (mặc định mỗi ngày ảo): B1 → B3 → B4 → đánh giá ML; mỗi lần chạy có `run_id` và `batch_cutoff` (O2) |
 | Serving | Elasticsearch: index `batch-*`, `realtime-*`, `ml-*`, `crawler-*`. Batch view ghi vào index mới mỗi lần chạy rồi đổi alias nguyên khối (O3). Alias hợp nhất có **filter theo `batch_cutoff`**: batch phủ `< cutoff`, real-time phủ `≥ cutoff`, không đếm trùng (O4) |
 | Query | Query API ghép batch + real-time theo cutoff; Spark SQL cho truy vấn ad-hoc (O5, V2) |
 
@@ -167,11 +167,12 @@ giai đoạn cuối mới dựng cụm nhiều máy. Code không được biết
 | Kafka | 1 broker KRaft, replication factor 1 | 3 broker, replication factor 3 (`min.insync.replicas=2`) |
 | Elasticsearch | single-node, heap 1 GB | cluster ≥ 2 node, 1 replica cho mỗi index |
 | Kibana | 1 container | 1 container trỏ tới cluster ES |
+| Airflow | `airflow standalone` (LocalExecutor + PostgreSQL), 1 container + 1 Postgres | Scheduler + webserver + PostgreSQL trên máy điều phối; task `spark-submit` lên Spark standalone |
 | Simulator (G) | 1 container chạy cả 4 nguồn | Chạy trên 1 máy riêng (giống "bên ngoài" hệ thống) |
 | Crawler (C) | 1 container / process | Mỗi crawler 1 container, có thể nằm trên máy khác nhau |
 | Dữ liệu | **mẫu**: lịch sử 3 tháng (2023-06 → 2023-08); giả lập 1 tuần (2023-09-01 → 2023-09-07) | đủ 80% lịch sử + 20% giả lập |
 | Compose | `docker/compose.dev.yaml` (một lệnh `up`) | `docker/compose.cluster.node<N>.yaml` theo vai trò từng máy |
-| RAM tối thiểu | ~12–16 GB (ES 1 GB, Kafka 0.5 GB, MinIO, Kibana, simulator, Spark driver 4 GB) | theo cấu hình cluster |
+| RAM tối thiểu | ~14–16 GB (ES 1 GB, Kafka 0.5 GB, Airflow + Postgres ~2 GB, MinIO, Kibana, simulator, Spark driver 4 GB). Máy yếu bật Airflow qua compose profile `orchestration` chỉ khi cần | theo cấu hình cluster |
 
 Quy tắc để dev 1 máy không "gãy" khi lên nhiều máy:
 
@@ -229,7 +230,7 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | R1 | **Canonical schema + module làm sạch dùng chung** | — | M | ✅ |
-| R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (MinIO, Kafka, Elasticsearch, Kibana) + `.env.dev` | — | M | ✅ |
+| R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (MinIO, Kafka, Elasticsearch, Kibana, Airflow) + `.env.dev` | — | M | ✅ |
 | R3 | Nạp **80% lịch sử** (2016-01 → 2023-08) vào MinIO bronze | dữ liệu đã tải | S | |
 | R4 | CI: GitHub Actions chạy `ruff` + `pytest`, đặt làm required check của `main` | — | S | |
 | R5 | Bộ dữ liệu mẫu dùng chung cho dev | R1 (interface) | S | ✅ |
@@ -251,7 +252,7 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 
 **R2: Dev stack 1 máy**
 - `docker/compose.dev.yaml`: MinIO, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap 1 GB),
-  Kibana; Spark chạy `local[*]` trong venv. Cấu hình qua `.env.dev` (copy thành `.env`).
+  Kibana, Airflow + PostgreSQL (profile `orchestration`); Spark chạy `local[*]` trong venv. Cấu hình qua `.env.dev` (copy thành `.env`).
 - Script khởi tạo: bucket MinIO, topic Kafka, index template ES (đọc partition/replica từ `.env`).
 - Tiêu chí xong: trên máy ~16 GB RAM, một lệnh `docker compose ... up` lên đủ dịch vụ; một Spark job
   `local[*]` đọc/ghi được MinIO; Kibana mở được.
@@ -416,7 +417,7 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | O1 | Master dataset bất biến (bronze append-only + kiểm tra) | R3, S4 | S | |
-| O2 | **Orchestrator batch recompute** theo lịch giờ ảo, theo dõi từng lần chạy | B4 | M | ✅ |
+| O2 | **Airflow DAG batch recompute** theo lịch giờ ảo, theo dõi từng lần chạy | B4 | M | ✅ |
 | O3 | **Đổi batch view nguyên khối** (index theo phiên bản + đổi alias) | B4 | S | ✅ |
 | O4 | **Bàn giao batch/speed tại `batch_cutoff`** (alias có filter + dọn real-time cũ) | O2, O3, V1, S2 | M | ✅ |
 | O5 | **Query API hợp nhất** batch + real-time | O4 | M | ✅ |
@@ -429,15 +430,24 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
   khôi phục được; credential của batch/stream job chỉ có quyền ghi bronze, không có quyền xoá.
 - Tiêu chí xong: test kiểm tra không job nào ghi đè hay xoá object trong `bronze/`.
 
-**O2: Orchestrator batch recompute** (`src/orchestrator/`)
-- Service nhẹ (Python + APScheduler, chạy trong container) đọc đồng hồ ảo, mặc định mỗi **1 ngày ảo** chạy
-  chuỗi `spark-submit`: B1 → B3 → O3 → O4 → O6 (đánh giá). Lỗi bước nào thì dừng chuỗi, giữ nguyên view cũ.
-  (Airflow là lựa chọn thay thế nếu RAM cho phép; interface các job không đổi.)
+**O2: Airflow DAG batch recompute** (`airflow/dags/`, job Spark vẫn nằm ở `src/`)
+- **Apache Airflow** (image chính thức + provider `apache-spark`, `elasticsearch`), metadata DB PostgreSQL.
+- DAG `lambda_recompute`: `compute_cutoff` → `b1_bronze_to_silver` → `b3_batch_views` → `o3_swap_views`
+  → `o4_handoff` → `o6_evaluate_model`. Task Spark dùng `SparkSubmitOperator` (connection `spark_default`
+  lấy từ `.env`: `local[*]` ở dev, `spark://…` ở cụm); task ES dùng hook Python. `retries=2`, lỗi bước nào thì
+  các bước sau không chạy, view cũ vẫn phục vụ.
+- **Theo giờ ảo**: lịch DAG tính từ `SIM_SPEEDUP` (1 ngày ảo = `24h / SIM_SPEEDUP`, mặc định 24 phút thật);
+  `max_active_runs=1`, `catchup=False`. Trigger tay qua UI/CLI (`make recompute` gọi `airflow dags trigger`)
+  cho demo.
+- DAG `ml_retrain`: train lại A2, được `o6_evaluate_model` hoặc O6 real-time kích hoạt qua
+  `TriggerDagRunOperator` / Airflow REST API.
+- DAG `maintenance`: dọn index real-time cũ, xoá batch view cũ hơn 2 phiên bản, kiểm tra bronze bất biến (O1).
 - `batch_cutoff` = giờ ảo lúc bắt đầu chạy − biên trễ (`BATCH_LATENESS`, mặc định 6 giờ ảo); B1 chỉ lấy
   bản ghi có event time `< batch_cutoff`.
-- Mỗi lần chạy ghi ES `batch-runs` (`run_id`, `batch_cutoff`, thời lượng từng bước, số dòng, trạng thái);
-  có lệnh chạy tay (`make recompute`) cho demo.
-- Tiêu chí xong: chạy liên tục ≥ 3 chu kỳ trên dữ liệu mẫu; một bước lỗi thì dashboard vẫn đọc view cũ.
+- `run_id` = Airflow `run_id`; ngoài Airflow UI, mỗi lần chạy còn ghi ES `batch-runs` (`run_id`,
+  `batch_cutoff`, thời lượng từng bước, số dòng, trạng thái) để hiện trên Kibana.
+- Tiêu chí xong: DAG chạy liên tục ≥ 3 chu kỳ trên dữ liệu mẫu; một task lỗi thì dashboard vẫn đọc view cũ;
+  DAG được kiểm tra bằng test import (`DagBag` không lỗi) trong CI.
 
 **O3: Đổi batch view nguyên khối**: B4 ghi vào index mới `batch-<view>-r<run_id>`; khi ghi xong và kiểm
 đếm khớp với `gold/` mới đổi alias `batch-<view>` sang index mới trong **một** lệnh `_aliases`; giữ 2 phiên
@@ -461,8 +471,7 @@ bản gần nhất để rollback, xoá bản cũ hơn. Dashboard không bao gi�
 **O6: Feedback loop ML**
 - Sau mỗi recompute: đánh giá mô hình A2 trên dữ liệu mới nhất của batch, ghi `ml-eval`.
 - Liên tục: speed layer so sánh số chuyến thực tế với dự báo theo zone × giờ → `ml-forecast-error`.
-- Sai số (MAE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3 và đánh dấu để O2 **train lại** ở lần chạy
-  kế tiếp. Mô hình lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ dùng phiên bản mới nếu tốt hơn.
+- Sai số (MAE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3 và kích hoạt DAG `ml_retrain` (O2). Mô hình lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ dùng phiên bản mới nếu tốt hơn.
 
 **O7: Test end-to-end Lambda** (chạy trên dev stack + dữ liệu mẫu, không đưa vào CI vì nặng): chạy simulator
 + crawler + S2 trong N giờ ảo, gọi recompute, rồi kiểm tra (a) tổng qua alias/API khớp ground truth quanh mốc
@@ -560,7 +569,7 @@ flowchart LR
     R5 --> B1[B1 Bronze→Silver]:::cp
     R3[R3 Bronze 80%] --> B1
     S1 -.->|phần crawl| B1
-    B1 --> B3[B3 Batch views]:::cp --> B4[B4 Views→ES]:::cp --> O3[O3 View swap]:::cp --> O2[O2 Orchestrator]:::cp --> V1[V1 Serving alias]:::cp
+    B1 --> B3[B3 Batch views]:::cp --> B4[B4 Views→ES]:::cp --> O3[O3 View swap]:::cp --> O2[O2 Airflow DAG]:::cp --> V1[V1 Serving alias]:::cp
     V1 --> O4[O4 Cutoff handoff]:::cp --> O5[O5 Query API]:::cp
     O4 --> O7[O7 Lambda E2E test] --> F
     R3 & S4 --> O1[O1 Immutable bronze]
