@@ -48,9 +48,17 @@ PYTHONPATH=src venv/bin/python src/download_reference_data.py
 
 ### Tải taxi parquet về local (nếu chưa có)
 
+Tải yellow taxi từ `2016-01` đến tháng mới nhất TLC đã công bố (khoảng 9.6 GB cho
+2016-01 → 2026-09) vào `dataset/parquet/YYYY/MM/`:
+
 ```bash
 PYTHONPATH=src venv/bin/python src/install_dataset.py
 ```
+
+- Giới hạn khoảng thời gian: `--start 2020-01 --end 2024-12`.
+- Chạy lại an toàn: file đã tải xong được bỏ qua; file tải dở (`.part`) không bao giờ bị
+  coi là hoàn tất. Script trả exit code 1 nếu còn file lỗi, chạy lại để tải tiếp.
+- Mạng nội bộ có proxy chặn CDN của TLC (`d37ci6vzurychx.cloudfront.net`) sẽ trả 403.
 
 ### Upload raw data lên MinIO
 
@@ -79,4 +87,5 @@ feature mới; phần benchmark là legacy, sẽ được thay thế hoặc xoá
 
 ```bash
 venv/bin/ruff check . && venv/bin/ruff format --check .
+venv/bin/pytest
 ```
