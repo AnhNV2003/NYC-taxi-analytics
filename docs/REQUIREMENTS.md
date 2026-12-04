@@ -115,6 +115,31 @@ Quyết định thiết kế:
 | Serving | Elasticsearch: index `batch-*`, `realtime-*`, `ml-*`; alias chung để Kibana truy vấn liền mạch qua mốc cutoff |
 | Định dạng message Kafka | JSON theo schema chuẩn của R1 (đơn giản, Kibana/debug dễ). Avro + Schema Registry là tuỳ chọn mở rộng |
 
+### 3.1 Hai môi trường: dev trên 1 máy, triển khai cuối trên nhiều máy
+
+Mọi feature (trừ nhóm M) phải **phát triển và chạy được trọn vẹn trên 1 máy** của từng thành viên. Chỉ
+giai đoạn cuối mới dựng cụm nhiều máy. Code không được biết mình đang chạy ở đâu: mọi endpoint lấy từ
+`.env`, nên chuyển môi trường = đổi `.env` + compose file, **không sửa code**.
+
+| Thành phần | Dev (1 máy, mỗi người tự chạy) | Triển khai cuối (nhiều máy) |
+|---|---|---|
+| Spark | `SPARK_MASTER=local[*]` (pyspark trong venv), không cần cluster | Spark standalone: 1 master + worker trên mỗi máy |
+| MinIO | 1 container | MinIO distributed (≥ 2 node, erasure coding) |
+| Kafka | 1 broker KRaft, replication factor 1 | 3 broker, replication factor 3 (`min.insync.replicas=2`) |
+| Elasticsearch | single-node, heap 1 GB | cluster ≥ 2 node, 1 replica cho mỗi index |
+| Kibana | 1 container | 1 container trỏ tới cluster ES |
+| Dữ liệu | **mẫu**: 3 tháng (2026-04 → 2026-06) cho batch, 1 tuần (2026-07) cho stream | đủ 2016-01 → 2026-09 (689M chuyến) |
+| Compose | `docker/compose.dev.yaml` (một lệnh `up`) | `docker/compose.cluster.node<N>.yaml` theo vai trò từng máy |
+| RAM tối thiểu | ~12 GB (ES 1 GB, Kafka 0.5 GB, MinIO, Kibana, Spark driver 4 GB) | theo cấu hình cluster |
+
+Quy tắc để dev 1 máy không "gãy" khi lên nhiều máy:
+
+- Không hard-code `localhost`, IP, số partition, số replica: tất cả qua `.env` / tham số.
+- Topic Kafka và index ES tạo bằng script (`scripts/init_kafka.sh`, `scripts/init_es.py`) đọc số
+  partition/replica từ `.env`.
+- Checkpoint streaming và dữ liệu luôn nằm trên MinIO (`s3a://`), không ghi đĩa local.
+- Spark job không dùng `collect()`/`toPandas()` trên dữ liệu lớn, không giả định chạy trên driver.
+
 ---
 
 ## 4. Danh sách feature
@@ -126,9 +151,10 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | R1 | **Canonical schema + module làm sạch dùng chung** | — | M | ✅ |
-| R2 | Hạ tầng: thêm Kafka (KRaft), Elasticsearch, Kibana vào Docker Compose | — | M | ✅ |
+| R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (MinIO, Kafka, Elasticsearch, Kibana) + `.env.dev` | — | M | ✅ |
 | R3 | Nạp raw vào MinIO bronze | dữ liệu đã tải | S | |
 | R4 | CI: GitHub Actions chạy `ruff` + `pytest`, đặt làm required check của `main` | — | S | |
+| R5 | Bộ dữ liệu mẫu dùng chung cho dev | R1 (interface) | S | ✅ |
 
 **R1: Canonical schema + module làm sạch** (`src/taxi/schema.py`, `src/taxi/cleaning.py`)
 - Schema `trips_clean` cố định: tên cột snake_case, kiểu cố định (`vendor_id int`, `passenger_count int`,
@@ -144,10 +170,17 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 - **Hàm thuần trên DataFrame**, dùng được cho cả batch (`spark.read`) lẫn streaming (`readStream`).
 - Tiêu chí xong: unit test cho từng phiên bản schema (lấy mẫu 1 file mỗi phiên bản) và từng cờ.
 
-**R2: Hạ tầng**
-- Thêm vào `docker/`: Kafka (KRaft, 1 broker), Elasticsearch (single-node), Kibana; cấu hình qua `.env`.
-- Health check + hướng dẫn trong `docs/README.md`; kiểm tra tài nguyên RAM cho ES khi chạy cùng Spark.
-- Tiêu chí xong: `docker compose up` lên đủ dịch vụ; tạo được topic, index, mở được Kibana.
+**R2: Dev stack 1 máy**
+- `docker/compose.dev.yaml`: MinIO, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap 1 GB),
+  Kibana; Spark chạy `local[*]` trong venv. Cấu hình qua `.env.dev` (copy thành `.env`).
+- Script khởi tạo: tạo bucket MinIO, topic Kafka, index template ES (đọc partition/replica từ `.env`).
+- Health check + hướng dẫn trong `docs/README.md`.
+- Tiêu chí xong: trên một máy ~16 GB RAM, một lệnh `docker compose ... up` lên đủ dịch vụ; tạo được
+  bucket/topic/index; mở được Kibana; một Spark job `local[*]` đọc/ghi được MinIO.
+
+**R5: Dữ liệu mẫu**: script tạo `dataset/sample/` gồm 3 tháng (2026-04 → 2026-06, cho batch) và 1 tuần
+2026-07 (cho stream), cộng thêm 1 file đại diện cho mỗi phiên bản schema (để test R1). Mọi người dev
+trên mẫu này; dữ liệu đầy đủ chỉ dùng ở nhóm M.
 
 **R3: Bronze**: dùng `upload_to_minio.py` đưa 129 file vào `s3a://taxi-data/bronze/yellow/YYYY/MM/`.
 
@@ -257,11 +290,26 @@ phi lý).
 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
-| D1 | Script chạy end-to-end (`make up`, `make batch`, `make stream`) | tất cả | S | ✅ |
-| D2 | Báo cáo + slide: kiến trúc, 3V, kết quả phân tích/ML | A1–A4, K1–K3 | M | ✅ |
-| D3 | Kịch bản demo (replay stream live, dashboard cập nhật) | K2, K3 | S | ✅ |
+| D1 | Script chạy end-to-end (`make up`, `make batch`, `make stream`), cho cả dev và cluster | R2, M2 | S | |
+| D2 | Báo cáo + slide: kiến trúc, 3V, kết quả phân tích/ML, số liệu hiệu năng trên cụm | A1–A4, K1–K3, M6 | M | ✅ |
+| D3 | Kịch bản demo trên cụm nhiều máy (replay stream live, dashboard cập nhật, tắt 1 node) | K2, K3, M6, M7 | S | ✅ |
 
-### 4.8 Dọn code legacy (không chặn việc khác)
+### 4.8 Triển khai nhiều máy (giai đoạn cuối)
+
+Chỉ bắt đầu khi các feature đã chạy đúng trên 1 máy (cột "Phụ thuộc" = **F** nghĩa là *feature freeze*:
+B1–B4, S1–S3, V1, A2, K1–K3 xong trên dev). Phần chuẩn bị (compose file, script) làm sớm, song song.
+
+| ID | Feature | Phụ thuộc | Cỡ | CP |
+|---|---|---|---|---|
+| M1 | Kiểm kê máy + mạng: danh sách máy, IP Tailscale, phân vai trò, mở port, đồng bộ giờ | — (làm sớm) | S | |
+| M2 | Compose + `.env` cho từng vai trò máy (`compose.cluster.node<N>.yaml`), cấu hình 3 broker Kafka, ES cluster, MinIO distributed, Spark workers | R2 (làm sớm) | M | |
+| M3 | Dựng cụm thật: Spark master + workers, MinIO distributed, Kafka 3 broker, ES cluster, Kibana | F, M1, M2 | M | ✅ |
+| M4 | Chạy dữ liệu đầy đủ: upload 129 file, B1 → B4 trên 689M dòng, huấn luyện A2 trên full data | M3 | M | ✅ |
+| M5 | Stream trên cụm: replay 2026-07 → 2026-09 qua Kafka 3 broker, S2/S3 chạy trên Spark cluster | M3 | S | ✅ |
+| M6 | Tuning + đo đạc: partition, memory, shuffle; số liệu thời gian chạy batch, độ trễ stream, throughput | M4, M5 | M | ✅ |
+| M7 | Kịch bản chịu lỗi cho demo: tắt 1 broker / 1 worker / 1 node ES mà pipeline vẫn chạy | M5 | S | |
+
+### 4.9 Dọn code legacy (không chặn việc khác)
 
 | ID | Feature | Ghi chú |
 |---|---|---|
@@ -282,7 +330,16 @@ flowchart LR
     R1 --> S1
     R1 --> S2
     R2 --> B4
-    V1 --> K2[K2 Real-time dashboard]:::cp --> D3[D3 Demo]:::cp --> D2[D2 Report]:::cp
+    V1 --> K2[K2 Real-time dashboard]:::cp --> F{{Feature freeze<br/>chạy đúng trên 1 máy}}:::cp
+    F --> M3[M3 Dựng cụm nhiều máy]:::cp --> M4[M4 Full data batch]:::cp --> M6[M6 Tuning + đo đạc]:::cp
+    M3 --> M5[M5 Stream trên cụm]:::cp --> M6
+    M6 --> D3[D3 Demo]:::cp --> D2[D2 Report]:::cp
+    M1[M1 Máy + mạng] --> M3
+    M2[M2 Compose cluster] --> M3
+    R2 --> M2
+    M5 --> M7[M7 Chịu lỗi] --> D3
+    R1 --> R5[R5 Sample data]:::cp --> B1
+    R5 --> S1
     S2 --> S3[S3 Anomaly]
     B3 --> S3 --> K2
     B1 --> B2[B2 DQ report]
@@ -296,8 +353,8 @@ flowchart LR
     V1 --> A4
     B4 --> K1[K1 Overview dashboard]
     X2[X2 Zone GeoJSON] --> K1
-    K1 --> D2
-    K3 --> D3
+    K1 --> F
+    K3 --> F
     S1 --> S4[S4 Archive]
     classDef cp fill:#ffd6d6,stroke:#c00,stroke-width:2px
 ```
@@ -306,13 +363,18 @@ flowchart LR
 
 ### 5.2 Critical path: làm nhanh nhất có thể
 
-Hai chuỗi tuần tự hội tụ tại **V1** (serving), rồi tới dashboard real-time và demo:
+Hai chuỗi tuần tự hội tụ tại **V1** (serving) → dashboard real-time → *feature freeze* (mọi thứ chạy đúng
+trên 1 máy) → triển khai nhiều máy → demo:
 
 ```
-Chuỗi batch :  R1 ─► B1 ─► B3 ─► B4 ─┐
-                                      ├─► V1 ─► K2 ─► D3 ─► D2
-Chuỗi stream:  R2 ─► S1 ─► S2 ───────┘
+Chuỗi batch :  R1 ─► R5 ─► B1 ─► B3 ─► B4 ─┐
+                                            ├─► V1 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
+Chuỗi stream:  R2 ─► S1 ─► S2 ─────────────┘
 ```
+
+**Giai đoạn nhiều máy (M3 → M6) là phần cuối của critical path, không nén được nhiều**: cần cả nhóm có mặt
+cùng lúc, cần máy thật và mạng ổn định. Vì vậy phải **đạt feature freeze càng sớm càng tốt** và chuẩn bị
+M1, M2 từ trước (song song), để khi freeze chỉ còn việc dựng và chạy.
 
 | Thứ tự | Việc | Vì sao phải nhanh |
 |---|---|---|
@@ -321,7 +383,8 @@ Chuỗi stream:  R2 ─► S1 ─► S2 ───────┘
 | 3 | **B1** silver | Job nặng nhất (689M dòng); xong mới có dữ liệu sạch cho mọi phân tích |
 | 4 | **S1 → S2** | Phần khó và rủi ro nhất (streaming, watermark, checkpoint) |
 | 5 | **B3 → B4** | Batch views là nguồn của dashboard, baseline anomaly và ML |
-| 6 | **V1 → K2 → D3** | Ghép hai layer; đây là phần chứng minh "Lambda" khi demo |
+| 6 | **V1 → K2** | Ghép hai layer; đây là phần chứng minh "Lambda" |
+| 7 | **M3 → M4/M5 → M6 → D3** | Chạy thật trên nhiều máy với dữ liệu đầy đủ; số liệu hiệu năng cho báo cáo |
 
 Mẹo rút ngắn critical path:
 - Chốt **interface của R1 trước** (tên cột, kiểu, chữ ký hàm) trong 1 ngày đầu để S1/S2 code song song
@@ -341,6 +404,7 @@ Mẹo rút ngắn critical path:
 | Dashboard | Mockup K1/K2/K3 | ngay (dữ liệu mẫu); nối thật khi B4/S2 xong |
 | Stream phụ | S3, S4 | S2 / S1 |
 | Dọn dẹp | L1 | sau B1 |
+| Chuẩn bị đa máy | M1, M2, D1 | sau R2 (song song suốt giai đoạn dev) |
 
 ### 5.4 Lộ trình gợi ý theo giai đoạn
 
@@ -349,10 +413,44 @@ Mẹo rút ngắn critical path:
 | 1. Nền tảng | Có schema chuẩn, hạ tầng, bronze | R1, R2 | R3, R4, X1, X2, mockup dashboard |
 | 2. Hai layer chạy độc lập | Silver + gold có dữ liệu; stream chạy end-to-end vào ES | B1, S1, S2, B3, B4 | B2, A1, V2, A3 |
 | 3. Hợp nhất & ML | Serving liền mạch, anomaly, dự báo | V1, K2 | S3, B5, A2, A4, K1, K3 |
-| 4. Bàn giao | Demo + báo cáo | D3, D2 | D1, L1 |
+| 4. Triển khai nhiều máy | Chạy toàn bộ trên cụm với dữ liệu đầy đủ | M3, M4, M5, M6 | M7, D1 |
+| 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
 
-Chia người (nếu nhóm 3 người): **(1)** R1 → B1 → B3 → B4 → A1; **(2)** R2 → S1 → S2 → S3 → V1 → K2;
-**(3)** X1/X2 → B5 → A2 → A3 → A4 → K1/K3. Người (1) và (2) giữ critical path; người (3) không chặn ai.
+Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev stack R2 + dữ liệu mẫu R5).
+
+### 5.5 Phân công 5 người
+
+| Người | Vai trò | Việc (theo thứ tự) | Critical path |
+|---|---|---|---|
+| **TV1** | Batch lead | R1 → R5 → B1 → B2 → V2 → L1 | ✅ R1, R5, B1 |
+| **TV2** | Batch views & serving | R3 → B3 → B4 → V1 → K1 | ✅ B3, B4, V1 |
+| **TV3** | Streaming | S1 → S2 → S3 → S4 → K2 | ✅ S1, S2, K2 |
+| **TV4** | Hạ tầng & DevOps | R2 → R4 → X2 → M1 → M2 → D1 → **dẫn dắt M3–M7** | ✅ R2, M3 → M6 |
+| **TV5** | Analytics & ML | X1 → B5 → A1 → A3 → A2 → A4 → K3 | (nhánh ML, không chặn ai) |
+| Cả nhóm | | Review PR chéo; D3 demo; D2 báo cáo (mỗi người viết phần mình) | ✅ D3, D2 |
+
+Việc từng người trong mỗi giai đoạn:
+
+| Giai đoạn | TV1 (batch) | TV2 (views/serving) | TV3 (stream) | TV4 (hạ tầng) | TV5 (ML) |
+|---|---|---|---|---|---|
+| 1. Nền tảng | **R1** (chốt interface ngày 1), **R5** | R3; thiết kế schema các batch view + mapping ES | thiết kế message Kafka + topic; S1 trên dữ liệu mẫu | **R2**, R4 | X1, X2 (chuyển cho TV2/TV4) |
+| 2. Hai layer | **B1** (mẫu → 1 năm) | **B3**, **B4** trên silver mẫu | **S2** | hỗ trợ R2 cho cả nhóm; M1 | A1 trên gold mẫu; A3 |
+| 3. Hợp nhất & ML | B2, V2 | **V1**, K1 | S3, S4, **K2** | M2 (compose cluster), D1 | B5, A2, A4, K3 |
+| 4. Nhiều máy | M4: chạy B1 full data | M4: B3/B4 full data, re-index ES | M5: stream trên cụm | **M3**, M6, M7 | M4: train A2 full data |
+| 5. Bàn giao | báo cáo batch | báo cáo serving/dashboard | báo cáo stream + demo live | báo cáo hạ tầng + hiệu năng | báo cáo phân tích/ML |
+
+"Hợp đồng" phải chốt trong **ngày đầu**, để 5 người code song song mà không chờ nhau:
+
+| Hợp đồng | Chủ sở hữu | Người dùng |
+|---|---|---|
+| Schema `trips_clean` + chữ ký hàm `read_trip_file()`, `clean_trips()` (R1) | TV1 | TV2, TV3, TV5 |
+| Tên biến `.env`, tên bucket/prefix MinIO, port dịch vụ (R2) | TV4 | tất cả |
+| Topic Kafka + JSON schema message (S1) | TV3 | TV4 (script tạo topic), TV2 (mapping index real-time) |
+| Schema các batch view `gold/*` (B3) | TV2 | TV5, TV3 (baseline cho S3) |
+| Tên index + mapping Elasticsearch (V1) | TV2 | TV3, TV5, TV4 (Kibana) |
+
+Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.example`, `docs/contracts/*.md`),
+merge vào `main` trước khi ai đó code dựa trên nó.
 
 ---
 
@@ -361,9 +459,10 @@ Chia người (nếu nhóm 3 người): **(1)** R1 → B1 → B3 → B4 → A1; 
 | Mã | Yêu cầu |
 |---|---|
 | N1 | **Tái lập**: toàn bộ chạy được từ repo sạch với `.env` + Docker Compose; không hard-code IP/đường dẫn |
+| N1b | **Không phụ thuộc môi trường**: cùng một code chạy dev 1 máy và cụm nhiều máy, chỉ khác `.env` + compose file (mục 3.1) |
 | N2 | **Idempotent**: chạy lại batch job không nhân đôi dữ liệu; streaming có checkpoint, restart không mất/trùng cửa sổ |
 | N3 | **Nhất quán batch/stream**: cùng dữ liệu đầu vào → cùng số liệu aggregate (test so sánh) |
-| N4 | **Hiệu năng**: B1 full 689M dòng hoàn thành trong một lần chạy trên cluster hiện có (4 worker × 12 core × 24 GB); stream end-to-end < 30 s |
+| N4 | **Hiệu năng**: trên dev, mọi job chạy xong trên dữ liệu mẫu trong vài phút; trên cụm, B1 full 689M dòng hoàn thành trong một lần chạy, stream end-to-end < 30 s |
 | N5 | **Kiểm thử**: unit test cho R1 (mọi phiên bản schema, mọi cờ DQ), test tích hợp nhỏ cho B1/S2; CI chạy `ruff` + `pytest` |
 | N6 | **Quy trình git**: branch `feat/…` + Conventional Commits + PR vào `main` (đã bật branch protection) |
 
@@ -373,9 +472,11 @@ Chia người (nếu nhóm 3 người): **(1)** R1 → B1 → B3 → B4 → A1; 
 
 1. Giảng viên có chấp nhận nguồn dữ liệu taxi không? (không nằm trong danh sách gợi ý ở mục 3 của đề, danh
    sách chỉ mang tính tham khảo).
-2. Deadline, tiêu chí chấm, số thành viên, hình thức báo cáo (chưa có trong PDF; có thể trong
-   `Project-registration.xlsx`).
+2. Deadline, tiêu chí chấm, hình thức báo cáo: chưa có trong PDF, có thể nằm trong
+   `Project-registration.xlsx` (nhóm đã chốt 5 thành viên).
 3. Có bắt buộc HDFS/Hadoop như sơ đồ đề bài không, hay MinIO (S3) được chấp nhận thay thế?
 4. Có cần thêm MongoDB, hay Elasticsearch đủ cho serving layer?
 5. `BATCH_CUTOFF` và hệ số replay dùng khi demo.
 6. Ý nghĩa của `request_source` (A, CC, EH…, HV…) và `VendorID` 3/4/5: chờ data dictionary mới của TLC.
+7. Giai đoạn nhiều máy: dùng bao nhiêu máy, cấu hình (CPU/RAM/đĩa) từng máy, máy nào chạy dịch vụ nào, và
+   có kết nối được với nhau không (Tailscale như project cũ?).
