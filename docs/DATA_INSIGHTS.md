@@ -179,7 +179,7 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
 - **Hệ quả**:
   - Proxy "cung sắp có" của một zone = số chuyến trả khách gần đây tại zone đó (dùng cho A4).
   - Cần các view `zone_net_flow`, `earnings_zone_hour`.
-  - Phân cụm zone theo nhịp hoạt động (E5).
+  - Phân cụm zone theo nhịp hoạt động (A6).
 
 ## 6. Chất lượng dữ liệu, hãng, thanh toán (E6)
 
