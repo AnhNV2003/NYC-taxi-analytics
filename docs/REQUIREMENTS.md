@@ -599,7 +599,7 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
 
 **O2: Airflow DAG batch recompute** (`airflow/dags/`, job Spark vẫn nằm ở `src/`)
 - **Apache Airflow** (image chính thức + provider `apache-spark`, `elasticsearch`), metadata DB PostgreSQL.
-- DAG `lambda_recompute`: `compute_cutoff` → `b1_bronze_to_silver` → `b3_batch_views` → `o3_swap_views`
+- DAG `lambda_recompute`: `compute_cutoff` → `b1_bronze_to_silver` → `dc6_dq_gates` → `b3_batch_views` → `o3_swap_views`
   → `o4_handoff` → `o6_evaluate_model`. Task Spark dùng `SparkSubmitOperator` (connection `spark_default`
   lấy từ `.env`: `local[*]` ở dev, `spark://…` ở cụm); task ES dùng hook Python. `retries=2`, lỗi bước nào thì
   các bước sau không chạy, view cũ vẫn phục vụ.
@@ -980,110 +980,8 @@ Khối lượng ước tính theo cỡ việc (S = 1, M = 2.5, L = 5 ngày-ngư�
 | **TV4** | Hạ tầng, crawler & Airflow; dẫn dắt triển khai nhiều máy | ~29 ngày + M3–M7 | R2, C0, C1, O2, M3 → M6 |
 | **TV5** | Simulator & phân tích thị trường | ~29 ngày | G0, G1 |
 
-**TV1: Dữ liệu & chất lượng**
-
-| Thứ tự | Feature | Cỡ | Đầu ra chính |
-|---|---|---|---|
-| 1 | R1 Canonical schema + khung làm sạch | M | `src/taxi/schema.py`, `read_trip_file()`, `clean_trips()` |
-| 2 | R5 Dữ liệu mẫu | S | `dataset/sample/` |
-| 3 | R3 Nạp 80% lịch sử vào bronze | S | `bronze/historical/` |
-| 4 | E1 Profiling cột × tháng | S | `gold/eda/column_profile` |
-| 5 | E6 Chất lượng, hãng, lệch 80/20 | S | Danh sách vấn đề + quy tắc đề xuất |
-| 6 | DC1 Rulebook + engine | S | `conf/cleaning_rules.yaml` |
-| 7 | DC2 Chuẩn hoá & sửa lỗi sửa được | M | Quy tắc fix |
-| 8 | DC3 Khử trùng & cặp huỷ | M | Quy tắc `duplicate`, `voided` |
-| 9 | DC4 Outlier & giá trị bất hợp lý | M | Quy tắc flag/quarantine |
-| 10 | DC5 Lưu trữ silver + quarantine | S | `silver/trips_clean`, `silver/trips_quarantine` |
-| 11 | B1 Bronze → silver (lịch sử, sau đó ghép dữ liệu crawl) | M | Job Spark |
-| 12 | DC6 DQ gates | M | Task trong DAG, ES `dq-checks` |
-| 13 | B2 Báo cáo DQ | S | `gold/dq_report` |
-| 14 | E2 Đơn biến + outlier | M | `gold/eda/distributions` |
-| 15 | E7 Báo cáo EDA | S | `docs/DATA_INSIGHTS.md` hoàn chỉnh |
-| 16 | K0 Dashboard dữ liệu & 3V | M | Saved objects trong `kibana/` |
-| 17 | V2 Spark SQL ad-hoc | S | Notebook truy vấn |
-| 18 | L1 Dọn code legacy | S | `legacy/` |
-| Cụm | M4: B1 trên toàn bộ 80% lịch sử + DQ gates | | |
-
-**TV2: Serving & dự báo**
-
-| Thứ tự | Feature | Cỡ | Đầu ra chính |
-|---|---|---|---|
-| 1 | B3 Batch views | M | `gold/*` |
-| 2 | B4 Views → Elasticsearch | S | Index `batch-*` |
-| 3 | O3 Đổi batch view nguyên khối | S | Index theo phiên bản + alias |
-| 4 | V1 Index + alias hợp nhất | S | Mapping, alias |
-| 5 | O4 Bàn giao tại `batch_cutoff` | M | `lambda-state`, alias có filter |
-| 6 | O5 Query API | M | `src/serving/api.py` |
-| 7 | E4 EDA thời gian | M | `gold/eda/daily`, baseline dự báo |
-| 8 | B5 Enrichment zone + thời tiết + ngày lễ | S | Cột enrichment trong silver/gold |
-| 9 | DC7 Bộ dữ liệu ML | L | `ml/demand_zone_hour`, `ml/trip_fare`, `ml/trip_tip` |
-| 10 | A2 Dự báo nhu cầu | L | Model + ES `ml-demand-forecast` |
-| 11 | A4 Khuyến nghị điều xe | M | ES `dispatch-recommendations`, precision@10 |
-| 12 | O6 Feedback loop ML | M | `ml-eval`, `ml-forecast-error`, kích hoạt `ml_retrain` |
-| 13 | K3 Dashboard điều phối & dự báo | M | Saved objects |
-| Cụm | M4: B3/B4 trên toàn bộ dữ liệu, DC7, train A2 | | |
-
-**TV3: Speed layer & phát hiện bất thường**
-
-| Thứ tự | Feature | Cỡ | Đầu ra chính |
-|---|---|---|---|
-| 1 | S1 Adapter 4 nguồn (+ DLQ cho payload lệch schema) | M | `src/taxi/adapters/` |
-| 2 | E3 EDA hai biến + mô hình giá kỳ vọng | M | Ma trận tương quan, mô hình giá |
-| 3 | S2 Streaming job | L | ES `realtime-*` (có `processed_at`) |
-| 4 | S3 Bất thường real-time | M | ES `realtime-alerts` |
-| 5 | C5 Đối soát với ground truth | M | Báo cáo thiếu/trùng/hỏng |
-| 6 | K2 Dashboard real-time | M | Saved objects |
-| 7 | A3 Giá bất thường / gian lận | M | `gold/a3_suspicious_trips`, ES `ml-fraud-scores` |
-| 8 | A5 Ngày/giờ bất thường & sự kiện | S | `gold/a5_anomalies`, index `events` |
-| 9 | A8 Hành vi tip | M | Model + kết luận |
-| 10 | A9 Thu nhập tài xế | S | `gold/a9_earnings` |
-| 11 | K6 Dashboard tài xế & tip | S | Saved objects |
-| 12 | K7 Dashboard gian lận & bất thường | S | Saved objects |
-| 13 | O7 Test end-to-end Lambda | M | `make test-lambda` |
-| Cụm | M5: stream trên cụm; chạy lại O7 (M6) | | |
-
-**TV4: Hạ tầng, crawler & Airflow**
-
-| Thứ tự | Feature | Cỡ | Đầu ra chính |
-|---|---|---|---|
-| 1 | R2 Dev stack (gồm Airflow) | M | `docker/compose.dev.yaml`, `.env.example` |
-| 2 | R4 CI | S | GitHub Actions |
-| 3 | C0 Khung crawler (producer idempotent) | M | `src/crawlers/common/` |
-| 4 | C1 Crawler REST (G1) | M | Crawler + test |
-| 5 | C2 Crawler file (G2) | S | Crawler + test |
-| 6 | S4 Archive raw vào bronze | S | `bronze/crawl/` |
-| 7 | O2 Airflow DAGs | M | `airflow/dags/` |
-| 8 | K8 Nền tảng dashboard | S | `kibana/`, `scripts/kibana_sync.py`, index `events`, `trips-sample` |
-| 9 | C3 Crawler push (G3) | S | Crawler + test |
-| 10 | C6 Backfill / catch-up | M | Luồng catch-up, `crawl_lag` |
-| 11 | C7 Thu thập bản sửa/huỷ | M | Incremental + upsert theo version |
-| 12 | K4 Dashboard crawler | S | Saved objects |
-| 13 | K5 Dashboard Lambda & pipeline | S | Saved objects |
-| 14 | M1 Kiểm kê máy + mạng | S | Bảng vai trò máy |
-| 15 | M2 Compose cho từng vai trò | M | `docker/compose.cluster.*.yaml` |
-| 16 | M9 Deploy + healthcheck | M | `scripts/deploy.sh`, `scripts/healthcheck.py` |
-| 17 | D1 Script end-to-end | S | `Makefile` |
-| Cụm | **Dẫn dắt M3–M7**: dựng cụm, tuning, đo đạc, chịu lỗi | | |
-
-**TV5: Simulator & phân tích thị trường**
-
-| Thứ tự | Feature | Cỡ | Đầu ra chính |
-|---|---|---|---|
-| 1 | Spec + payload mẫu G1–G4 | S | `docs/contracts/sources/`, `tests/fixtures/sources/` |
-| 2 | X1 Thời tiết + ngày lễ | S | Bảng thời tiết theo giờ, lịch ngày lễ |
-| 3 | X2 Zone GeoJSON | S | GeoJSON + tâm zone |
-| 4 | G0 Lõi simulator (sửa/huỷ, hạn lưu, chuyến gian lận có nhãn) | M | `src/simulator/`, ground truth |
-| 5 | G1 Curb REST API | M | Endpoint REST |
-| 6 | G2 CMT file drop | M | Thư mục CSV.gz |
-| 7 | G3 Myle/Helix push | M | Endpoint SSE |
-| 8 | G4 TLC portal HTML | M | Trang HTML |
-| 9 | C4 Scraper HTML | M | Crawler + test |
-| 10 | E5 EDA không gian | M | `gold/eda/zone_*`, ma trận OD |
-| 11 | A6 Phân cụm zone | S | `gold/a6_zone_clusters` |
-| 12 | A1 Thống kê & xu hướng | M | `gold/a1_*`, ES `analytics-trend` |
-| 13 | A7 Tác động chính sách (DiD) | M | `gold/a7_policy_did` |
-| 14 | K1 Dashboard thị trường & chính sách | M | Saved objects |
-| Cụm | M5: simulator đủ 20% | | |
+Việc cụ thể của từng người (các bước, đầu vào, đầu ra, tiêu chí xong, bàn giao cho ai) nằm ở
+**`docs/ASSIGNMENTS.md`**.
 
 **Cả nhóm**: review PR chéo; M3–M7 (do TV4 dẫn dắt); D3 demo; D2 báo cáo (mỗi người viết phần mình).
 
