@@ -21,4 +21,4 @@ ignore = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["install_dataset", "download_reference_data", "project_config", "spark_session"]
+known-first-party = ["taxi", "simulator", "crawler", "serving", "install_dataset", "download_reference_data", "project_config", "spark_session"]

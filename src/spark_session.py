@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 
 from pyspark.sql import SparkSession
 
@@ -31,6 +32,9 @@ def build_spark_session(
     """Tạo SparkSession đọc/ghi object store qua S3A; master lấy từ `SPARK_MASTER`."""
     # Worker phải dùng cùng Python với driver, nếu không Spark báo lệch phiên bản.
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    # Python đổi datetime không múi giờ theo TZ của process: ép về giờ New York như dữ liệu.
+    os.environ["TZ"] = "America/New_York"
+    time.tzset()
     builder = (
         SparkSession.builder.appName(app_name)
         .config("spark.hadoop.fs.s3a.endpoint", endpoint)
@@ -42,6 +46,8 @@ def build_spark_session(
         .config("spark.driver.bindAddress", "0.0.0.0")
         .config("spark.driver.memory", DEFAULT_SPARK_DRIVER_MEMORY)
         .config("spark.sql.session.timeZone", "America/New_York")
+        .config("spark.driver.extraJavaOptions", "-Duser.timezone=America/New_York")
+        .config("spark.executor.extraJavaOptions", "-Duser.timezone=America/New_York")
         .config("spark.jars.ivy", DEFAULT_SPARK_IVY_DIR)
         .config("spark.shuffle.readHostLocalDisk", "false")
     )
