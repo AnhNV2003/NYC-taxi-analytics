@@ -161,3 +161,36 @@ số `pickups`, `dropoffs`, `revenue`, `avg_fare`, `avg_distance`, `avg_duration
 make lint   # ruff check + ruff format --check (PEP 8, dòng ≤ 100 ký tự)
 make test   # pytest
 ```
+
+## Điều phối và demo trên một máy
+
+Sau khi các service và bucket đã sẵn sàng, làm lần lượt:
+
+```bash
+make bronze
+make silver
+make gold CUTOFF=2023-09-01
+make publish SINCE=all
+make handoff
+make sim-build
+make sim crawl stream api
+make train
+make up-all
+make dashboards
+```
+
+Airflow trên localhost:8080 có các DAG `lambda_recompute`, `ml_forecast`, `ml_retrain`
+và `maintenance`. Các DAG tạm dừng khi mới cài. Bật `ml_forecast` để chạy mỗi giờ ảo.
+Khi chạy forecast bằng Airflow, dừng service `forecast` nếu trước đó đã bật service này.
+Dùng `make recompute` để trigger thủ công hoặc bật lịch `lambda_recompute`. Theo dõi từng
+task và số dòng của lần chạy qua `batch-runs`. B1 kiểm lại manifest trước khi chọn tháng lịch sử
+cần xử lý tiếp. Cutoff lấy theo giờ simulator, trừ biên trễ cấu hình qua `BATCH_LATENESS`.
+
+`make analytics START=2023-08-01 END=2023-09-01` tính xu hướng và phát hiện bất thường trên
+dữ liệu batch. A5 cần tám tuần lịch sử trước ngày bắt đầu và dữ liệu thời tiết, ngày lễ từ
+`make external`. Dùng `make alerts START=2023-09-01T00:00 END=2023-09-01T03:00` để chạy
+S3 trên một khoảng đã phát. Kibana ở localhost:5601 và API ở localhost:8001.
+
+Khi cả hai phía cutoff đã có dữ liệu, `make test-lambda` so sánh alias `zone-demand` và API
+`/demand` với từng index cụ thể quanh cutoff. Dùng `make reconcile` để đối chiếu số chuyến
+crawler với ground truth của simulator theo nguồn và giờ.

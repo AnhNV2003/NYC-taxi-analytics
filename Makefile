@@ -8,7 +8,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish
+.PHONY: silver gold publish recompute analytics dashboards alerts test-lambda
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,6 +78,22 @@ gold: ## Silver -> gold batch views (B3); CUTOFF=ISO-8601, mặc định SIM_STA
 
 publish: ## Gold -> Elasticsearch + đổi alias (B4, O3); SINCE=auto|all|YYYY-MM-DD
 	$(PY) -m taxi.jobs.b4_publish $(if $(SINCE),--since $(SINCE)) $(if $(RUN_ID),--run-id $(RUN_ID))
+
+recompute: ## Kích hoạt DAG lambda_recompute
+	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute
+
+analytics: ## Tạo A1/A5 và publish vào Elasticsearch (START/END là ngày New York)
+	$(PY) -m taxi.jobs.a1_trend --start $(START) --end $(END) --publish
+	$(PY) -m taxi.jobs.a5_anomalies --start $(START) --end $(END) --publish
+
+alerts: ## Chạy phát hiện bất thường S3 (START/END là mốc giờ New York)
+	$(PY) -m taxi.jobs.s3_alerts --start $(START) --end $(END)
+
+dashboards: ## Import các dashboard và data view Kibana
+	$(PY) scripts/kibana_sync.py import
+
+test-lambda: ## Kiểm tra API và alias có khớp qua batch_cutoff
+	$(PY) scripts/verify_lambda.py
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .

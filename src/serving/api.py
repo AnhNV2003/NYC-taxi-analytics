@@ -42,12 +42,15 @@ def parse_time(text: str) -> datetime:
     return ts if ts.tzinfo else ts.replace(tzinfo=esu.NY)
 
 
-def cutoff(es, view: str = "zone-demand") -> datetime | None:
+def serving_state(es, view: str = "zone-demand") -> dict:
     try:
-        doc = es.get(index=STATE_INDEX, id=view)["_source"]
+        return es.get(index=STATE_INDEX, id=view)["_source"]
     except NotFoundError:
-        return None
-    return datetime.fromisoformat(doc["batch_cutoff"])
+        return {}
+
+
+def state_cutoff(state: dict) -> datetime | None:
+    return datetime.fromisoformat(state["batch_cutoff"]) if state else None
 
 
 def split(
@@ -103,7 +106,8 @@ def demand(
     if hi <= lo:
         raise HTTPException(400, "`to` phải sau `from`")
     # batch chỉ có độ mịn 1 giờ
-    parts = split(lo, hi, cutoff(es)) if grain == "1h" else [("realtime", lo, hi)]
+    state = serving_state(es)
+    parts = split(lo, hi, state_cutoff(state)) if grain == "1h" else [("realtime", lo, hi)]
     rows, served = [], []
     for layer, a, b in parts:
         filters = [
@@ -112,7 +116,7 @@ def demand(
         ]
         if zone is not None:
             filters.append({"term": {"zone_id": zone}})
-        index = BATCH_DEMAND if layer == "batch" else REALTIME_DEMAND
+        index = state.get("batch_index", BATCH_DEMAND) if layer == "batch" else REALTIME_DEMAND
         got = _search(es, index, filters, DEMAND_FIELDS, limit - len(rows))
         rows += [{**r, "served_from": layer} for r in got]
         served.append(
@@ -129,12 +133,13 @@ def kpi(start: str = Query(alias="from"), end: str = Query(alias="to")) -> dict:
     if hi <= lo:
         raise HTTPException(400, "`to` phải sau `from`")
     out, served = [], []
-    for layer, a, b in split(lo, hi, cutoff(es)):
+    state = serving_state(es)
+    for layer, a, b in split(lo, hi, state_cutoff(state)):
         rng = {"range": {"window_start": {"gte": a.isoformat(), "lt": b.isoformat()}}}
         if layer == "batch":
             got = _search(
                 es,
-                BATCH_KPI,
+                state.get("kpi_index", BATCH_KPI),
                 [rng],
                 ["date", "trips", "revenue", "avg_fare", "avg_distance", "avg_duration_min"],
                 1000,

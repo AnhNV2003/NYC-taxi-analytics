@@ -164,7 +164,13 @@ services:
       PYTHONPATH: /opt/project/src
       PROJECT_ROOT: /opt/project
       # Endpoint bên trong mạng container (ghi đè giá trị của host trong .env).
-      SPARK_MASTER: local[*]
+      SPARK_MASTER: '${AIRFLOW_SPARK_MASTER:-local[4]}'
+      SPARK_DRIVER_MEMORY: ${AIRFLOW_SPARK_DRIVER_MEMORY:-5g}
+      AIRFLOW_CONN_SPARK_DEFAULT: '${AIRFLOW_CONN_SPARK_DEFAULT:-spark://local%5B4%5D?deploy-mode=client}'
+      SIM_SPEEDUP: ${SIM_SPEEDUP:-60}
+      SIM_START: ${SIM_START:-2023-09-01}
+      BATCH_LATENESS: ${BATCH_LATENESS:-6}
+      SIM_URL: http://simulator:8000
       SPARK_DRIVER_HOST: localhost
       MINIO_ENDPOINT: http://silo:9000
       MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
@@ -178,6 +184,7 @@ services:
       - airflow-home:/opt/airflow
       - ../src:/opt/project/src:ro
       - ../conf:/opt/project/conf:ro
+      - ../dataset/reference:/opt/project/dataset/reference:ro
       - ../airflow:/opt/project/airflow:ro
       - spark-ivy:/home/airflow/.ivy2
     depends_on:

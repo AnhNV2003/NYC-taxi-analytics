@@ -23,7 +23,12 @@ STATE_INDEX = "lambda-state"
 
 
 def latest_run(es) -> dict:
-    res = es.search(index="batch-runs", size=1, sort=[{"started_at": "desc"}])
+    res = es.search(
+        index="batch-runs",
+        size=1,
+        sort=[{"started_at": "desc"}],
+        query={"term": {"status": "success"}},
+    )
     hits = res["hits"]["hits"]
     if not hits:
         raise SystemExit("chưa có batch run nào trong batch-runs")
@@ -69,6 +74,7 @@ def handoff(es, cutoff: str, run_id: str, retention_days: int) -> dict:
                 "run_id": run_id,
                 "batch_index": batch_index,
                 "realtime_index": realtime_index,
+                "kpi_index": concrete_index(es, "batch-daily_kpi"),
                 "updated_at": datetime.now(UTC).isoformat(),
             }
         )
