@@ -22,3 +22,14 @@ def test_alias_filters_are_complementary():
     batch, live = acts[1]["add"], acts[2]["add"]
     assert batch["filter"]["range"]["window_start"] == {"lt": "2023-09-01T00:00:00-04:00"}
     assert live["filter"]["range"]["window_start"] == {"gte": "2023-09-01T00:00:00-04:00"}
+
+
+def test_batch_kpi_does_not_sort_by_unmapped_zone():
+    from unittest.mock import Mock
+
+    from serving.api import _search
+
+    es = Mock()
+    es.search.return_value = {"hits": {"hits": []}}
+    _search(es, "batch-daily_kpi", [], ["date", "trips"], 10)
+    assert es.search.call_args.kwargs["sort"] == ["window_start"]

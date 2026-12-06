@@ -69,7 +69,7 @@ def _search(es, index: str, filters: list[dict], fields: list[str], limit: int) 
         index=index,
         size=limit,
         query={"bool": {"filter": filters}},
-        sort=[{"window_start": "asc"}, {"zone_id": "asc"}],
+        sort=["window_start", "zone_id"] if "zone_id" in fields else ["window_start"],
         source=fields,
         ignore_unavailable=True,
     )
@@ -96,7 +96,7 @@ def demand(
     end: str = Query(alias="to"),
     zone: int | None = None,
     grain: str = Query("1h", pattern="^(1h|5m)$"),
-    limit: int = Query(5000, le=10000),
+    limit: int = Query(5000, ge=1, le=10000),
 ) -> dict:
     es = esu.client()
     lo, hi = parse_time(start), parse_time(end)
@@ -126,6 +126,8 @@ def kpi(start: str = Query(alias="from"), end: str = Query(alias="to")) -> dict:
     """KPI theo ngày: batch-daily_kpi trước cutoff, cộng từ realtime-zone-demand sau cutoff."""
     es = esu.client()
     lo, hi = parse_time(start), parse_time(end)
+    if hi <= lo:
+        raise HTTPException(400, "`to` phải sau `from`")
     out, served = [], []
     for layer, a, b in split(lo, hi, cutoff(es)):
         rng = {"range": {"window_start": {"gte": a.isoformat(), "lt": b.isoformat()}}}
