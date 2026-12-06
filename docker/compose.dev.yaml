@@ -1,0 +1,182 @@
+# Dev stack chạy trên 1 máy (feature R2). Chạy từ thư mục gốc: `make up` / `make up-all`.
+# Spark không chạy container: job chạy local[*] trong venv hoặc trong image Airflow.
+# Trên host dùng cổng publish; giữa các container dùng tên service (silo:9000, kafka:19092, ...).
+
+name: nyc-taxi-dev
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # ---- Object storage (S3 API, Silo = bản fork MinIO)
+  silo:
+    <<: *restart
+    image: ${SILO_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${SILO_API_PORT:-9000}:9000"
+      - "${BIND_HOST:-127.0.0.1}:${SILO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - silo-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  silo-init:
+    image: ${SILO_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
+    depends_on:
+      silo:
+        condition: service_healthy
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      BUCKETS: ${MINIO_BUCKET:-taxi-data}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mcli alias set dev http://silo:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
+        for b in $$BUCKETS; do mcli mb --ignore-existing "dev/$$b"; done
+    restart: "no"
+
+  # ---- Kafka (KRaft, 1 node)
+  kafka:
+    <<: *restart
+    image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # INTERNAL: cho container khác; EXTERNAL: cho client trên host (crawler, Spark trong venv).
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://${KAFKA_EXTERNAL_HOST:-localhost}:${KAFKA_PORT:-9092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: ${KAFKA_PARTITIONS:-3}
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_RETENTION_HOURS:-72}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${KAFKA_PORT:-9092}:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 18
+
+  kafka-init:
+    image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      TOPICS: ${KAFKA_TOPICS:-raw.curb.api raw.cmt.files raw.mh.push raw.portal.html raw.dlq}
+      PARTITIONS: ${KAFKA_PARTITIONS:-3}
+      REPLICATION: ${KAFKA_REPLICATION:-1}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        for t in $$TOPICS; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists \
+            --topic "$$t" --partitions "$$PARTITIONS" --replication-factor "$$REPLICATION"
+        done
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list
+    restart: "no"
+
+  # ---- Serving + dashboard
+  elasticsearch:
+    <<: *restart
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-9.5.7}
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"   # chỉ cho dev
+      ES_JAVA_OPTS: -Xms${ES_HEAP:-2g} -Xmx${ES_HEAP:-2g}
+    ulimits:
+      nofile: { soft: 65535, hard: 65535 }
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${ES_PORT:-9200}:9200"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+
+  kibana:
+    <<: *restart
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-9.5.7}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?set KIBANA_ENCRYPTION_KEY in .env}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${KIBANA_PORT:-5601}:5601"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5601/api/status >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 40
+
+  # ---- Điều phối (profile orchestration)
+  airflow:
+    <<: *restart
+    profiles: ["orchestration"]
+    build:
+      context: ..
+      dockerfile: docker/airflow/Dockerfile
+    image: nyc-taxi-airflow:dev
+    command: standalone
+    environment:
+      # Dev: metadata dùng SQLite (mặc định của standalone). Cụm: trỏ SQL_ALCHEMY_CONN sang PostgreSQL.
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"   # chỉ cho dev: không cần đăng nhập
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
+      PYTHONPATH: /opt/project/src
+      PROJECT_ROOT: /opt/project
+      # Endpoint bên trong mạng container (ghi đè giá trị của host trong .env).
+      SPARK_MASTER: local[*]
+      SPARK_DRIVER_HOST: localhost
+      MINIO_ENDPOINT: http://silo:9000
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-taxi-data}
+      KAFKA_BOOTSTRAP: kafka:19092
+      ES_URL: http://elasticsearch:9200
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${AIRFLOW_PORT:-8080}:8080"
+    volumes:
+      - airflow-home:/opt/airflow
+      - ../src:/opt/project/src:ro
+      - ../conf:/opt/project/conf:ro
+      - ../airflow:/opt/project/airflow:ro
+      - spark-ivy:/home/airflow/.ivy2
+    depends_on:
+      silo:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+
+volumes:
+  silo-data:
+  kafka-data:
+  es-data:
+  airflow-home:
+  spark-ivy:

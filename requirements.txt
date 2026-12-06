@@ -1,9 +1,4 @@
-pyspark==4.0.1
+pyspark==4.3.0
 pandas
 pyarrow
 requests
-minio
-matplotlib
-# notebooks
-ipykernel
-nbconvert

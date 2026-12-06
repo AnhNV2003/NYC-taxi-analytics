@@ -14,11 +14,11 @@ việc **chạy song song** được để chia người.
 
 | Mã | Yêu cầu đề bài | Cách đáp ứng trong project |
 |---|---|---|
-| P1 | Kiến trúc Lambda: data collection → batch layer + speed layer → serving layer → query → analytics, có *decision making feedback loop* | Nguồn giả lập → crawler → Kafka → (Spark batch trên MinIO) + (Spark Structured Streaming) → Elasticsearch → Spark SQL / Kibana → Spark MLlib; vòng phản hồi bằng dự báo nhu cầu đưa lên dashboard điều phối |
+| P1 | Kiến trúc Lambda: data collection → batch layer + speed layer → serving layer → query → analytics, có *decision making feedback loop* | Nguồn giả lập → crawler → Kafka → (Spark batch trên Silo) + (Spark Structured Streaming) → Elasticsearch → Spark SQL / Kibana → Spark MLlib; vòng phản hồi bằng dự báo nhu cầu đưa lên dashboard điều phối |
 | P2 | Dữ liệu thoả mãn tối thiểu 3V | **Volume**: 689 triệu chuyến, 9.7 GB parquet (80% lưu trữ lịch sử). **Velocity**: 20% mới nhất phát ra liên tục từ các nguồn giả lập theo đồng hồ ảo, crawler kéo về không ngừng. **Variety**: 4 nguồn, mỗi nguồn một giao thức và một cấu trúc (REST JSON lồng nhau, file CSV, push stream XML/JSON lines, trang HTML), có trường rác, đổi schema giữa chừng, cộng parquet lịch sử, zone CSV + shapefile, thời tiết/ngày lễ |
 | P3 | Dashboard trực quan giúp hiểu tổng quan dữ liệu | Kibana, dashboard-as-code: nhóm **business** (thị trường & chính sách, real-time, điều phối & dự báo, tài xế & tip, gian lận) và nhóm **hệ thống** (dữ liệu & 3V, crawler, Lambda pipeline) (mục 4.8) |
 | P4 | Phân tích: tối thiểu thống kê, khuyến khích ML/AI, giải quyết bài toán thực tế | EDA chi tiết (mục 4.0.1); thống kê xu hướng, ngày bất thường, tác động chính sách, thu nhập tài xế; ML bắt buộc: dự báo nhu cầu (A2) phục vụ khuyến nghị điều xe (A4) và decision feedback loop; ML tuỳ chọn: gian lận, phân cụm zone, hành vi tip (mục 4.6) |
-| P5 | Công nghệ gợi ý: Kafka; GG bucket / Elasticsearch / MongoDB; Spark; Kibana | Kafka, MinIO (S3-compatible, đóng vai bucket; **không dùng HDFS**), Elasticsearch, Spark, Kibana, Airflow |
+| P5 | Công nghệ gợi ý: Kafka; GG bucket / Elasticsearch / MongoDB; Spark; Kibana | Kafka, Silo (S3, fork Silo), Elasticsearch, Spark, Kibana, Airflow |
 
 **Bài toán thực tế chọn làm trọng tâm**: *Hỗ trợ điều phối taxi*: biết nhu cầu đang ở đâu (real-time),
 sẽ ở đâu (dự báo), và chuyến nào bất thường (gian lận/lỗi đồng hồ).
@@ -111,7 +111,7 @@ flowchart LR
         C1[Crawler REST] & C2[Crawler file] & C3[Crawler push] & C4[Scraper HTML] --> KAFKA[[Kafka<br/>raw.* topics]]
     end
     subgraph BATCH[Batch layer]
-        BRONZE[(MinIO bronze<br/>parquet lịch sử + raw crawl)] --> SILVER[(MinIO silver<br/>trips_clean)] --> GOLD[(MinIO gold<br/>batch views)]
+        BRONZE[(Silo bronze<br/>parquet lịch sử + raw crawl)] --> SILVER[(Silo silver<br/>trips_clean)] --> GOLD[(Silo gold<br/>batch views)]
     end
     subgraph SPEED[Speed layer]
         SSS[Spark Structured Streaming<br/>adapter theo nguồn + clean + window agg + anomaly]
@@ -150,7 +150,7 @@ Quyết định thiết kế:
 
 | Chủ đề | Quyết định |
 |---|---|
-| Lưu trữ batch | MinIO (S3A) theo 3 tầng `bronze/` (raw), `silver/` (trips_clean, partition `year/month`), `gold/` (batch views). MinIO thay HDFS trong sơ đồ đề bài, tương ứng "GG bucket" |
+| Lưu trữ batch | Silo (S3A) theo 3 tầng `bronze/` (raw), `silver/` (trips_clean, partition `year/month`), `gold/` (batch views). Silo thay HDFS trong sơ đồ đề bài, tương ứng "GG bucket" |
 | Batch layer | Nạp sẵn 80% lịch sử. Mỗi lần *batch recompute* gộp thêm dữ liệu crawl đã archive vào bronze → silver/gold bao phủ tới thời điểm hiện tại (đúng tinh thần Lambda: batch tính lại toàn bộ, speed chỉ bù phần chưa được batch xử lý) |
 | Speed layer | Chỉ nhận dữ liệu do crawler đưa về Kafka; không đọc parquet |
 | Velocity | Đồng hồ ảo `SIM_START=2023-09-01`, `SIM_SPEEDUP` (mặc định 60: 1 giờ dữ liệu = 1 phút thật, ≈ 84 chuyến/giây tổng). Nguồn chỉ "công bố" bản ghi có `available_at ≤ giờ ảo hiện tại` |
@@ -161,6 +161,16 @@ Quyết định thiết kế:
 | Serving | Elasticsearch: index `batch-*`, `realtime-*`, `ml-*`, `crawler-*`. Batch view ghi vào index mới mỗi lần chạy rồi đổi alias nguyên khối (O3). Alias hợp nhất có **filter theo `batch_cutoff`**: batch phủ `< cutoff`, real-time phủ `≥ cutoff`, không đếm trùng (O4) |
 | Query | Query API ghép batch + real-time theo cutoff; Spark SQL cho truy vấn ad-hoc (O5, V2) |
 
+### 3.0 Phiên bản công nghệ (chốt 2026-12-06, đã kiểm tra pull được)
+
+| Thành phần | Image / phiên bản | Ghi chú |
+|---|---|---|
+| Object storage | `pgsty/silo:RELEASE.2026-11-12T00-00-00Z` | Fork MinIO còn bảo trì (MinIO ngừng phát hành image community từ 10/2025). Tương thích S3 API và biến `MINIO_*` |
+| Kafka | `apache/kafka:4.4.0` | KRaft, không cần ZooKeeper |
+| Elasticsearch / Kibana | `9.5.7` | Dev tắt security |
+| Airflow | `apache/airflow:3.4.0-python3.12` + Java + PySpark | Image mở rộng ở `docker/airflow/` |
+| Spark | PySpark `4.3.0` (Hadoop 3.5.0) | Gói: `hadoop-aws:3.5.0`, AWS SDK `2.35.4`, `spark-sql-kafka-0-10_2.13:4.3.0` |
+
 ### 3.1 Hai môi trường: dev trên 1 máy, triển khai cuối trên nhiều máy
 
 Mọi feature (trừ nhóm M) phải **phát triển và chạy được trọn vẹn trên 1 máy** của từng thành viên. Chỉ
@@ -170,23 +180,23 @@ giai đoạn cuối mới dựng cụm nhiều máy. Code không được biết
 | Thành phần | Dev (1 máy, mỗi người tự chạy) | Triển khai cuối (nhiều máy) |
 |---|---|---|
 | Spark | `SPARK_MASTER=local[*]` (pyspark trong venv), không cần cluster | Spark standalone: 1 master + worker trên mỗi máy |
-| MinIO | 1 container | MinIO distributed (≥ 2 node, erasure coding) |
+| Silo | 1 container | Silo distributed (≥ 2 node, erasure coding) |
 | Kafka | 1 broker KRaft, replication factor 1 | 3 broker, replication factor 3 (`min.insync.replicas=2`) |
 | Elasticsearch | single-node, heap 1 GB | cluster ≥ 2 node, 1 replica cho mỗi index |
 | Kibana | 1 container | 1 container trỏ tới cluster ES |
-| Airflow | `airflow standalone` (LocalExecutor + PostgreSQL), 1 container + 1 Postgres | Scheduler + webserver + PostgreSQL trên máy điều phối; task `spark-submit` lên Spark standalone |
+| Airflow | `airflow standalone` (LocalExecutor + **SQLite**), 1 container | Scheduler + API server + PostgreSQL trên máy điều phối; task `spark-submit` lên Spark standalone |
 | Simulator (G) | 1 container chạy cả 4 nguồn | Chạy trên 1 máy riêng (giống "bên ngoài" hệ thống) |
 | Crawler (C) | 1 container / process | Mỗi crawler 1 container, có thể nằm trên máy khác nhau |
 | Dữ liệu | **mẫu**: lịch sử 3 tháng (2023-06 → 2023-08); giả lập 1 tuần (2023-09-01 → 2023-09-07) | đủ 80% lịch sử + 20% giả lập |
 | Compose | `docker/compose.dev.yaml` (một lệnh `up`) | `docker/compose.cluster.node<N>.yaml` theo vai trò từng máy |
-| RAM tối thiểu | ~14–16 GB (ES 1 GB, Kafka 0.5 GB, Airflow + Postgres ~2 GB, MinIO, Kibana, simulator, Spark driver 4 GB). Máy yếu bật Airflow qua compose profile `orchestration` chỉ khi cần | theo cấu hình cluster |
+| RAM tối thiểu | ~14–16 GB (ES 1 GB, Kafka 0.5 GB, Airflow ~2 GB, Silo, Kibana, simulator, Spark driver 4 GB). Máy yếu bật Airflow qua compose profile `orchestration` chỉ khi cần | theo cấu hình cluster |
 
 Quy tắc để dev 1 máy không "gãy" khi lên nhiều máy:
 
 - Không hard-code `localhost`, IP, số partition, số replica: tất cả qua `.env` / tham số.
 - Topic Kafka và index ES tạo bằng script (`scripts/init_kafka.sh`, `scripts/init_es.py`) đọc số
   partition/replica từ `.env`.
-- Checkpoint streaming, trạng thái crawler và dữ liệu luôn nằm trên MinIO/Kafka, không ghi đĩa local.
+- Checkpoint streaming, trạng thái crawler và dữ liệu luôn nằm trên Silo/Kafka, không ghi đĩa local.
 - Spark job không dùng `collect()`/`toPandas()` trên dữ liệu lớn, không giả định chạy trên driver.
 
 ### 3.2 Nguồn giả lập và crawler
@@ -197,7 +207,7 @@ theo cách riêng và **thêm trường rác + sự cố** để crawler phải 
 | Nguồn | Dữ liệu gốc | Giao thức | Cấu trúc | Nhịp công bố |
 |---|---|---|---|---|
 | **G1 Curb REST API** | Chuyến VendorID 2 (78%) | HTTP REST, API key, phân trang cursor | JSON lồng nhau (`pickup.location.zone_id`…), tiền theo **cent**, thời gian ISO-8601 có offset `-04:00/-05:00` | Liên tục; mỗi chuyến xuất hiện sau khi trả khách 0–5 phút ảo |
-| **G2 CMT file drop** | Chuyến VendorID 1 (21%) | Thư mục HTTP listing (hoặc bucket MinIO `vendor-drop`) | CSV gzip, header riêng (`PickupTime`, `PU_Zone`…), quãng đường theo **km**, ngày giờ kiểu `MM/DD/YYYY hh:mm AM` | Mỗi 15 phút ảo 1 file; thỉnh thoảng file nộp lại (bản sửa) |
+| **G2 CMT file drop** | Chuyến VendorID 1 (21%) | Thư mục HTTP listing (hoặc bucket Silo `vendor-drop`) | CSV gzip, header riêng (`PickupTime`, `PU_Zone`…), quãng đường theo **km**, ngày giờ kiểu `MM/DD/YYYY hh:mm AM` | Mỗi 15 phút ảo 1 file; thỉnh thoảng file nộp lại (bản sửa) |
 | **G3 Myle/Helix push** | Chuyến VendorID 6 + 7 (0.77%) | Server-Sent Events (kết nối dài, có `Last-Event-ID`) | Trộn 2 định dạng: Myle gửi **XML**, Helix gửi **JSON lines**; xen kẽ event không phải chuyến đi | Đẩy ngay khi chuyến hoàn tất |
 | **G4 TLC public portal** | Tổng hợp **tất cả** chuyến giả lập theo zone × giờ + bảng "chuyến gần đây" | Trang HTML nhiều trang, có phân trang | HTML với bảng, script, quảng cáo, menu; giá trị có định dạng hiển thị (`$1,234.50`, `1.2k`) | Cập nhật mỗi giờ ảo |
 
@@ -236,8 +246,8 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | R1 | **Canonical schema + khung làm sạch dùng chung** (quy tắc cụ thể: nhóm DC) | — | M | ✅ |
-| R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (MinIO, Kafka, Elasticsearch, Kibana, Airflow) + `.env.dev` | — | M | ✅ |
-| R3 | Nạp **80% lịch sử** (2016-01 → 2023-08) vào MinIO bronze | dữ liệu đã tải | S | |
+| R2 | Dev stack 1 máy: `docker/compose.dev.yaml` (Silo, Kafka, Elasticsearch, Kibana, Airflow) + `.env.dev` | — | M | ✅ |
+| R3 | Nạp **80% lịch sử** (2016-01 → 2023-08) vào Silo bronze | dữ liệu đã tải | S | |
 | R4 | CI: GitHub Actions chạy `ruff` + `pytest`, đặt làm required check của `main` | — | S | |
 | R5 | Bộ dữ liệu mẫu dùng chung cho dev | R1 (interface) | S | ✅ |
 
@@ -256,11 +266,11 @@ Ký hiệu cỡ việc: **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày 
 - Tiêu chí xong: unit test cho từng phiên bản schema và từng cờ.
 
 **R2: Dev stack 1 máy**
-- `docker/compose.dev.yaml`: MinIO, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap 1 GB),
-  Kibana, Airflow + PostgreSQL (profile `orchestration`); Spark chạy `local[*]` trong venv. Cấu hình qua `.env.dev` (copy thành `.env`).
-- Script khởi tạo: bucket MinIO, topic Kafka, index template ES (đọc partition/replica từ `.env`).
+- `docker/compose.dev.yaml`: Silo, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap 1 GB),
+  Kibana, Airflow (profile `orchestration`, metadata SQLite); Spark chạy `local[*]` trong venv. Cấu hình qua `.env` (copy từ `.env.example`).
+- Script khởi tạo: bucket Silo, topic Kafka, index template ES (đọc partition/replica từ `.env`).
 - Tiêu chí xong: trên máy ~16 GB RAM, một lệnh `docker compose ... up` lên đủ dịch vụ; một Spark job
-  `local[*]` đọc/ghi được MinIO; Kibana mở được.
+  `local[*]` đọc/ghi được Silo; Kibana mở được.
 
 **R5: Dữ liệu mẫu**: script tạo `dataset/sample/`: lịch sử 3 tháng (2023-06 → 2023-08), giả lập 1 tuần
 (2023-09-01 → 2023-09-07), cộng 1 file đại diện cho mỗi phiên bản schema (test R1).
@@ -494,7 +504,7 @@ song song. Tiêu chí xong: chạy liên tục ≥ 1 giờ thật không lỗi; 
 
 **C0**: mọi crawler ghi **payload nguyên bản** lên Kafka trong envelope chung
 `{source, crawler_id, crawled_at, request{url, status, headers}, content_type, payload}`; trạng thái
-(cursor, file đã tải, `Last-Event-ID`) lưu bền (MinIO hoặc Kafka compacted topic), restart không mất/trùng;
+(cursor, file đã tải, `Last-Event-ID`) lưu bền (Silo hoặc Kafka compacted topic), restart không mất/trùng;
 xuất metrics (số request, lỗi, độ trễ so với giờ ảo) vào ES `crawler-metrics`. Producer Kafka bật
 `enable.idempotence=true`; trùng lặp còn lại do restart được khử theo `trip_uid` ở S2/B1. API key đọc từ
 `.env`, không ghi vào log hay envelope.
@@ -567,7 +577,7 @@ ghi hỏng hoặc lệch schema (version lạ, thiếu trường bắt buộc) v
 
 **S2**: `readStream` các topic `raw.*` → S1 → R1 → khử trùng theo `trip_uid` (có watermark) → aggregate
 cửa sổ 5 phút (mỗi document có `event_time` và `processed_at`) (tumbling) và 1 giờ (sliding 15 phút) theo zone → ghi ES `realtime-zone-demand` (upsert theo
-`zone + window`), checkpoint trên MinIO. Tiêu chí: độ trễ từ lúc nguồn công bố tới ES < 30 giây thật ở
+`zone + window`), checkpoint trên Silo. Tiêu chí: độ trễ từ lúc nguồn công bố tới ES < 30 giây thật ở
 `SIM_SPEEDUP` mặc định; kết quả một cửa sổ khớp với batch khi B1 xử lý lại cùng dữ liệu.
 
 **S3**: so sánh cửa sổ hiện tại với baseline zone × thứ × giờ (z-score) → `realtime-alerts`; kèm cảnh báo
@@ -599,7 +609,7 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
 | O8 | **Job dự báo liên tục**: mỗi giờ ảo sinh dự báo h+1…h+3 cho mọi zone (phục vụ A4, O6) | A2, O2, S2 | M | ✅* |
 
 **O2: Airflow DAG batch recompute** (`airflow/dags/`, job Spark vẫn nằm ở `src/`)
-- **Apache Airflow** (image chính thức + provider `apache-spark`, `elasticsearch`), metadata DB PostgreSQL.
+- **Apache Airflow** (image chính thức + provider `apache-spark`, `elasticsearch`), metadata DB: SQLite ở dev (không thêm service), PostgreSQL ở cụm (SQLite không cho nhiều tiến trình/máy cùng ghi). Log task có thể đẩy lên Silo (remote logging S3).
 - DAG `lambda_recompute`: `compute_cutoff` → `b1_bronze_to_silver` → `dc6_dq_gates` → `b3_batch_views` → `o3_swap_views`
   → `o4_handoff` → `o6_evaluate_model`. Task Spark dùng `SparkSubmitOperator` (connection `spark_default`
   lấy từ `.env`: `local[*]` ở dev, `spark://…` ở cụm); task ES dùng hook Python. `retries=2`, lỗi bước nào thì
@@ -641,7 +651,7 @@ bản gần nhất để rollback, xoá bản cũ hơn. Dashboard không bao gi�
 - Mỗi giờ ảo, khi S2 đã có số chuyến thật của giờ vừa qua: tính sai số dự báo theo zone (WAPE, MAE) → `ml-forecast-error`; tính precision@10 của Top 10 khuyến nghị A4 → cập nhật `dispatch-recommendations`.
 - Sau mỗi recompute: đánh giá A2 trên dữ liệu batch mới nhất → `ml-eval`.
 - **Mức tối thiểu**: sai số (WAPE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3; train lại bằng cách trigger tay DAG `ml_retrain`.
-- **Mức nên có**: tự kích hoạt `ml_retrain` khi vượt ngưỡng. Model lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ thay model đang dùng nếu tốt hơn trên cùng khoảng đánh giá.
+- **Mức nên có**: tự kích hoạt `ml_retrain` khi vượt ngưỡng. Model lưu `models/demand/v<n>/` trên Silo kèm metrics; chỉ thay model đang dùng nếu tốt hơn trên cùng khoảng đánh giá.
 
 **O8: Job dự báo liên tục** (DAG `ml_forecast`, chạy mỗi giờ ảo; bước 1 của vòng lặp)
 - Nạp model A2 đang dùng; dựng feature cho giờ tới bằng **cùng module sinh feature** với lúc train (DC7). Lag 1h/24h/168h lấy từ real-time view (`realtime-zone-demand`) cho phần sau `batch_cutoff`, từ gold cho phần trước.
@@ -822,13 +832,13 @@ Mỗi biểu đồ phải ghi rõ: loại chart, index, trường dữ liệu, v
 ### 4.10 Triển khai nhiều máy (giai đoạn cuối)
 
 Chỉ bắt đầu sau **feature freeze**: mọi feature chạy đúng trên 1 máy. Phần chuẩn bị (M1, M2, M9) làm sớm.
-Lưu trữ dùng **MinIO distributed**; không làm phương án HDFS.
+Lưu trữ dùng **Silo distributed**; không làm phương án HDFS.
 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | M1 | Kiểm kê máy + mạng: danh sách máy, IP Tailscale, phân vai trò, mở port, đồng bộ giờ | — (làm sớm) | S | |
-| M2 | Compose + `.env` cho từng vai trò máy: Kafka 3 broker, ES cluster, MinIO distributed, Spark workers, Airflow, simulator, crawlers | R2 (làm sớm) | M | |
-| M9 | Cài đặt một lệnh + kiểm tra sau cài: `scripts/deploy.sh <vai-trò>` cho từng máy; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, MinIO đủ node, Spark workers, Airflow, đồng hồ simulator, crawler `/health`, `lambda-state` | M2 | M | |
+| M2 | Compose + `.env` cho từng vai trò máy: Kafka 3 broker, ES cluster, Silo distributed, Spark workers, Airflow, simulator, crawlers | R2 (làm sớm) | M | |
+| M9 | Cài đặt một lệnh + kiểm tra sau cài: `scripts/deploy.sh <vai-trò>` cho từng máy; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, Silo đủ node, Spark workers, Airflow, đồng hồ simulator, crawler `/health`, `lambda-state` | M2 | M | |
 | M3 | Dựng cụm thật (bằng M9) | F, M1, M2, M9 | M | ✅ |
 | M4 | Batch đủ dữ liệu: nạp 80% lịch sử (552M chuyến), B1 → B4, DC7, train A2 | M3 | M | ✅ |
 | M5 | Stream trên cụm: simulator đủ 20% + crawler + S2/S3 trên Spark cluster | M3 | S | ✅ |
@@ -839,7 +849,7 @@ Lưu trữ dùng **MinIO distributed**; không làm phương án HDFS.
 
 | ID | Feature | Ghi chú |
 |---|---|---|
-| L1 | Chuyển code benchmark (format/partition/bucketing) và notebook cũ sang `legacy/` hoặc xoá | Sau khi R1/B1 thay thế `trajectory_utils.py` |
+| L1 | ~~Xoá code benchmark và notebook cũ~~ **Đã xong** cùng R2: chỉ giữ `install_dataset.py`, `download_reference_data.py`, `project_config.py`, `spark_session.py` | — |
 
 ### 4.12 Đã loại khỏi phạm vi
 
@@ -855,7 +865,7 @@ feature khác. Phần nhỏ đáng giữ đã được gộp vào feature khác.
 | C10 OAuth2 + xoay vòng secret | Không tăng giá trị cho project | API key cố định trong `.env` (G1, C1) |
 | O1 Bronze bất biến (versioning, IAM) | Quá mức cho project | Quy ước bronze chỉ ghi thêm (DC5) |
 | DC8 Lineage + checksum | Quá mức cho project | Cột lineage (DC5), `_meta.json` (DC7) |
-| M8 Phương án HDFS | Đã chốt dùng MinIO | — |
+| M8 Phương án HDFS | Đã chốt dùng Silo | — |
 
 ---
 
@@ -983,7 +993,6 @@ Mẹo rút ngắn critical path:
 | ML | DC7 → A2 → O8 → A4, O6; tuỳ chọn A3, A6, A8 | B1 + B5 |
 | Dashboard | K8 trước; K0, K1, K4–K7 | K8 xong; dựng trên dữ liệu mẫu rồi nối dữ liệu thật |
 | Điều phối Lambda | O6 (sau A2 + O2), O7 (sau O4) | |
-| Dọn dẹp | L1 | sau B1 |
 
 ### 5.4 Lộ trình theo giai đoạn
 
@@ -993,7 +1002,7 @@ Mẹo rút ngắn critical path:
 | 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, DC5, B1, B3, B4 | G2–G4, C2, C3, S1, S4, DC6, B2, B5, E3, E5, O2 |
 | 3. Speed, ML & dashboard | Stream end-to-end vào ES; serving liền mạch; ML; mọi dashboard | S2, O3, O2, V1, O4, O5, K2, DC7, A2, O8, A4 | C4–C7, S3, O6, O7, A1, A5, A7, A9, E7, K0, K1, K3–K7, V2, M1, M2, M9; tuỳ chọn A3, A6, A8 |
 | 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M3, M4, M5, M6 | M7, D1 |
-| 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
+| 5. Bàn giao | Demo + báo cáo | D3, D2 | |
 
 Giai đoạn 1–3 chạy **hoàn toàn trên máy của từng người** (dev stack R2 + dữ liệu mẫu R5).
 
@@ -1030,7 +1039,7 @@ Việc từng người trong mỗi giai đoạn:
 | 2. Nguồn + batch | **DC5**, **B1** (lịch sử), DC6, B2, E2 | **B3**, **B4**, O3, B5 | **S1** trên fixtures, E3 | **C0**, **C1**, C2, S4, O2 | **G0**, **G1**, G2, G3, E5 |
 | 3. Speed, ML & dashboard | B1 ghép dữ liệu crawl, E7, K0, V2 | **V1**, **O4**, **O5**, E4, **DC7**, **A2**, **O8**, **A4**, O6, K3 | **S2**, S3, C5, **K2**, A5, A9, K6, K7, O7; tuỳ chọn A3, A8 | K8 (hoàn thiện), C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A1, A7, K1; tuỳ chọn A6 |
 | 4. Nhiều máy | M4: B1 full 80% + DQ gates | M4: B3/B4 full, DC7, train A2 | M5: stream trên cụm, chạy lại O7 | **M3**, M6, M7 | M5: simulator đủ 20% |
-| 5. Bàn giao | Báo cáo EDA + làm sạch; L1 | Báo cáo serving + dự báo + điều phối | Báo cáo stream + bất thường + demo | Báo cáo hạ tầng + hiệu năng | Báo cáo nguồn/crawler (3V) + thị trường |
+| 5. Bàn giao | Báo cáo EDA + làm sạch | Báo cáo serving + dự báo + điều phối | Báo cáo stream + bất thường + demo | Báo cáo hạ tầng + hiệu năng | Báo cáo nguồn/crawler (3V) + thị trường |
 
 "Hợp đồng" chốt trong **1–2 ngày đầu**, để 5 người code song song mà không chờ nhau:
 
@@ -1038,7 +1047,7 @@ Việc từng người trong mỗi giai đoạn:
 |---|---|---|
 | Schema `trips_clean` + chữ ký `read_trip_file()`, `clean_trips()` (R1) | TV1 | TV2, TV3, TV5 |
 | Rulebook `conf/cleaning_rules.yaml`: danh sách `dq_flags`, ý nghĩa các cột `is_valid_*` (DC1) | TV1 | TV2, TV3 |
-| Tên biến `.env`, bucket/prefix MinIO, port dịch vụ (R2) | TV4 | tất cả |
+| Tên biến `.env`, bucket/prefix Silo, port dịch vụ (R2) | TV4 | tất cả |
 | **Spec + payload mẫu từng nguồn G1–G4** | TV5 | TV4 (crawler), TV3 (adapter) |
 | **Envelope raw trên Kafka + tên topic `raw.*` + DLQ** (C0) | TV4 | TV3, TV1 (archive → batch) |
 | Schema các batch view `gold/*` (B3) | TV2 | TV1, TV3 (baseline S3), TV5 (A1, A6, A7) |
@@ -1078,7 +1087,7 @@ Mỗi hợp đồng là một file trong repo (`src/taxi/schema.py`, `.env.examp
    không?
 2. Deadline, tiêu chí chấm, hình thức báo cáo: chưa có trong PDF, có thể nằm trong
    `Project-registration.xlsx` (nhóm đã chốt 5 thành viên).
-3. ~~Có bắt buộc HDFS/Hadoop không?~~ **Đã chốt**: dùng MinIO (S3) làm data lake, không làm phương án HDFS.
+3. ~~Có bắt buộc HDFS/Hadoop không?~~ **Đã chốt**: dùng Silo (S3) làm data lake, không làm phương án HDFS.
 4. Có cần thêm MongoDB, hay Elasticsearch đủ cho serving layer?
 5. `SIM_SPEEDUP` và mốc bắt đầu simulator khi demo (chạy hết 37 tháng ở tốc độ 60× mất khoảng 19 ngày
    thật, nên demo sẽ bắt đầu ở một mốc gần cuối hoặc tăng tốc).

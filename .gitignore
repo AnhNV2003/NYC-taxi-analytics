@@ -10,9 +10,6 @@ __pycache__/
 venv/
 .venv/
 
-# Notebook artifacts
-.ipynb_checkpoints/
-
 # Local editor files
 .vscode/
 .idea/
@@ -23,32 +20,14 @@ venv/
 # Logs
 *.log
 
-# Large local data
+# Dữ liệu local lớn
 dataset/
-service/spark-*/
-service/spark-ivy/
-service/jupyter/
-service/minio1/
-service/minio2/
-service/minio-standalone/
-service/minio-nginx/
 *.parquet
 *.csv
 *.orc
 *.avro
-results/**
-!results/
-!results/.gitkeep
-!results/format/
-!results/format/.gitkeep
-!results/partition/
-!results/partition/.gitkeep
-!results/bucketing/
-!results/bucketing/.gitkeep
-!results/join_skew/
-!results/join_skew/.gitkeep
 
-# Local environment files
+# File môi trường
 .env
 .env.*
 !.env.example
