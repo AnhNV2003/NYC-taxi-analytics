@@ -71,3 +71,16 @@ def test_dispatch_prioritizes_shortage():
     docs = [dict(common, zone_id=1, predicted=25), dict(common, zone_id=2, predicted=20)]
     ranked = dispatch(docs, {1: 24, 2: 2})
     assert [(r["zone_id"], r["expected_gap"]) for r in ranked] == [(2, 18), (1, 1)]
+
+
+def test_dc7_excludes_targets_crossing_split_boundaries():
+    from taxi.jobs.dc7_demand import split_features
+
+    frame = pd.DataFrame({"hour": pd.date_range("2023-01-01", periods=24, freq="h")})
+    for target in ("y_h1", "y_h2", "y_h3"):
+        frame[target] = 1
+    start = frame["hour"].iloc[0]
+    result = split_features(
+        frame, start + timedelta(hours=8), start + timedelta(hours=16), start + timedelta(hours=24)
+    )
+    assert result.groupby("split").size().to_dict() == {"test": 5, "train": 5, "validation": 5}
