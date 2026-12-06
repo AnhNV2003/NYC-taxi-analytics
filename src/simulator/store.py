@@ -58,22 +58,25 @@ class SourceStore:
             lower = max(lower, after[0].to_pydatetime())
         if lower > upper:
             return pd.DataFrame()
-        frames, day = [], lower.date()
+        frames, day, found = [], lower.date(), 0
         while day <= upper.date():
             df = self.day(day.isoformat())
             if not df.empty:
-                frames.append(df)
-                if limit and sum(len(f) for f in frames) > limit * 4 + 10_000:
+                mask = (df["available_at"] >= lower) & (df["available_at"] <= upper)
+                if after is not None:
+                    ts, key = after
+                    mask &= (df["available_at"] > ts) | (
+                        (df["available_at"] == ts) & (df["rec_key"] > key)
+                    )
+                frames.append(df[mask])
+                # đếm sau khi lọc: cursor ở cuối một ngày đông vẫn phải sang được ngày sau
+                found += int(mask.sum())
+                if limit and found >= limit:
                     break
             day += timedelta(days=1)
         if not frames:
             return pd.DataFrame()
-        df = pd.concat(frames, ignore_index=True)
-        mask = (df["available_at"] >= lower) & (df["available_at"] <= upper)
-        if after is not None:
-            ts, key = after
-            mask &= (df["available_at"] > ts) | ((df["available_at"] == ts) & (df["rec_key"] > key))
-        out = df[mask]
+        out = pd.concat(frames, ignore_index=True)
         return out.head(limit) if limit else out
 
 
