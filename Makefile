@@ -6,7 +6,7 @@ ALL := --profile orchestration --profile sim --profile pipeline
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external fixtures
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -51,6 +51,18 @@ reconcile: ## C5: đối soát crawl với ground truth (FROM=kafka|bronze, UNTI
 external: ## X1 + X2: thời tiết, ngày lễ, taxi zone (GeoJSON, tâm zone, ES `zones`)
 	$(PY) -m taxi.jobs.x1_external
 	$(PY) -m taxi.jobs.x2_zones
+
+train: ## Train + đánh giá model dự báo (MODEL=baseline|module:Class, UNTIL=2023-09-01)
+	$(PY) -m taxi.jobs.ml_train --model $(or $(MODEL),baseline) --until $(or $(UNTIL),2023-09-01)
+
+forecast: ## Bật vòng ML theo giờ ảo (O8 dự báo, A4 top-10 điều xe, O6 chấm điểm)
+	$(COMPOSE) --profile pipeline up -d --build forecast
+
+handoff: ## O4: đổi alias hợp nhất zone-demand tại batch_cutoff mới nhất + ghi lambda-state
+	$(PY) -m serving.handoff
+
+api: ## O5: query API hợp nhất ở http://localhost:8001/docs
+	$(COMPOSE) --profile pipeline up -d --build api
 
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py

@@ -240,6 +240,34 @@ services:
       elasticsearch:
         condition: service_healthy
 
+  # ---- ML loop (profile pipeline): O8 dự báo + A4 điều xe + O6 chấm điểm theo giờ ảo
+  forecast:
+    <<: *app
+    profiles: ["pipeline"]
+    command: ["python", "-m", "taxi.jobs.ml_forecast", "--loop"]
+    environment:
+      SIM_URL: http://simulator:8000
+      ES_URL: http://elasticsearch:9200
+      MINIO_ENDPOINT: http://silo:9000
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+
+  # ---- Query API hợp nhất (profile pipeline): O5
+  api:
+    <<: *app
+    profiles: ["pipeline"]
+    command: ["uvicorn", "serving.api:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      ES_URL: http://elasticsearch:9200
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${API_PORT:-8001}:8001"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
 volumes:
   silo-data:
   kafka-data:
