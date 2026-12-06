@@ -91,9 +91,17 @@ def create_app(
         lower = max(now - retention["curb"], from_ or datetime.min)
         upper = min(now, to or now)
         after = decode_cursor(cursor) if cursor else None
-        df = stores["curb"].window(lower, upper, after, limit + 1)
-        if updated_since is not None and not df.empty:
-            df = df[(df["version"] > 1) & (df["updated_at"] >= updated_since)]
+
+        def corrections(frame):
+            return (frame["version"] > 1) & (frame["updated_at"] >= updated_since)
+
+        df = stores["curb"].window(
+            lower,
+            upper,
+            after,
+            limit + 1,
+            predicate=corrections if updated_since is not None else None,
+        )
         has_more = len(df) > limit
         df = df.head(limit)
         if df.empty:

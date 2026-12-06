@@ -19,6 +19,43 @@ class CurbCrawler(Crawler):
     source = "curb"
     retention = timedelta(hours=72)
 
+    def recover(self, start: datetime, end: datetime, *, corrections: bool = False) -> int:
+        """Kéo bù một khoảng khép kín, độc lập với cursor của luồng chính."""
+        version = self.state.get("api_version", "v2")
+        lower = virtual_now(self.http) - self.retention
+        if start < lower:
+            self.gap(start, min(end, lower), "backfill outside retention")
+            start = lower
+        params = {"from": start.isoformat(), "to": end.isoformat(), "limit": 500}
+        if corrections:
+            params["updated_since"] = start.isoformat()
+        count = 0
+        while start <= end and not self.stop.is_set():
+            url = f"{SIM_URL}/curb/{version}/trips"
+            resp = self.http.get(url, params=params, headers={"X-API-Key": API_KEY})
+            if resp.status_code == 410:
+                version = resp.json()["detail"]["use"].split("/")[2]
+                continue
+            resp.raise_for_status()
+            body = resp.json()
+            if body["data"]:
+                env = envelope(
+                    self.source,
+                    self.crawler_id,
+                    resp,
+                    resp.url,
+                    resp.text,
+                    "application/json",
+                    {"backfill": True, "corrections_only": corrections},
+                )
+                self.sink.send(self.topic, body["next_cursor"], env)
+                count += len(body["data"])
+                self.sink.flush()
+            if not body["has_more"]:
+                return count
+            params["cursor"] = body["next_cursor"]
+        return count
+
     def poll(self) -> float:
         version = self.state.get("api_version", "v2")
         now = virtual_now(self.http)
@@ -56,6 +93,10 @@ class CurbCrawler(Crawler):
                 break
             if pages % 20 == 0:
                 self.commit()
+        if last_seen and datetime.fromisoformat(last_seen) < now:
+            # Các bản sửa mới có thể đến sau lượt poll chính.
+            corrections = self.recover(datetime.fromisoformat(last_seen), now, corrections=True)
+            self.metrics.inc("corrections", corrections)
         self.state["last_crawl_virtual"] = now.isoformat()
         self.metrics.set("virtual_now", now.isoformat())
         self.commit()
