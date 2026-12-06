@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 import time
+from pathlib import Path
 
 from pyspark.sql import SparkSession
 
@@ -32,6 +33,11 @@ def build_spark_session(
     """Tạo SparkSession đọc/ghi object store qua S3A; master lấy từ `SPARK_MASTER`."""
     # Worker phải dùng cùng Python với driver, nếu không Spark báo lệch phiên bản.
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    # Worker Python cần thấy package của project (taxi, ...) giống driver.
+    src = str(Path(__file__).resolve().parent)
+    paths = os.environ.get("PYTHONPATH", "").split(os.pathsep)
+    if src not in paths:
+        os.environ["PYTHONPATH"] = os.pathsep.join([src, *filter(None, paths)])
     # Python đổi datetime không múi giờ theo TZ của process: ép về giờ New York như dữ liệu.
     os.environ["TZ"] = "America/New_York"
     time.tzset()
