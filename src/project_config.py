@@ -38,6 +38,7 @@ DEFAULT_MINIO_SECRET_KEY = os.environ.get("MINIO_SECRET_KEY", "minioadmin")
 # ---- Kafka / Elasticsearch ----
 DEFAULT_KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")
 DEFAULT_ES_URL = os.environ.get("ES_URL", "http://localhost:9200")
+DEFAULT_ES_REPLICAS = int(os.environ.get("ES_REPLICAS", "0"))
 
 DEFAULT_ZONE_LOOKUP_PATH = os.environ.get(
     "ZONE_LOOKUP_PATH", str(PROJECT_ROOT / "dataset/reference/taxi_zone_lookup.csv")
