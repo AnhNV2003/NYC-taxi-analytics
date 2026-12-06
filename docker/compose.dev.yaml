@@ -166,6 +166,7 @@ services:
       # Endpoint bên trong mạng container (ghi đè giá trị của host trong .env).
       SPARK_MASTER: '${AIRFLOW_SPARK_MASTER:-local[4]}'
       SPARK_DRIVER_MEMORY: ${AIRFLOW_SPARK_DRIVER_MEMORY:-5g}
+      SPARK_IVY_DIR: /opt/airflow/.ivy2
       AIRFLOW_CONN_SPARK_DEFAULT: '${AIRFLOW_CONN_SPARK_DEFAULT:-spark://local%5B4%5D?deploy-mode=client}'
       SIM_SPEEDUP: ${SIM_SPEEDUP:-60}
       SIM_START: ${SIM_START:-2023-09-01}
@@ -185,8 +186,8 @@ services:
       - ../src:/opt/project/src:ro
       - ../conf:/opt/project/conf:ro
       - ../dataset/reference:/opt/project/dataset/reference:ro
+      - ../dataset/sim_store:/opt/project/dataset/sim_store:ro
       - ../airflow:/opt/project/airflow:ro
-      - spark-ivy:/home/airflow/.ivy2
     depends_on:
       silo:
         condition: service_healthy
