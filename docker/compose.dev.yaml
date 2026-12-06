@@ -276,6 +276,20 @@ services:
       silo:
         condition: service_healthy
 
+  alerts:
+    <<: *app
+    profiles: ["pipeline"]
+    command: ["python", "-m", "taxi.jobs.s3_alerts", "--loop"]
+    environment:
+      SIM_URL: http://simulator:8000
+      ES_URL: http://elasticsearch:9200
+      MINIO_ENDPOINT: http://silo:9000
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+
   # ---- Query API hợp nhất (profile pipeline): O5
   api:
     <<: *app
