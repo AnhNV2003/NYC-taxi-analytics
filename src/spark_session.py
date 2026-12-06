@@ -50,6 +50,8 @@ def build_spark_session(
         .config("spark.executor.extraJavaOptions", "-Duser.timezone=America/New_York")
         .config("spark.jars.ivy", DEFAULT_SPARK_IVY_DIR)
         .config("spark.shuffle.readHostLocalDisk", "false")
+        # Parquet ghi timestamp INT64 micros (isAdjustedToUTC) thay INT96: pyarrow đọc đúng múi giờ
+        .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
     )
     if packages:
         builder = builder.config("spark.jars.packages", packages)
