@@ -125,7 +125,37 @@ make external
   State Plane (EPSG:2263) bằng công thức Lambert Conformal Conic trong code, không cần pyproj.
   Zone 264/265 (Unknown) không có hình.
 
-## 7. Kiểm tra code
+## 7. Batch layer (B1, B3, B4)
+
+Chạy lần lượt, mỗi bước một lệnh (`RUN_ID=...` để đặt `run_id`, mặc định tự sinh theo giờ UTC):
+
+```bash
+make silver START=2023-06 END=2023-08   # B1: bronze -> silver (bỏ START/END = toàn bộ lịch sử)
+make gold                               # B3: silver -> gold/<view>/ (CUTOFF mặc định SIM_START)
+make publish                            # B4: gold -> Elasticsearch, đổi alias batch-<view>
+```
+
+- **B1** (`taxi.jobs.b1_silver`): mỗi file bronze thành đúng một partition
+  `silver/trips_clean/year=/month=` (tháng của file, không phải tháng pickup) và
+  `silver/trips_quarantine/year=/month=`; parquet ZSTD, sắp theo `pickup_datetime`, ghi đè partition
+  (dynamic overwrite). Mỗi tháng kiểm `bronze = silver + quarantine` (lệch thì dừng) và ghi
+  `silver/_manifest/<YYYY-MM>.json`. Chạy lại sẽ bỏ qua tháng đã khớp cùng rule version; `FORCE=1` để
+  tính lại. Phần crawl: `write_crawl(spark, crawl_df, run_id, cutoff)` nhận DataFrame BASE_SCHEMA từ
+  adapter S1, giữ `record_version` mới nhất mỗi `trip_uid`, partition theo tháng pickup (≥ SIM_START).
+- **B3** (`taxi.jobs.b3_gold`): chỉ dùng pickup < `CUTOFF`. View: `zone_hourly_demand`, `od_daily`,
+  `daily_kpi`, `monthly_trend`, `dq_monthly`, và các view hồ sơ tính trên lưới zone × giờ đầy đủ của 8
+  tuần trước cutoff (`--weeks`): `zone_hour_baseline`, `zone_profile_168h`, `zone_net_flow`,
+  `earnings_zone_hour`. Ghi kèm `gold/_manifest.json` (`run_id`, `batch_cutoff`, số dòng).
+- **B4** (`taxi.jobs.b4_publish`): ghi vào index mới `batch-<view>-r<run_id>`, kiểm số document = số
+  dòng gold rồi mới đổi alias `batch-<view>` trong một lệnh `_aliases`; giữ 2 phiên bản, xoá bản cũ
+  hơn; ghi `batch-runs`. View lớn (`zone_hourly_demand`, `od_daily`) mặc định chỉ đẩy 12 tháng trước
+  cutoff (`SINCE=all` để đẩy hết, hoặc `SINCE=YYYY-MM-DD`).
+
+Quy ước document ES (speed layer dùng giống hệt): `zone_id`, `borough`, `zone_name`, `window_start` /
+`window_end` ISO-8601 kèm offset New York, `grain` (`1h`/`1d`), `layer`, `run_id`, `batch_cutoff`, chỉ
+số `pickups`, `dropoffs`, `revenue`, `avg_fare`, `avg_distance`, `avg_duration_min`.
+
+## 8. Kiểm tra code
 
 ```bash
 make lint   # ruff check + ruff format --check (PEP 8, dòng ≤ 100 ký tự)

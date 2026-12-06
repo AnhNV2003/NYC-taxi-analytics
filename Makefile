@@ -8,6 +8,8 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
+.PHONY: silver gold publish
+
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
@@ -66,6 +68,16 @@ api: ## O5: query API hợp nhất ở http://localhost:8001/docs
 
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py
+
+silver: ## Bronze -> silver (B1); START/END=YYYY-MM, FORCE=1 để tính lại
+	$(PY) -m taxi.jobs.b1_silver $(if $(START),--start $(START)) $(if $(END),--end $(END)) \
+		$(if $(RUN_ID),--run-id $(RUN_ID)) $(if $(FORCE),--force)
+
+gold: ## Silver -> gold batch views (B3); CUTOFF=ISO-8601, mặc định SIM_START
+	$(PY) -m taxi.jobs.b3_gold $(if $(CUTOFF),--cutoff $(CUTOFF)) $(if $(RUN_ID),--run-id $(RUN_ID))
+
+publish: ## Gold -> Elasticsearch + đổi alias (B4, O3); SINCE=auto|all|YYYY-MM-DD
+	$(PY) -m taxi.jobs.b4_publish $(if $(SINCE),--since $(SINCE)) $(if $(RUN_ID),--run-id $(RUN_ID))
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .
