@@ -58,7 +58,7 @@ with DAG(
     },
 ) as lambda_recompute:
     (
-        task("compute_cutoff", runtime.compute_cutoff, RUN)
+        task("compute_cutoff", runtime.compute_cutoff, RUN, "{{ dag_run.conf.get('cutoff', '') }}")
         >> spark_task("b1_bronze_to_silver", "silver")
         >> spark_task("dc6_dq_gates", "gates")
         >> spark_task("b3_batch_views", "gold")
