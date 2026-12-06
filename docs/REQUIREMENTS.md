@@ -17,7 +17,7 @@ việc **chạy song song** được để chia người.
 | P1 | Kiến trúc Lambda: data collection → batch layer + speed layer → serving layer → query → analytics, có *decision making feedback loop* | Nguồn giả lập → crawler → Kafka → (Spark batch trên MinIO) + (Spark Structured Streaming) → Elasticsearch → Spark SQL / Kibana → Spark MLlib; vòng phản hồi bằng dự báo nhu cầu đưa lên dashboard điều phối |
 | P2 | Dữ liệu thoả mãn tối thiểu 3V | **Volume**: 689 triệu chuyến, 9.7 GB parquet (80% lưu trữ lịch sử). **Velocity**: 20% mới nhất phát ra liên tục từ các nguồn giả lập theo đồng hồ ảo, crawler kéo về không ngừng. **Variety**: 4 nguồn, mỗi nguồn một giao thức và một cấu trúc (REST JSON lồng nhau, file CSV, push stream XML/JSON lines, trang HTML), có trường rác, đổi schema giữa chừng, cộng parquet lịch sử, zone CSV + shapefile, thời tiết/ngày lễ |
 | P3 | Dashboard trực quan giúp hiểu tổng quan dữ liệu | Kibana, dashboard-as-code: nhóm **business** (thị trường & chính sách, real-time, điều phối & dự báo, tài xế & tip, gian lận) và nhóm **hệ thống** (dữ liệu & 3V, crawler, Lambda pipeline) (mục 4.8) |
-| P4 | Phân tích: tối thiểu thống kê, khuyến khích ML/AI, giải quyết bài toán thực tế | EDA chi tiết (mục 4.0.1); thống kê xu hướng, tác động chính sách, thu nhập tài xế; ML: dự báo nhu cầu, khuyến nghị điều xe, phát hiện gian lận, phân cụm zone, hành vi tip, phát hiện ngày bất thường (mục 4.6) |
+| P4 | Phân tích: tối thiểu thống kê, khuyến khích ML/AI, giải quyết bài toán thực tế | EDA chi tiết (mục 4.0.1); thống kê xu hướng, ngày bất thường, tác động chính sách, thu nhập tài xế; ML bắt buộc: dự báo nhu cầu (A2) phục vụ khuyến nghị điều xe (A4) và decision feedback loop; ML tuỳ chọn: gian lận, phân cụm zone, hành vi tip (mục 4.6) |
 | P5 | Công nghệ gợi ý: Kafka; GG bucket / Elasticsearch / MongoDB; Spark; Kibana | Kafka, MinIO (S3-compatible, đóng vai bucket; **không dùng HDFS**), Elasticsearch, Spark, Kibana, Airflow |
 
 **Bài toán thực tế chọn làm trọng tâm**: *Hỗ trợ điều phối taxi*: biết nhu cầu đang ở đâu (real-time),
@@ -219,7 +219,7 @@ theo cách riêng và **thêm trường rác + sự cố** để crawler phải 
 | **Sửa / huỷ sau khi công bố** | ~3% chuyến có bản sửa (giá, tip, phụ phí, `dropoff`) công bố sau 1–48 giờ ảo; ~0.5% bị huỷ (`status=voided`); mỗi lần sửa tăng `version` và `updated_at` | G1, G2 (file nộp lại) |
 | **Giới hạn thời gian lưu** | G1 chỉ trả dữ liệu `available_at` trong 72 giờ ảo gần nhất; G2 xoá file cũ hơn 7 ngày ảo; G3 chỉ replay được 1 giờ ảo theo `Last-Event-ID`. Crawler chết lâu hơn mức này là **mất dữ liệu thật** | G1, G2, G3 |
 | Xác thực | G1 yêu cầu API key cố định (lấy từ `.env`); thiếu hoặc sai key trả 401 | G1 |
-| **Chuyến gian lận có nhãn** | ~0.1% chuyến bị sửa có chủ đích: tăng giá so với quãng đường, đi vòng (quãng đường dài bất thường), tip/phụ phí sai; nhãn **chỉ** nằm trong ground truth, dùng để đánh giá A3 | G1, G2 |
+| **Chuyến gian lận có nhãn** | ~0.1% chuyến bị sửa có chủ đích: tăng giá so với quãng đường, đi vòng (quãng đường dài bất thường), tip/phụ phí sai; nhãn **chỉ** nằm trong ground truth, dùng để đánh giá A3. **Chỉ làm khi nhóm làm A3 (tuỳ chọn)** | G1, G2 |
 
 Mỗi nguồn sinh kèm **đáp án (ground truth manifest)**: số chuyến thật theo giờ ảo, danh sách `trip_uid`
 bị nhân bản/làm hỏng có chủ đích, và **phiên bản cuối cùng** (`version`, `status`) của mỗi chuyến, để C5
@@ -352,7 +352,7 @@ Nguyên tắc:
 | DC4 | **Giá trị bất hợp lý & outlier** (ngưỡng từ E2, giá lệch mô hình từ E3) | DC1, E2, E3 | M | ✅ |
 | DC5 | **Lưu trữ silver + quarantine**: layout, partition, nén, ghi idempotent, cột lineage | DC2–DC4 | S | ✅ |
 | DC6 | Cổng kiểm tra chất lượng (DQ gates) trong DAG + báo cáo DQ (B2) | B1, E1 | M | |
-| DC7 | **Bộ dữ liệu sẵn sàng cho ML** (`ml/*`) + chia train/validation/test theo thời gian | B1, B5, E4, E5 | L | ✅* |
+| DC7 | **Bộ dữ liệu sẵn sàng cho ML**: `ml/demand_zone_hour` (bắt buộc), `ml/trip_fare`, `ml/trip_tip` (chỉ khi làm A3/A8) + chia train/validation/test theo thời gian | B1, B5, E4, E5 | M | ✅* |
 
 \* critical path của phần ML.
 
@@ -428,9 +428,9 @@ khoảng thời gian, số dòng, rule version, cách chia tập; model A2/A3/A8
 
 | Bộ dữ liệu | Grain | Lọc | Feature chính | Nhãn | Dùng cho |
 |---|---|---|---|---|---|
-| `ml/demand_zone_hour` | zone × giờ, **lưới đầy đủ** kể cả giờ không có chuyến | `is_valid_demand`, bỏ zone 264/265 | Lịch (giờ, thứ, tháng, ngày lễ, trước/sau lễ); lag 1h/24h/168h; trung bình cùng khung giờ 4 tuần; thời tiết (X1); cụm zone (A6); cờ giai đoạn (COVID, sau tăng cước) | Số chuyến đón giờ h+1 … h+3 | A2 |
-| `ml/trip_fare` | chuyến | `is_valid_fare` + `is_valid_duration`, `RatecodeID = 1` | Quãng đường, thời lượng, giờ, zone đón/trả, sân bay, tolls, giai đoạn cước | fare (để tính phần dư) | A3 |
-| `ml/trip_tip` | chuyến trả bằng thẻ | `is_valid_tip` | Loại chuyến, giờ, zone, hãng, fare | tip %, có/không tip | A8 |
+| `ml/demand_zone_hour` | zone × giờ, **lưới đầy đủ** kể cả giờ không có chuyến | `is_valid_demand`, bỏ zone 264/265 | Lịch (giờ, thứ, tháng, ngày lễ, trước/sau lễ); lag 1h/24h/168h; trung bình cùng khung giờ 4 tuần; thời tiết (X1); cụm zone (A6, nếu có); cờ giai đoạn (COVID, sau tăng cước) | Số chuyến đón giờ h+1 … h+3 | A2 |
+| `ml/trip_fare` | chuyến | `is_valid_fare` + `is_valid_duration`, `RatecodeID = 1` | Quãng đường, thời lượng, giờ, zone đón/trả, sân bay, tolls, giai đoạn cước | fare (để tính phần dư) | A3 (tuỳ chọn) |
+| `ml/trip_tip` | chuyến trả bằng thẻ | `is_valid_tip` | Loại chuyến, giờ, zone, hãng, fare | tip %, có/không tip | A8 (tuỳ chọn) |
 
 Quy tắc chia tập và chống rò rỉ:
 
@@ -471,7 +471,7 @@ với hệ thống.
 - Sinh **luồng sửa/huỷ**: với mỗi chuyến được chọn, tạo thêm các bản `version` 2, 3… có `updated_at`
   riêng; bản sửa được công bố theo `updated_at` như một bản ghi mới.
 - Áp **giới hạn thời gian lưu** cho từng nguồn (mục 3.2): dữ liệu quá hạn không còn lấy được.
-- Chèn **chuyến gian lận có nhãn** (mục 3.2); nhãn chỉ ghi vào ground truth.
+- Chèn **chuyến gian lận có nhãn** (mục 3.2); nhãn chỉ ghi vào ground truth. Tuỳ chọn, chỉ làm khi nhóm làm A3.
 - Ground truth manifest theo giờ ảo × nguồn.
 - Tiêu chí xong: build lại 2 lần ra kết quả giống hệt; tổng số chuyến các nguồn = 136,557,010.
 
@@ -594,8 +594,9 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
 | O3 | **Đổi batch view nguyên khối** (index theo phiên bản + đổi alias) | B4 | S | ✅ |
 | O4 | **Bàn giao batch/speed tại `batch_cutoff`** (alias có filter + dọn real-time cũ) | O2, O3, V1, S2 | M | ✅ |
 | O5 | **Query API hợp nhất** batch + real-time | O4 | M | ✅ |
-| O6 | Feedback loop ML: đánh giá sau mỗi recompute, theo dõi sai số real-time, retrain khi vượt ngưỡng | A2, O2, S2 | M | |
+| O6 | Feedback loop ML: chấm điểm dự báo và khuyến nghị theo thực tế; retrain (trigger tay ở mức tối thiểu, tự động ở mức nên có) | O8, A4, S2 | M | |
 | O7 | Test end-to-end kiến trúc Lambda (`make test-lambda`) | O4, C7 | M | |
+| O8 | **Job dự báo liên tục**: mỗi giờ ảo sinh dự báo h+1…h+3 cho mọi zone (phục vụ A4, O6) | A2, O2, S2 | M | ✅* |
 
 **O2: Airflow DAG batch recompute** (`airflow/dags/`, job Spark vẫn nằm ở `src/`)
 - **Apache Airflow** (image chính thức + provider `apache-spark`, `elasticsearch`), metadata DB PostgreSQL.
@@ -607,7 +608,8 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
   `max_active_runs=1`, `catchup=False`. Trigger tay qua UI/CLI (`make recompute` gọi `airflow dags trigger`)
   cho demo.
 - DAG `ml_retrain`: train lại A2, được `o6_evaluate_model` hoặc O6 real-time kích hoạt qua
-  `TriggerDagRunOperator` / Airflow REST API.
+  `TriggerDagRunOperator` / Airflow REST API (mức tối thiểu: trigger tay).
+- DAG `ml_forecast` (O8): chạy mỗi giờ ảo, sinh dự báo cho giờ tới rồi gọi A4.
 - DAG `maintenance`: dọn index real-time cũ, xoá batch view cũ hơn 2 phiên bản, kiểm tra không có object nào trong `bronze/` bị ghi đè hay xoá (DC5).
 - `batch_cutoff` = giờ ảo lúc bắt đầu chạy − biên trễ (`BATCH_LATENESS`, mặc định 6 giờ ảo); B1 chỉ lấy
   bản ghi có event time `< batch_cutoff`.
@@ -635,10 +637,16 @@ bản gần nhất để rollback, xoá bản cũ hơn. Dashboard không bao gi�
 `< cutoff` từ batch và `≥ cutoff` từ real-time, trả kèm `served_from` cho từng khoảng. Đây là thành phần
 "query" trong sơ đồ đề bài, dùng được cho ứng dụng điều phối ngoài Kibana.
 
-**O6: Feedback loop ML**
-- Sau mỗi recompute: đánh giá mô hình A2 trên dữ liệu mới nhất của batch, ghi `ml-eval`.
-- Liên tục: speed layer so sánh số chuyến thực tế với dự báo theo zone × giờ → `ml-forecast-error`.
-- Sai số (MAE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3 và kích hoạt DAG `ml_retrain` (O2). Mô hình lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ dùng phiên bản mới nếu tốt hơn.
+**O6: Feedback loop ML** (bước 4 của vòng lặp, mục 4.6)
+- Mỗi giờ ảo, khi S2 đã có số chuyến thật của giờ vừa qua: tính sai số dự báo theo zone (WAPE, MAE) → `ml-forecast-error`; tính precision@10 của Top 10 khuyến nghị A4 → cập nhật `dispatch-recommendations`.
+- Sau mỗi recompute: đánh giá A2 trên dữ liệu batch mới nhất → `ml-eval`.
+- **Mức tối thiểu**: sai số (WAPE trượt 24 giờ ảo) vượt ngưỡng → cảnh báo trên K3; train lại bằng cách trigger tay DAG `ml_retrain`.
+- **Mức nên có**: tự kích hoạt `ml_retrain` khi vượt ngưỡng. Model lưu `models/demand/v<n>/` trên MinIO kèm metrics; chỉ thay model đang dùng nếu tốt hơn trên cùng khoảng đánh giá.
+
+**O8: Job dự báo liên tục** (DAG `ml_forecast`, chạy mỗi giờ ảo; bước 1 của vòng lặp)
+- Nạp model A2 đang dùng; dựng feature cho giờ tới bằng **cùng module sinh feature** với lúc train (DC7). Lag 1h/24h/168h lấy từ real-time view (`realtime-zone-demand`) cho phần sau `batch_cutoff`, từ gold cho phần trước.
+- Ghi dự báo h+1…h+3 cho mọi zone vào ES `ml-demand-forecast` (kèm `model_version`, `forecast_made_at` theo giờ ảo), rồi gọi A4 tính Top 10.
+- Tiêu chí xong: trên dev stack, dự báo xuất hiện đều mỗi giờ ảo trong ≥ 3 giờ ảo liên tiếp; feature tại thời điểm dự báo chỉ dùng dữ liệu đã có tới lúc đó.
 
 **O7: Test end-to-end Lambda** (chạy trên dev stack + dữ liệu mẫu, không đưa vào CI vì nặng): chạy simulator
 + crawler + S2 trong N giờ ảo, gọi recompute, rồi kiểm tra (a) tổng qua alias/API khớp ground truth quanh mốc
@@ -650,16 +658,24 @@ chừng không làm hỏng view đang phục vụ. Chạy lại trên cụm ở 
 Mỗi phân tích gắn với một **người dùng** và một **quyết định** cụ thể (mục 1: hỗ trợ điều phối taxi), có
 cách đánh giá, và có số liệu nền từ EDA v1 (`docs/DATA_INSIGHTS.md`).
 
+**Mức ưu tiên.** Thời gian có hạn nên không bắt buộc làm hết. Phần bắt buộc đã đủ yêu cầu của đề (thống kê + ML + bài toán thực tế + decision feedback loop):
+
+| Mức | Feature | Lý do |
+|---|---|---|
+| **Bắt buộc** | A1, A5 (thống kê); A2 (ML duy nhất bắt buộc); A4 + O8 + O6 mức tối thiểu (feedback loop) | Phủ bài toán đề 2.1 (xu hướng), 2.2 (bất thường) và vòng phản hồi quyết định |
+| Nên có | A7, A9 (thống kê, rẻ vì dùng gold có sẵn); O6 retrain tự động | Thêm insight cho báo cáo |
+| Tuỳ chọn | A3 (gian lận, đề 2.4), A6, A8 | Chỉ làm khi phần bắt buộc đã chạy end-to-end. Người phụ trách giữ nguyên |
+
 | ID | Bài toán | Người dùng → quyết định | Phương pháp | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|---|---|
 | A1 | Thống kê mô tả & xu hướng thị trường 2016 → nay | Quản lý → thị trường tăng/giảm, mùa vụ | Thống kê mô tả, phân rã xu hướng/mùa vụ, độ tập trung không gian | B3, E4, E5 | M | |
 | A2 | **Dự báo nhu cầu zone × giờ** | Điều phối viên → chuẩn bị xe cho 1–3 giờ tới | Spark MLlib GBTRegressor trên `ml/demand_zone_hour` | DC7, B5 | L | ✅* |
-| A3 | **Phát hiện giá bất thường / gian lận** | Kiểm soát → chuyến/xe cần kiểm tra | Giá kỳ vọng + phần dư, luật nghiệp vụ, KMeans | DC7, E3 | M | |
-| A4 | **Khuyến nghị điều xe** (feedback loop) | Điều phối viên → điều xe trống đến zone nào | Chênh lệch cầu dự báo − cung sắp có, xếp hạng Top 10, đo độ chính xác | A2, S2, O5 | M | ✅* |
+| A3 | **Phát hiện giá bất thường / gian lận** (tuỳ chọn) | Kiểm soát → chuyến/xe cần kiểm tra | Giá kỳ vọng + phần dư, luật nghiệp vụ, KMeans | DC7, E3 | M | |
+| A4 | **Khuyến nghị điều xe** (feedback loop) | Điều phối viên → điều xe trống đến zone nào | Chênh lệch cầu dự báo − cung sắp có, xếp hạng Top 10, đo độ chính xác | O8, S2, O5 | M | ✅* |
 | A5 | Phát hiện ngày/giờ bất thường & sự kiện | Điều phối, quản lý → hiểu nguyên nhân biến động | z-score theo cùng khung giờ, đối chiếu thời tiết/ngày lễ | B3, B5 | S | |
-| A6 | Phân cụm zone theo nhịp hoạt động | Quản lý, ML → nhóm khu vực có hành vi giống nhau | KMeans trên profile 168 giờ đã chuẩn hoá | B3, E5 | S | |
+| A6 | Phân cụm zone theo nhịp hoạt động (tuỳ chọn) | Quản lý, ML → nhóm khu vực có hành vi giống nhau | KMeans trên profile 168 giờ đã chuẩn hoá | B3, E5 | S | |
 | A7 | Đánh giá tác động chính sách giá | Phân tích chính sách → phí có làm giảm chuyến không | Difference-in-differences (phí congestion 2019, phí CBD 2025) | B3 | M | |
-| A8 | Hành vi tip | Tài xế, quản lý → yếu tố nào quyết định tip | Logistic regression / GBT trên `ml/trip_tip` | DC7, E3 | M | |
+| A8 | Hành vi tip (tuỳ chọn) | Tài xế, quản lý → yếu tố nào quyết định tip | Logistic regression / GBT trên `ml/trip_tip` | DC7, E3 | M | |
 | A9 | Thu nhập tài xế theo zone × giờ | Tài xế → nên chạy giờ nào, ở đâu | $/phút có khách + khoảng tin cậy (bootstrap) | B3 | S | |
 
 \* thuộc critical path của **phần ML**, chạy song song với chuỗi streaming (mục 5).
@@ -672,7 +688,7 @@ cách đánh giá, và có số liệu nền từ EDA v1 (`docs/DATA_INSIGHTS.md
 
 **A2: Dự báo nhu cầu**
 - Dùng bộ `ml/demand_zone_hour` (DC7). Feature: lịch, ngày lễ, thời tiết, lag 1h/24h/168h, trung bình cùng
-  khung giờ 4 tuần, cụm zone (A6), cờ giai đoạn. Dự báo h+1 … h+3.
+  khung giờ 4 tuần, cụm zone (A6, nếu có), cờ giai đoạn. Dự báo h+1 … h+3.
 - **Train/validation trên 80% lịch sử, test trên dữ liệu crawl (20%)**: kiểm tra out-of-time thật.
 - Phải thắng baseline tốt nhất của EDA: trung bình cùng khung giờ 4 tuần, WAPE 19.3% (60 zone lớn nhất,
   năm 2024). Báo cáo WAPE/MAE theo cụm zone và theo giờ.
@@ -689,12 +705,23 @@ cách đánh giá, và có số liệu nền từ EDA v1 (`docs/DATA_INSIGHTS.md
 **A4: Khuyến nghị điều xe** (*decision making feedback loop*)
 - Dữ liệu TLC không có vị trí xe trống, nên dùng proxy (ghi rõ giả định trong báo cáo):
   - **Cung sắp có** của zone = số chuyến trả khách tại zone trong 30 phút gần nhất (S2).
-  - **Cầu** = dự báo A2 cho 1 giờ tới, kết hợp mức hiện tại (S2).
+  - **Cầu** = dự báo cho 1 giờ tới do O8 sinh từ model A2, kết hợp mức hiện tại (S2).
   - **Chênh lệch** = cầu − cung; xếp hạng **Top 10 zone nên điều xe**, kèm lý do (cao điểm, sân bay,
     thời tiết, ngày bất thường).
 - **Khép vòng**: mỗi khuyến nghị lưu vào ES `dispatch-recommendations` (thời điểm, zone, chênh lệch dự kiến).
   Một giờ sau đối chiếu với nhu cầu thực tế → precision@10; sai số cao thì O6 kích hoạt retrain.
 - Phục vụ qua O5 (`GET /dispatch/top`) và K3.
+
+**Decision feedback loop** (sơ đồ đề: mũi tên từ Analytics quay về nguồn dữ liệu)
+
+Quyết định cần ra là *điều xe trống đến zone nào trong giờ tới*. Vòng lặp chạy mỗi giờ ảo:
+
+1. **Dự báo** (O8, model A2): số chuyến đón h+1…h+3 cho mọi zone → `ml-demand-forecast`.
+2. **Quyết định** (A4): Top 10 zone thiếu xe = cầu dự báo − cung sắp có → `dispatch-recommendations`, hiện trên K3. Bước này không cần ML.
+3. **Thực tế đến**: crawler kéo dữ liệu mới, S2 đếm số chuyến thật của giờ đó theo zone.
+4. **Chấm điểm và cải thiện** (O6): sai số dự báo (WAPE) và precision@10 của khuyến nghị → `ml-forecast-error`, K3. Sai số vượt ngưỡng → train lại (`ml_retrain`); model mới chỉ dùng nếu tốt hơn.
+
+Giới hạn, ghi rõ trong báo cáo: simulator phát lại dữ liệu lịch sử cố định nên quyết định điều xe **không làm thay đổi** dữ liệu. Vòng lặp đo được chất lượng quyết định và cải thiện model, nhưng không mô phỏng tác động thật của việc điều xe.
 
 **A5: Ngày/giờ bất thường & sự kiện**
 - z-score theo cùng thứ và khung giờ (8 tuần trước), ở cấp thành phố và cấp zone.
@@ -738,11 +765,11 @@ Mỗi biểu đồ phải ghi rõ: loại chart, index, trường dữ liệu, v
 | K0 | Tổng quan dữ liệu & 3V | Hệ thống | Giảng viên, cả nhóm | E1, E2, E6, DC6, K8 | M | |
 | K1 | Thị trường & chính sách | Business | Quản lý | B4, X2, A1, A7, K8 | M | |
 | K2 | **Real-time: nhu cầu hiện tại** | Business | Điều phối viên | S2, S3, O5, K8 | M | ✅ |
-| K3 | Điều phối & dự báo | Business | Điều phối viên | A2, A4, O6 | M | |
+| K3 | Điều phối & dự báo | Business | Điều phối viên | O8, A4, O6 | M | |
 | K4 | Crawler & nguồn dữ liệu | Hệ thống | Kỹ sư dữ liệu | C0, C5, C6, C7 | S | |
 | K5 | Lambda & pipeline | Hệ thống | Kỹ sư dữ liệu | O2, O4, DC6 | S | |
-| K6 | Tài xế & tip | Business | Tài xế | A8, A9 | S | |
-| K7 | Kiểm soát gian lận & bất thường | Business | Kiểm soát | A3, A5, S3 | S | |
+| K6 | Tài xế & tip | Business | Tài xế | A9 (A8 nếu có) | S | |
+| K7 | Kiểm soát gian lận & bất thường | Business | Kiểm soát | A5, S3 (A3 nếu có) | S | |
 | K8 | **Nền tảng dashboard**: dashboard-as-code + quy ước chung | — | — | R2, V1 | S | (cần trước K2) |
 
 - **K0: Tổng quan dữ liệu & 3V**
@@ -789,7 +816,7 @@ Mỗi biểu đồ phải ghi rõ: loại chart, index, trường dữ liệu, v
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | D1 | Script chạy end-to-end (`make up`, `make sim`, `make crawl`, `make batch`, `make stream`, `make eda`), cho dev và cluster | R2, M2 | S | |
-| D2 | Báo cáo + slide: kiến trúc, 3V, EDA, làm sạch, kết quả phân tích/ML, số liệu hiệu năng trên cụm | A1–A9, K0–K7, M6 | M | ✅ |
+| D2 | Báo cáo + slide: kiến trúc, 3V, EDA, làm sạch, kết quả phân tích/ML, số liệu hiệu năng trên cụm | A (phần đã làm), K0–K7, M6 | M | ✅ |
 | D3 | Kịch bản demo trên cụm nhiều máy (simulator chạy, crawler kéo, dashboard cập nhật, tắt 1 node) | K2, K3, K4, K5, M6, M7 | S | ✅ |
 
 ### 4.10 Triển khai nhiều máy (giai đoạn cuối)
@@ -882,9 +909,11 @@ flowchart LR
     DC7 --> A2[A2 Forecast] & A3[A3 Fraud] & A8[A8 Tip]
     B3 --> A1[A1 Trend] & A5[A5 Anomaly days] & A6[A6 Zone clusters] & A7[A7 Policy DiD] & A9[A9 Earnings]
     A6 --> A2
-    A2 --> A4[A4 Dispatch] --> K3[K3 Dispatch dashboard]
+    A2 --> O8[O8 Forecast job] --> A4[A4 Dispatch] --> K3[K3 Dispatch dashboard]
+    O2 --> O8
+    S2 --> O8
     O5 --> A4
-    A2 & O2 --> O6[O6 ML feedback] --> K3
+    O8 & A4 --> O6[O6 ML feedback] --> K3
     E1 --> K0[K0 Data & 3V dashboard]
     DC6 --> K0
     A1 & A7 --> K1[K1 Market dashboard]
@@ -911,7 +940,7 @@ Chuỗi nguồn  :  R1 ─► R5 ─► G0 ─► G1 ─┐
 Chuỗi crawler:  R2 ─► C0 ─────────────┼─► C1 ─┐
 Chuỗi adapter:  R1 ─► S1 ─────────────────────┼─► S2 ─┐
 Chuỗi batch  :  R1 ─► R5 ─► E1/E6 ─► DC1–DC5 ─► B1 ─► B3 ─► B4 ─► O3 ─► O2 ┴─► V1 ─► O4 ─► O5 ─► K2 ─► [FREEZE] ─► M3 ─► M4/M5 ─► M6 ─► D3 ─► D2
-Chuỗi ML     :  B1 ─► B5 ─► DC7 ─► A2 ─► A4 ─► K3 ─► [FREEZE]
+Chuỗi ML     :  B1 ─► B5 ─► DC7 ─► A2 ─► O8 ─► A4 ─► K3 ─► [FREEZE]
 ```
 
 | Thứ tự | Việc | Vì sao phải nhanh |
@@ -925,7 +954,7 @@ Chuỗi ML     :  B1 ─► B5 ─► DC7 ─► A2 ─► A4 ─► K3 ─► [
 | 5 | **B1 (phần lịch sử) → B3 → B4** | Job nặng nhất; nguồn của dashboard, baseline anomaly, ML |
 | 6 | **S1 → S2** | Phần khó nhất (nhiều format, watermark, dedupe, checkpoint) |
 | 7 | **O3 → O2 → V1 → O4 → O5 → K2** | Ghép hai layer đúng nghĩa Lambda: recompute định kỳ, bàn giao tại cutoff, không trùng/hụt |
-| 7′ | **B5 → DC7 → A2 → A4** | Chuỗi dài nhất của phần ML (A2 cỡ L); phải bắt đầu ngay khi B1 có dữ liệu lịch sử |
+| 7′ | **B5 → DC7 → A2 → O8 → A4** | Chuỗi dài nhất của phần ML (A2 cỡ L); phải bắt đầu ngay khi B1 có dữ liệu lịch sử |
 | 8 | **M3 → M4/M5 → M6 → D3** | Chạy thật trên nhiều máy; số liệu hiệu năng cho báo cáo |
 
 Mẹo rút ngắn critical path:
@@ -951,7 +980,7 @@ Mẹo rút ngắn critical path:
 | EDA chi tiết | E2, E3, E4, E5 → E7 | sau R5 (mẫu); chạy lại trên toàn bộ dữ liệu |
 | Chất lượng dữ liệu | DC6 → B2 | B1 có dữ liệu |
 | Phân tích thống kê | A1, A5, A6, A7, A9, V2 | B3 có dữ liệu |
-| ML | DC7 → A2, A3, A8; A4, O6 | B1 + B5 |
+| ML | DC7 → A2 → O8 → A4, O6; tuỳ chọn A3, A6, A8 | B1 + B5 |
 | Dashboard | K8 trước; K0, K1, K4–K7 | K8 xong; dựng trên dữ liệu mẫu rồi nối dữ liệu thật |
 | Điều phối Lambda | O6 (sau A2 + O2), O7 (sau O4) | |
 | Dọn dẹp | L1 | sau B1 |
@@ -962,7 +991,7 @@ Mẹo rút ngắn critical path:
 |---|---|---|---|
 | 1. Nền tảng & hợp đồng | Schema chuẩn, dev stack, EDA nền, rulebook, spec + fixtures các nguồn, 80% lịch sử vào bronze | R1, R2, R5, E1, E6, DC1–DC4, spec G1–G4 | R3, R4, E2–E5 (mẫu), X1, X2, K8 (quy ước) |
 | 2. Nguồn + crawler + batch | Simulator chạy; crawler kéo về Kafka; silver/gold có dữ liệu lịch sử | G0, G1, C0, C1, DC5, B1, B3, B4 | G2–G4, C2, C3, S1, S4, DC6, B2, B5, E3, E5, O2 |
-| 3. Speed, ML & dashboard | Stream end-to-end vào ES; serving liền mạch; ML; mọi dashboard | S2, O3, O2, V1, O4, O5, K2, DC7, A2, A4 | C4–C7, S3, O6, O7, A1, A3, A5–A9, E7, K0, K1, K3–K7, V2, M1, M2, M9 |
+| 3. Speed, ML & dashboard | Stream end-to-end vào ES; serving liền mạch; ML; mọi dashboard | S2, O3, O2, V1, O4, O5, K2, DC7, A2, O8, A4 | C4–C7, S3, O6, O7, A1, A5, A7, A9, E7, K0, K1, K3–K7, V2, M1, M2, M9; tuỳ chọn A3, A6, A8 |
 | 4. Triển khai nhiều máy | Toàn bộ trên cụm, dữ liệu đầy đủ | M3, M4, M5, M6 | M7, D1 |
 | 5. Bàn giao | Demo + báo cáo | D3, D2 | L1 |
 
@@ -975,7 +1004,7 @@ Khối lượng ước tính theo cỡ việc (S = 1, M = 2.5, L = 5 ngày-ngư�
 | Người | Vai trò | Khối lượng | Critical path |
 |---|---|---|---|
 | **TV1** | Dữ liệu & chất lượng: EDA nền, làm sạch, bronze → silver | ~30 ngày | R1, R5, E1, E6, DC1–DC5, B1 |
-| **TV2** | Serving & dự báo: batch views, bàn giao Lambda, query API, ML dự báo, điều phối | ~31 ngày | B3, B4, O3, V1, O4, O5, DC7, A2, A4 |
+| **TV2** | Serving & dự báo: batch views, bàn giao Lambda, query API, ML dự báo, điều phối | ~31 ngày | B3, B4, O3, V1, O4, O5, DC7, A2, O8, A4 |
 | **TV3** | Speed layer & phát hiện bất thường: adapter, streaming, gian lận, tip, thu nhập | ~29 ngày | S1, S2, K2 |
 | **TV4** | Hạ tầng, crawler & Airflow; dẫn dắt triển khai nhiều máy | ~29 ngày + M3–M7 | R2, C0, C1, O2, M3 → M6 |
 | **TV5** | Simulator & phân tích thị trường | ~29 ngày | G0, G1 |
@@ -984,6 +1013,8 @@ Việc cụ thể của từng người (các bước, đầu vào, đầu ra, t
 **`docs/ASSIGNMENTS.md`**.
 
 **Cả nhóm**: review PR chéo; M3–M7 (do TV4 dẫn dắt); D3 demo; D2 báo cáo (mỗi người viết phần mình).
+
+Feature tuỳ chọn (A3, A6, A8 và phần simulator/dữ liệu ML đi kèm) chỉ làm sau khi phần bắt buộc chạy end-to-end (mục 4.6, mức ưu tiên).
 
 Cặp làm việc chặt:
 - **TV5 (nguồn) ↔ TV4 (crawler) ↔ TV3 (adapter)** cùng dựa trên spec + fixtures của từng nguồn. TV5 viết
@@ -997,7 +1028,7 @@ Việc từng người trong mỗi giai đoạn:
 |---|---|---|---|---|---|
 | 1. Nền tảng | **R1**, **R5**, R3, **E1**, **E6**, **DC1–DC4** | Thiết kế schema batch view + mapping ES; E4 trên mẫu | Thiết kế adapter + topic + DLQ; E3 trên mẫu | **R2**, R4, K8 (quy ước) | **Spec + fixtures G1–G4**, X1, X2 |
 | 2. Nguồn + batch | **DC5**, **B1** (lịch sử), DC6, B2, E2 | **B3**, **B4**, O3, B5 | **S1** trên fixtures, E3 | **C0**, **C1**, C2, S4, O2 | **G0**, **G1**, G2, G3, E5 |
-| 3. Speed, ML & dashboard | B1 ghép dữ liệu crawl, E7, K0, V2 | **V1**, **O4**, **O5**, E4, **DC7**, **A2**, **A4**, O6, K3 | **S2**, S3, C5, **K2**, A3, A5, A8, A9, K6, K7, O7 | K8 (hoàn thiện), C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A6, A1, A7, K1 |
+| 3. Speed, ML & dashboard | B1 ghép dữ liệu crawl, E7, K0, V2 | **V1**, **O4**, **O5**, E4, **DC7**, **A2**, **O8**, **A4**, O6, K3 | **S2**, S3, C5, **K2**, A5, A9, K6, K7, O7; tuỳ chọn A3, A8 | K8 (hoàn thiện), C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A1, A7, K1; tuỳ chọn A6 |
 | 4. Nhiều máy | M4: B1 full 80% + DQ gates | M4: B3/B4 full, DC7, train A2 | M5: stream trên cụm, chạy lại O7 | **M3**, M6, M7 | M5: simulator đủ 20% |
 | 5. Bàn giao | Báo cáo EDA + làm sạch; L1 | Báo cáo serving + dự báo + điều phối | Báo cáo stream + bất thường + demo | Báo cáo hạ tầng + hiệu năng | Báo cáo nguồn/crawler (3V) + thị trường |
 
