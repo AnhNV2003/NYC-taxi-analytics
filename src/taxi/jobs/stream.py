@@ -98,27 +98,30 @@ def _composite(es, time_field: str, zone_field: str, start, end, interval: str, 
         "bool": {
             "filter": [
                 {"term": {"record_status": "active"}},
-                {"term": {"is_valid_demand": True}},
                 {"range": {time_field: {"gte": esu.iso_ny(start), "lt": esu.iso_ny(end)}}},
             ]
         }
     }
-    sub = {}
+    sub = {"demand_ok": {"filter": {"term": {"is_valid_demand": True}}}}
     if metrics:
-        sub = {
-            "fare_ok": {
-                "filter": {"term": {"is_valid_fare": True}},
-                "aggs": {
-                    "revenue": {"sum": {"field": "total_amount"}},
-                    "avg_fare": {"avg": {"field": "fare_amount"}},
-                    "avg_distance": {"avg": {"field": "trip_distance"}},
+        sub.update(
+            {
+                "fare_ok": {
+                    "filter": {"term": {"is_valid_fare": True}},
+                    "aggs": {
+                        "revenue": {"sum": {"field": "total_amount"}},
+                        "avg_fare": {"avg": {"field": "fare_amount"}},
+                    },
                 },
-            },
-            "dur_ok": {
-                "filter": {"term": {"is_valid_duration": True}},
-                "aggs": {"avg_duration": {"avg": {"field": "trip_duration_min"}}},
-            },
-        }
+                "dur_ok": {
+                    "filter": {"term": {"is_valid_duration": True}},
+                    "aggs": {
+                        "avg_duration": {"avg": {"field": "trip_duration_min"}},
+                        "avg_distance": {"avg": {"field": "trip_distance"}},
+                    },
+                },
+            }
+        )
     sources = [
         {"zone": {"terms": {"field": zone_field}}},
         {
@@ -165,6 +168,8 @@ def demand_docs(es, windows: dict[str, set], now: str, zones: dict) -> list[dict
             p = pick.get((zone, ws))
             borough, name = zones.get(zone, ("Unknown", "Unknown"))
             fare = p["fare_ok"] if p else {}
+            duration = p["dur_ok"] if p else {}
+            d = drop.get((zone, ws))
             docs.append(
                 {
                     "_index": DEMAND_INDEX,
@@ -176,12 +181,12 @@ def demand_docs(es, windows: dict[str, set], now: str, zones: dict) -> list[dict
                     "window_end": esu.iso_ny(ws + size),
                     "grain": grain,
                     "layer": "realtime",
-                    "pickups": p["doc_count"] if p else 0,
-                    "dropoffs": drop[(zone, ws)]["doc_count"] if (zone, ws) in drop else 0,
+                    "pickups": p["demand_ok"]["doc_count"] if p else 0,
+                    "dropoffs": d["demand_ok"]["doc_count"] if d else 0,
                     "revenue": round(fare.get("revenue", {}).get("value") or 0.0, 2),
                     "avg_fare": fare.get("avg_fare", {}).get("value"),
-                    "avg_distance": fare.get("avg_distance", {}).get("value"),
-                    "avg_duration_min": (p["dur_ok"]["avg_duration"]["value"] if p else None),
+                    "avg_distance": duration.get("avg_distance", {}).get("value"),
+                    "avg_duration_min": duration.get("avg_duration", {}).get("value"),
                     "processed_at": now,
                 }
             )
@@ -240,7 +245,7 @@ def make_batch_handler(rules):
                 }
                 for r in rows
             )
-            helpers.bulk(es, actions, chunk_size=2000, raise_on_error=False)
+            helpers.bulk(es, actions, chunk_size=2000, ignore_status=(409,))
             es.indices.refresh(index=TRIPS_INDEX)
             docs = demand_docs(es, affected_windows(rows), now, zone_map)
             helpers.bulk(es, docs, chunk_size=2000)
