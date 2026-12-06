@@ -18,7 +18,7 @@ def virtual_hour():
     return value.replace(minute=0, second=0, microsecond=0, tzinfo=None)
 
 
-def compute_cutoff(run_id):
+def compute_cutoff(batch_id, requested=""):
     from elasticsearch import NotFoundError
 
     from taxi.jobs.b4_publish import ensure_runs_index
@@ -26,19 +26,31 @@ def compute_cutoff(run_id):
     es = esu.client()
     ensure_runs_index(es)
     try:
-        return es.get(index="batch-runs", id=run_id)["_source"]["batch_cutoff"]
+        return es.get(index="batch-runs", id=batch_id)["_source"]["batch_cutoff"]
     except NotFoundError:
         pass
     hours = float(os.environ.get("BATCH_LATENESS", "6"))
     if hours < 0 or not hours.is_integer():
         raise ValueError("BATCH_LATENESS phải là số giờ nguyên không âm")
-    cutoff = (virtual_hour() - timedelta(hours=hours)).replace(tzinfo=esu.NY).isoformat()
+    safe = virtual_hour() - timedelta(hours=hours)
+    candidate = datetime.fromisoformat(requested) if requested else safe
+    if candidate.tzinfo:
+        candidate = candidate.astimezone(esu.NY).replace(tzinfo=None)
+    if candidate > safe or candidate.minute or candidate.second or candidate.microsecond:
+        raise ValueError("Cutoff phải là giờ tròn và nằm trước mốc chờ dữ liệu đến muộn")
+    cutoff = candidate.replace(tzinfo=esu.NY).isoformat()
+    try:
+        state = es.get(index="lambda-state", id="zone-demand")["_source"]
+    except NotFoundError:
+        state = {}
+    if state and datetime.fromisoformat(state["batch_cutoff"]) > datetime.fromisoformat(cutoff):
+        raise ValueError("Cutoff mới sớm hơn mốc đang phục vụ")
     es.update(
         index="batch-runs",
-        id=run_id,
+        id=batch_id,
         doc_as_upsert=True,
         doc={
-            "run_id": run_id,
+            "run_id": batch_id,
             "batch_cutoff": cutoff,
             "status": "running",
             "started_at": datetime.now(UTC).isoformat(),
@@ -62,7 +74,7 @@ def record_task(context):
     )
 
 
-def evaluate(run_id, cutoff):
+def evaluate(batch_id, cutoff):
     from taxi.ml import models
     from taxi.ml.data import gold_hourly
     from taxi.ml.features import HISTORY_HOURS, build_features, complete_grid
@@ -76,9 +88,9 @@ def evaluate(run_id, cutoff):
     metrics = models.evaluate(model, features[features.hour >= end - timedelta(days=1)])
     esu.client().index(
         index="ml-eval",
-        id=run_id,
+        id=batch_id,
         document={
-            "run_id": run_id,
+            "run_id": batch_id,
             "batch_cutoff": cutoff,
             "model_version": meta["version"],
             **metrics,
@@ -106,7 +118,7 @@ def retrain():
     run(os.getenv("ML_MODEL", "baseline"), end, 12, 2, False)
 
 
-def handoff(run_id, cutoff):
+def handoff(batch_id, cutoff):
     from serving.handoff import handoff as apply_handoff
 
-    apply_handoff(esu.client(), cutoff, run_id, 7)
+    apply_handoff(esu.client(), cutoff, batch_id, 7)

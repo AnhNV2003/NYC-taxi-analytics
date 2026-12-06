@@ -182,7 +182,9 @@ make dashboards
 Airflow trên localhost:8080 có các DAG `lambda_recompute`, `ml_forecast`, `ml_retrain`
 và `maintenance`. Các DAG tạm dừng khi mới cài. Bật `ml_forecast` để chạy mỗi giờ ảo.
 Khi chạy forecast bằng Airflow, dừng service `forecast` nếu trước đó đã bật service này.
-Dùng `make recompute` để trigger thủ công hoặc bật lịch `lambda_recompute`. Theo dõi từng
+Dùng `make recompute CUTOFF=2023-09-01T00:00:00` để trigger thủ công với cutoff
+cụ thể hoặc bật lịch `lambda_recompute`. Với cutoff sau ngày bắt đầu giả lập, DAG kiểm
+tra dữ liệu crawl trong C5 trước khi đổi alias. Theo dõi từng
 task và số dòng của lần chạy qua `batch-runs`. B1 kiểm lại manifest trước khi chọn tháng lịch sử
 cần xử lý tiếp. Cutoff lấy theo giờ simulator, trừ biên trễ cấu hình qua `BATCH_LATENESS`.
 
@@ -194,3 +196,8 @@ S3 trên một khoảng đã phát. Kibana ở localhost:5601 và API ở localh
 Khi cả hai phía cutoff đã có dữ liệu, `make test-lambda` so sánh alias `zone-demand` và API
 `/demand` với từng index cụ thể quanh cutoff. Dùng `make reconcile` để đối chiếu số chuyến
 crawler với ground truth của simulator theo nguồn và giờ.
+
+`make eda START=2023-08 END=2023-08` chạy profiling PySpark và ghi kết quả xuống `gold/eda/`.
+`make features START=2023-08-28 END=2023-09-01` ghi một phiên bản dataset zone × giờ ở
+`ml/demand_zone_hour/`. Tập train, validation và test theo thời gian, với các nhãn vượt ranh
+giới tập được bỏ trước khi ghi.

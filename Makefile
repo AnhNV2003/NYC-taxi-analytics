@@ -8,7 +8,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish recompute analytics dashboards alerts test-lambda
+.PHONY: silver gold publish recompute analytics dashboards alerts test-lambda eda features
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -80,7 +80,13 @@ publish: ## Gold -> Elasticsearch + đổi alias (B4, O3); SINCE=auto|all|YYYY-M
 	$(PY) -m taxi.jobs.b4_publish $(if $(SINCE),--since $(SINCE)) $(if $(RUN_ID),--run-id $(RUN_ID))
 
 recompute: ## Kích hoạt DAG lambda_recompute
-	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute
+	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute $(if $(CUTOFF),--conf '{"cutoff":"$(CUTOFF)"}')
+
+eda: ## Profiling cột TLC và phân phối (START/END=YYYY-MM)
+	$(PY) -m taxi.eda.profile $(if $(START),--start $(START)) $(if $(END),--end $(END)) --publish
+
+features: ## Ghi dataset dự báo có version lên Silo (START/END là ngày New York)
+	$(PY) -m taxi.jobs.dc7_demand $(if $(START),--start $(START)) $(if $(END),--end $(END))
 
 analytics: ## Tạo A1/A5 và publish vào Elasticsearch (START/END là ngày New York)
 	$(PY) -m taxi.jobs.a1_trend --start $(START) --end $(END) --publish
