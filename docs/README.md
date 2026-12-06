@@ -68,7 +68,22 @@ Phần giả lập (`SIM_START` → `SIM_END`) **không** nạp vào bronze; sim
 `dataset/parquet/`. `.env.example` mặc định giả lập 1 tuần (`SIM_END=2023-09-08`); đặt
 `SIM_END=2026-10-01` để chạy đủ 20%.
 
-## 4. Kiểm tra code
+## 4. Nguồn giả lập và crawler
+
+```bash
+make sim-build   # G0: materialize SIM_START → SIM_END vào dataset/sim_store (1 tuần dev: vài giây)
+make sim         # G1-G4 ở http://localhost:8000 (đồng hồ ảo: GET /clock)
+make crawl       # C1-C4: kéo liên tục từ simulator, ghi envelope vào Kafka raw.*
+```
+
+- Contract từng nguồn: [`contracts/sources.md`](contracts/sources.md).
+- Đồng hồ ảo lưu ở `dataset/sim_store/clock.json`: restart simulator thì chạy tiếp. Muốn chạy lại
+  từ đầu thì xoá file này; muốn bắt đầu ở mốc khác thì đặt `SIM_CLOCK_START=2023-09-03T00:00:00`.
+- Checkpoint crawler nằm ở `s3a://taxi-data/state/crawler/`. Metrics ghi vào ES `crawler-metrics`,
+  khoảng dữ liệu mất (quá hạn lưu) ghi vào `crawler-gaps`.
+- Chạy đủ 20% (`SIM_END=2026-10-01`): build khoảng 15 phút, ~7 GB; tổng 136,557,010 chuyến.
+
+## 5. Kiểm tra code
 
 ```bash
 make lint   # ruff check + ruff format --check (PEP 8, dòng ≤ 100 ký tự)

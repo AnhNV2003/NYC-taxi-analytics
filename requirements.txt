@@ -7,3 +7,6 @@ fastapi
 uvicorn
 sse-starlette
 httpx
+confluent-kafka
+elasticsearch>=9,<10
+lxml
