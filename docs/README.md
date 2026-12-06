@@ -180,7 +180,8 @@ make dashboards
 ```
 
 Airflow trên localhost:8080 có các DAG `lambda_recompute`, `ml_forecast`, `ml_retrain`
-và `maintenance`. Các DAG tạm dừng khi mới cài. Bật `ml_forecast` để chạy mỗi giờ ảo.
+và `maintenance`. Các DAG tạm dừng khi mới cài. Batch chỉ đánh giá model khi bật
+`evaluate_model` trong cấu hình DAG run. Bật `ml_forecast` để chạy mỗi giờ ảo.
 Khi chạy forecast bằng Airflow, dừng service `forecast` nếu trước đó đã bật service này.
 Dùng `make recompute CUTOFF=2023-09-01T00:00:00` để trigger thủ công với cutoff
 cụ thể hoặc bật lịch `lambda_recompute`. Với cutoff sau ngày bắt đầu giả lập, DAG kiểm

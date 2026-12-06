@@ -64,7 +64,13 @@ with DAG(
         >> spark_task("b3_batch_views", "gold")
         >> spark_task("o3_swap_views", "publish")
         >> task("o4_handoff", runtime.handoff, RUN, CUTOFF)
-        >> task("o6_evaluate_model", runtime.evaluate, RUN, CUTOFF)
+        >> task(
+            "o6_evaluate_model",
+            runtime.evaluate,
+            RUN,
+            CUTOFF,
+            "{{ dag_run.conf.get('evaluate_model', false) }}",
+        )
     )
 
 with DAG("ml_forecast", schedule=DAY / 24, **OPTIONS) as ml_forecast:
