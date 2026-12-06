@@ -32,3 +32,19 @@ def test_trip_doc_has_offset_times():
     doc = trip_doc(row, "now")
     assert doc["pickup_datetime"] == "2023-09-01T08:00:00-04:00"
     assert doc["dropoff_datetime"] == "2023-01-01T08:00:00-05:00"
+
+
+def test_demand_docs_use_independent_quality_flags(monkeypatch):
+    from taxi.jobs import stream
+
+    at = datetime(2023, 9, 1, 8)
+    sample = {
+        "doc_count": 4,
+        "demand_ok": {"doc_count": 1},
+        "fare_ok": {"revenue": {"value": 20}, "avg_fare": {"value": 10}},
+        "dur_ok": {"avg_distance": {"value": 2}, "avg_duration": {"value": 12}},
+    }
+    monkeypatch.setattr(stream, "_composite", lambda *args: [((1, at), sample)])
+    doc = stream.demand_docs(None, {"1h": {(1, at)}}, "now", {1: ("borough", "zone")})[0]
+    assert (doc["pickups"], doc["dropoffs"]) == (1, 1)
+    assert (doc["revenue"], doc["avg_fare"], doc["avg_distance"]) == (20, 10, 2)
