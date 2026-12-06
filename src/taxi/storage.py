@@ -25,6 +25,7 @@ ML = "ml"
 MODELS = "models"
 CHECKPOINTS = "checkpoints"
 STATE = "state"
+REFERENCE = "reference"  # dữ liệu ngoài: thời tiết, ngày lễ, zone (X1, X2)
 
 
 def s3a(*parts: str) -> str:

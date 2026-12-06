@@ -10,3 +10,4 @@ httpx
 confluent-kafka
 elasticsearch>=9,<10
 lxml
+pyshp
