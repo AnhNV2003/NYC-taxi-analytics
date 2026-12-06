@@ -204,6 +204,22 @@ services:
       timeout: 5s
       retries: 30
 
+  # ---- Thu thập (profile pipeline): crawler C1-C4 -> Kafka raw.*
+  crawler:
+    <<: *app
+    profiles: ["pipeline"]
+    command: ["python", "-m", "crawler.main"]
+    environment:
+      SIM_URL: http://simulator:8000
+      KAFKA_BOOTSTRAP: kafka:19092
+      ES_URL: http://elasticsearch:9200
+      MINIO_ENDPOINT: http://silo:9000
+    depends_on:
+      kafka:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+
 volumes:
   silo-data:
   kafka-data:
