@@ -62,7 +62,9 @@ def compute_cutoff(batch_id, requested=""):
 def record_task(context):
     ti = context["ti"]
     failed = ti.state == "failed"
-    doc = {"step_durations_s": {ti.task_id: ti.duration}}
+    finished = ti.end_date or datetime.now(UTC)
+    duration = round((finished - ti.start_date).total_seconds(), 3) if ti.start_date else None
+    doc = {"step_durations_s": {ti.task_id: duration}}
     if failed or ti.task_id == "o6_evaluate_model":
         doc.update(
             status="failed" if failed else "success", finished_at=datetime.now(UTC).isoformat()
