@@ -204,3 +204,17 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
 - E4: autocorrelation; đối chiếu ngày bất thường với thời tiết (X1).
 - E5: Lorenz/Gini, ma trận OD, phân cụm zone, hồi phục theo zone.
 - E6: PSI/KS giữa 80% và 20%; `request_source` (2026).
+
+## Kiểm chứng pipeline trên vinlap
+
+- Profiling EDA bằng PySpark trên file tháng 8/2023 cho 2.824.209 dòng và 19 cột. Bảng null
+  và các phân vị được ghi ở `gold/eda/column_profile`. Bảng phân phối dùng nhóm theo dấu
+  và log₂ độ lớn để giữ cả phần đuôi của phân phối.
+- Một lượt phát lại tách biệt ở 60× dùng chuyến có giờ đón từ 00:00 đến 04:00 ngày 01/09/2023.
+  C5 đối soát đến 04:20 và ghi nhận 4.562 chuyến Curb, 1.267 CMT, 1 Myle/Helix và 316 ô
+  zone–giờ của portal. Có 4 chuyến Curb vào DLQ như dự kiến. Mỗi nguồn có 0 bản ghi thiếu và
+  0 bản ghi thừa theo C5. Bộ số liệu này là một cửa sổ đã kiểm chứng của simulator.
+- Cùng lượt phát lại, độ trễ đo từ bản ghi mới nhất trong micro-batch tới Elasticsearch có P50
+  2,6 giây và P95 5,1 giây. `stream-metrics.lag_s` dùng giờ thật.
+- Vòng forecast trên mẫu có 789 dự báo mỗi giờ phát hành. Lần đánh giá giờ 11:00 ảo ngày
+  02/09/2023 cho WAPE 17,38% ở h+1 và precision@10 bằng 0,9. Đây là một giờ đã chấm điểm.

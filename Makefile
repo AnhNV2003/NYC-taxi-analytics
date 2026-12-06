@@ -8,7 +8,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish recompute analytics dashboards alerts test-lambda eda features
+.PHONY: silver gold publish batch query recompute analytics dashboards alerts test-lambda eda features
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -78,6 +78,15 @@ gold: ## Silver -> gold batch views (B3); CUTOFF=ISO-8601, mặc định SIM_STA
 
 publish: ## Gold -> Elasticsearch + đổi alias (B4, O3); SINCE=auto|all|YYYY-MM-DD
 	$(PY) -m taxi.jobs.b4_publish $(if $(SINCE),--since $(SINCE)) $(if $(RUN_ID),--run-id $(RUN_ID))
+
+batch: ## Chạy batch theo thứ tự và cập nhật alias query
+	$(MAKE) silver
+	$(MAKE) gold
+	$(MAKE) publish
+	$(MAKE) handoff
+
+query: ## Thử truy vấn Spark SQL trên gold
+	$(PY) -m taxi.jobs.query_sql $(if $(SQL_FILE),--file "$(SQL_FILE)") $(if $(TABLE),--table "$(TABLE)")
 
 recompute: ## Kích hoạt DAG lambda_recompute
 	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute $(if $(CUTOFF),--conf '{"cutoff":"$(CUTOFF)"}')

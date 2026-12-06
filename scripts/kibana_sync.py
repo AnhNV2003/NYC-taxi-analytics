@@ -239,8 +239,30 @@ DASHBOARDS = [
     ),
 ]
 
+DASHBOARDS[0][1].append(
+    (
+        "Tỷ lệ null theo cột",
+        "Cột nào cần xử lý dữ liệu thiếu?",
+        "eda-column-profile",
+        "month",
+        "column",
+        "null_rate",
+    )
+)
+DASHBOARDS[4][1].append(
+    (
+        "Bản ghi thiếu qua đối soát",
+        "Nguồn nào chưa đủ dữ liệu?",
+        "crawler-reconcile",
+        "run_at",
+        "source",
+        "missing",
+    )
+)
+
 KEYWORD_FIELDS = {
     ("crawler-metrics", "source"): "source.keyword",
+    ("eda-column-profile", "column"): "column.keyword",
     ("crawler-gaps", "source"): "source.keyword",
     ("batch-runs", "status"): "status",
     ("dq-checks", "status"): "status.keyword",
@@ -255,7 +277,10 @@ def visualization(number, position, panel):
         {"terms": {"field": group_field, "size": 15}}
         if group
         else {
-            "date_histogram": {"field": time_field, "calendar_interval": "day"},
+            "date_histogram": {
+                "field": time_field,
+                "calendar_interval": "month" if time_field == "month" else "day",
+            },
         }
     )
     if metric:
@@ -267,10 +292,24 @@ def visualization(number, position, panel):
             "earn_per_min",
             "avg_fare",
             "tip_pct",
+            "null_rate",
         }
         bucket["aggs"] = {"metric": {"avg" if average else "sum": {"field": metric}}}
     url = {"index": index, "body": {"size": 0, "aggs": {"chart": bucket}}}
-    if time_field:
+    if index in {"realtime-zone-demand", "zone-demand"}:
+        grain = "5m" if index == "realtime-zone-demand" else "1h"
+        url["body"]["query"] = {
+            "bool": {
+                "must": ["%dashboard_context-must_clause%"],
+                "must_not": ["%dashboard_context-must_not_clause%"],
+                "filter": [
+                    "%dashboard_context-filter_clause%",
+                    {"range": {time_field: {"%timefilter%": True}}},
+                    {"term": {"grain": grain}},
+                ],
+            }
+        }
+    elif time_field:
         url["%context%"] = True
         url["%timefield%"] = time_field
     spec = {
@@ -317,6 +356,8 @@ def objects():
     views = {}
     for number, (name, entries) in enumerate(DASHBOARDS):
         panels, refs = [], []
+        width = 24 if len(entries) == 4 else 16
+        columns = 48 // width
         for position, entry in enumerate(entries):
             _, _, index, field, _, _ = entry
             views[index] = field
@@ -331,7 +372,13 @@ def objects():
                     "panelRefName": ref,
                     "embeddableConfig": {},
                     "version": "9.5.7",
-                    "gridData": {"x": 16 * position, "y": 0, "w": 16, "h": 18, "i": str(position)},
+                    "gridData": {
+                        "x": width * (position % columns),
+                        "y": 18 * (position // columns),
+                        "w": width,
+                        "h": 18,
+                        "i": str(position),
+                    },
                 }
             )
         yield {
@@ -345,7 +392,7 @@ def objects():
                 "optionsJSON": '{"useMargins":true}',
                 "version": 1,
                 "timeRestore": True,
-                "timeFrom": "2016-01-01T00:00:00.000Z",
+                "timeFrom": "now-15m" if number == 2 else "2016-01-01T00:00:00.000Z",
                 "timeTo": "now",
                 "refreshInterval": {"pause": number != 2, "value": 10000},
                 "kibanaSavedObjectMeta": {
