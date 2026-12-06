@@ -18,6 +18,7 @@ x-app: &app
   volumes:
     - ../src:/opt/project/src:ro
     - ../conf:/opt/project/conf:ro
+    - ../dataset/reference:/opt/project/dataset/reference:ro
     - spark-ivy:/root/.ivy2
 
 services:
@@ -218,6 +219,25 @@ services:
       kafka:
         condition: service_healthy
       silo:
+        condition: service_healthy
+
+  # ---- Speed layer (profile pipeline): S2 Kafka -> ES, S4 archive raw -> bronze/crawl
+  stream:
+    <<: *app
+    profiles: ["pipeline"]
+    command: ["python", "-m", "taxi.jobs.stream"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+      ES_URL: http://elasticsearch:9200
+      MINIO_ENDPOINT: http://silo:9000
+      SPARK_MASTER: local[4]
+      SPARK_DRIVER_MEMORY: 3g
+    depends_on:
+      kafka:
+        condition: service_healthy
+      silo:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
 
 volumes:

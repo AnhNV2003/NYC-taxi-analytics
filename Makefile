@@ -42,6 +42,9 @@ sim: ## Bật simulator (G1-G4) ở cổng 8000; SIM_CLOCK_START=... để bắt
 crawl: ## Bật crawler C1-C4 (simulator -> Kafka raw.*)
 	$(COMPOSE) --profile pipeline up -d --build crawler
 
+stream: ## Bật speed layer S2 + S4 (Kafka -> ES realtime-*, raw -> bronze/crawl)
+	$(COMPOSE) --profile pipeline up -d --build stream
+
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py
 
