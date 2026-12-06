@@ -42,6 +42,14 @@ DEFAULT_ES_URL = os.environ.get("ES_URL", "http://localhost:9200")
 DEFAULT_ZONE_LOOKUP_PATH = os.environ.get(
     "ZONE_LOOKUP_PATH", str(PROJECT_ROOT / "dataset/reference/taxi_zone_lookup.csv")
 )
+DATASET_DIR = Path(os.environ.get("DATASET_DIR", PROJECT_ROOT / "dataset" / "parquet"))
+
+# ---- Chia 80/20 và đồng hồ ảo ----
+# Lịch sử: [HISTORICAL_START, SIM_START); giả lập: [SIM_START, SIM_END).
+HISTORICAL_START = os.environ.get("HISTORICAL_START", "2016-01-01")
+SIM_START = os.environ.get("SIM_START", "2023-09-01")
+SIM_END = os.environ.get("SIM_END", "2026-10-01")
+SIM_SPEEDUP = float(os.environ.get("SIM_SPEEDUP", "60"))
 
 # Phải khớp Hadoop đi kèm pyspark: 4.3.0 dùng Hadoop 3.5.0, hadoop-aws 3.5.0 cần AWS SDK 2.35.4.
 SPARK_VERSION = "4.3.0"

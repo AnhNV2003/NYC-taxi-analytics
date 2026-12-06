@@ -56,6 +56,18 @@ PYTHONPATH=src venv/bin/python src/install_dataset.py           # yellow taxi 20
   tất. Script trả exit code 1 nếu còn file lỗi, chạy lại để tải tiếp.
 - Mạng nội bộ có proxy chặn CDN của TLC (`d37ci6vzurychx.cloudfront.net`) sẽ trả 403.
 
+Nạp phần lịch sử (trước `SIM_START`, mặc định 2016-01 → 2023-08, 92 file) vào Silo
+`bronze/historical/year=/month=/`:
+
+```bash
+make bronze              # chạy lại an toàn: file đã có thì bỏ qua, bronze không bao giờ bị ghi đè
+make bronze START=2023-06   # dữ liệu mẫu cho máy yếu (R5): chỉ 3 tháng cuối
+```
+
+Phần giả lập (`SIM_START` → `SIM_END`) **không** nạp vào bronze; simulator đọc trực tiếp từ
+`dataset/parquet/`. `.env.example` mặc định giả lập 1 tuần (`SIM_END=2023-09-08`); đặt
+`SIM_END=2026-10-01` để chạy đủ 20%.
+
 ## 4. Kiểm tra code
 
 ```bash

@@ -5,7 +5,7 @@ COMPOSE ?= docker compose --env-file .env -f docker/compose.dev.yaml
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test
+.PHONY: help up up-all down ps logs smoke lint test bronze
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -28,6 +28,9 @@ logs: ## Xem log (S=<service> để lọc)
 
 smoke: ## Kiểm tra Spark <-> Silo, Kafka; ES, Kibana
 	$(PY) scripts/smoke_dev_stack.py
+
+bronze: ## Nạp parquet lịch sử vào bronze (START=YYYY-MM để giới hạn)
+	$(PY) -m taxi.jobs.upload_bronze $(if $(START),--start $(START))
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .
