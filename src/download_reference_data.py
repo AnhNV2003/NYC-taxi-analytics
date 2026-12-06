@@ -12,7 +12,9 @@ TAXI_ZONE_LOOKUP_URL = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_loo
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Download NYC taxi zone reference data.")
-    parser.add_argument("--output", default=DEFAULT_ZONE_LOOKUP_PATH, help="Output CSV path")
+    parser.add_argument(
+        "--output", default=DEFAULT_ZONE_LOOKUP_PATH, help="Đường dẫn file CSV đầu ra"
+    )
     args = parser.parse_args()
 
     target_path = Path(args.output).expanduser().resolve()

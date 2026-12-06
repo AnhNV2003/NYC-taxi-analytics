@@ -7,7 +7,7 @@ Mỗi việc được viết thành một thẻ:
 
 - **Làm gì**: các bước cụ thể.
 - **Cần từ**: đầu vào phải có trước, và ai cung cấp.
-- **Đầu ra**: file, job, index hoặc tài liệu phải có trong repo / MinIO / Elasticsearch.
+- **Đầu ra**: file, job, index hoặc tài liệu phải có trong repo / Silo / Elasticsearch.
 - **Xong khi**: tiêu chí nghiệm thu. PR chỉ được merge khi đạt.
 - **Giao cho**: ai dùng kết quả này tiếp theo.
 
@@ -35,7 +35,7 @@ Thẻ ghi **tuỳ chọn** chỉ làm sau khi phần bắt buộc đã chạy en
 | TV1 | Schema `trips_clean` + chữ ký `read_trip_file()`, `clean_trips()` (`src/taxi/schema.py`); bản đầu `conf/cleaning_rules.yaml` (danh sách `dq_flags`, cột `is_valid_*`) |
 | TV2 | Schema các batch view `gold/*`; tên index + mapping ES; quy ước `batch_cutoff` / `lambda-state` / alias; schema `ml/*` + cách chia tập |
 | TV3 | Interface adapter (`adapt(envelope) -> rows | dlq`), tên topic DLQ |
-| TV4 | `.env.example` (tên biến, bucket/prefix MinIO, port); envelope raw Kafka + tên topic `raw.*`; quy ước dashboard (K8) |
+| TV4 | `.env.example` (tên biến, bucket/prefix Silo, port); envelope raw Kafka + tên topic `raw.*`; quy ước dashboard (K8) |
 | TV5 | Spec + payload mẫu của G1–G4 (`docs/contracts/sources/`, `tests/fixtures/sources/`) |
 
 ---
@@ -70,11 +70,11 @@ TV4 (Airflow chạy B1 và DC6).
 - **Giao cho**: cả nhóm (mọi việc giai đoạn 1–3 dùng mẫu này).
 
 ### TV1-03 · R3 Nạp 80% lịch sử vào bronze (S)
-- **Làm gì**: upload 92 file 2016-01 → 2023-08 lên `bronze/historical/year=/month=/` (MinIO), giữ nguyên
+- **Làm gì**: upload 92 file 2016-01 → 2023-08 lên `bronze/historical/year=/month=/` (Silo), giữ nguyên
   file gốc; kiểm tra số file và dung lượng.
-- **Cần từ**: R2 (MinIO chạy) của TV4.
-- **Đầu ra**: script upload (dùng lại `src/upload_to_minio.sh` nếu phù hợp).
-- **Xong khi**: 92 file trên MinIO, checksum khớp file local.
+- **Cần từ**: R2 (Silo chạy) của TV4.
+- **Đầu ra**: script `scripts/upload_bronze.py` (Spark ghi Parquet lên Silo).
+- **Xong khi**: 92 file trên Silo, checksum khớp file local.
 
 ### TV1-04 · E1 Profiling cột × tháng (S, CP)
 - **Làm gì**: với mỗi cột × tháng tính kiểu, tỷ lệ null/0/âm, min, max, các percentile (p0.1 … p99.9), số
@@ -174,9 +174,6 @@ TV4 (Airflow chạy B1 và DC6).
 ### TV1-17 · V2 Spark SQL ad-hoc (S)
 - **Làm gì**: đăng ký silver/gold thành bảng Spark SQL; notebook với 10–15 truy vấn mẫu trả lời các câu hỏi
   nghiệp vụ (thành phần "query" của Lambda).
-
-### TV1-18 · L1 Dọn code legacy (S)
-- **Làm gì**: chuyển code benchmark và notebook cũ sang `legacy/` hoặc xoá; cập nhật README.
 
 **Trên cụm (M4)**: chạy B1 trên toàn bộ 80% lịch sử, DQ gates, ghi thời gian chạy cho M6.
 **Báo cáo (D2)**: chương EDA, làm sạch dữ liệu, chất lượng dữ liệu.
@@ -311,7 +308,7 @@ tích về giá, gian lận, tip, thu nhập, bất thường.
 - **Làm gì**: `readStream` `raw.*` → S1 → rulebook (DC) → khử trùng `trip_uid` có watermark → giữ phiên bản
   mới nhất → aggregate cửa sổ 5 phút (tumbling) + 1 giờ (sliding 15 phút) theo zone (pickup **và** dropoff)
   → ES `realtime-zone-demand` (upsert theo `zone + window`, có `event_time` và `processed_at`); checkpoint
-  trên MinIO.
+  trên Silo.
 - **Cần từ**: C1 (TV4) đẩy dữ liệu vào Kafka; DC1 (TV1).
 - **Xong khi**: độ trễ nguồn → ES < 30 giây ở `SIM_SPEEDUP` mặc định; restart không mất/trùng; một cửa sổ
   khớp kết quả batch trên cùng dữ liệu.
@@ -377,10 +374,10 @@ vào Kafka; pipeline được điều phối bằng Airflow; cuối kỳ dẫn d
 **Ngày 1–2**: commit `.env.example`, envelope Kafka + tên topic, quy ước dashboard (K8).
 
 ### TV4-01 · R2 Dev stack (M, CP)
-- **Làm gì**: `docker/compose.dev.yaml`: MinIO, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap
-  1 GB), Kibana, Airflow + PostgreSQL (profile `orchestration`); script khởi tạo bucket, topic, index
+- **Làm gì**: `docker/compose.dev.yaml`: Silo, Kafka (KRaft, 1 broker), Elasticsearch (single-node, heap
+  1 GB), Kibana, Airflow (profile `orchestration`, metadata SQLite); script khởi tạo bucket, topic, index
   template (đọc partition/replica từ `.env`).
-- **Xong khi**: trên máy ~16 GB RAM một lệnh `up` lên đủ dịch vụ; một Spark job `local[*]` đọc/ghi MinIO;
+- **Xong khi**: trên máy ~16 GB RAM một lệnh `up` lên đủ dịch vụ; một Spark job `local[*]` đọc/ghi Silo;
   hướng dẫn trong `docs/README.md`.
 - **Giao cho**: cả nhóm.
 
@@ -389,7 +386,7 @@ vào Kafka; pipeline được điều phối bằng Airflow; cuối kỳ dẫn d
 
 ### TV4-03 · C0 Khung crawler (M, CP)
 - **Làm gì**: thư viện chung `src/crawlers/common/`: envelope `{source, crawler_id, crawled_at, request,
-  content_type, payload}`; checkpoint bền (MinIO hoặc topic compacted); retry/backoff, tôn trọng
+  content_type, payload}`; checkpoint bền (Silo hoặc topic compacted); retry/backoff, tôn trọng
   `Retry-After`; rate limit; producer Kafka idempotent; metrics → ES `crawler-metrics`; endpoint `/health`;
   API key từ `.env`, không ghi vào log.
 - **Xong khi**: tắt/bật crawler giữa chừng không mất dữ liệu (C5 kiểm).
@@ -443,9 +440,9 @@ vào Kafka; pipeline được điều phối bằng Airflow; cuối kỳ dẫn d
 
 ### TV4-14 · M1 Kiểm kê máy + mạng (S) · TV4-15 · M2 Compose cho từng vai trò (M) · TV4-16 · M9 Deploy + healthcheck (M)
 - **M1**: danh sách máy (CPU/RAM/đĩa), IP Tailscale, phân vai trò, mở port, đồng bộ giờ.
-- **M2**: `docker/compose.cluster.<vai-trò>.yaml` + `.env` cho Kafka 3 broker, ES cluster, MinIO distributed,
+- **M2**: `docker/compose.cluster.<vai-trò>.yaml` + `.env` cho Kafka 3 broker, ES cluster, Silo distributed,
   Spark master/worker, Airflow, simulator, crawlers.
-- **M9**: `scripts/deploy.sh <vai-trò>`; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, MinIO đủ node,
+- **M9**: `scripts/deploy.sh <vai-trò>`; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, Silo đủ node,
   Spark workers, Airflow, đồng hồ simulator, crawler `/health`, `lambda-state`.
 
 ### TV4-17 · D1 Script end-to-end (S)
@@ -547,14 +544,14 @@ cụm zone A6).
 | 2. Nguồn + batch | DC5, B1 (lịch sử), DC6, B2, E2 | B3, B4, O3, B5 | S1, E3 | C0, C1, C2, S4, O2 | G0, G1, G2, G3, E5 |
 | 3. Speed, ML, dashboard | B1 ghép crawl, E7, K0, V2 | V1, O4, O5, E4, DC7, A2, O8, A4, O6, K3 | S2, S3, C5, K2, A5, A9, K6, K7, O7; tuỳ chọn A3, A8 | K8, C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A1, A7, K1; tuỳ chọn A6 |
 | 4. Nhiều máy | M4 (B1 + DQ) | M4 (gold, DC7, A2) | M5, chạy lại O7 | M3, M6, M7 (dẫn dắt) | M5 (simulator) |
-| 5. Bàn giao | Báo cáo EDA, làm sạch; L1 | Báo cáo serving, ML | Báo cáo stream, bất thường; demo | Báo cáo hạ tầng, hiệu năng | Báo cáo nguồn & 3V, thị trường |
+| 5. Bàn giao | Báo cáo EDA, làm sạch | Báo cáo serving, ML | Báo cáo stream, bất thường; demo | Báo cáo hạ tầng, hiệu năng | Báo cáo nguồn & 3V, thị trường |
 
 ## Các điểm bàn giao quan trọng (ai chờ ai)
 
 | Khi xong | Người làm | Mở khoá cho |
 |---|---|---|
 | R1 (chữ ký hàm) | TV1 | TV2, TV3, TV5 bắt đầu code |
-| R2 (dev stack) | TV4 | Cả nhóm chạy MinIO/Kafka/ES/Airflow |
+| R2 (dev stack) | TV4 | Cả nhóm chạy Silo/Kafka/ES/Airflow |
 | Spec + fixtures G1–G4 | TV5 | TV3 (S1), TV4 (C1–C3), TV5 (C4) |
 | R5 (mẫu) | TV1 | Cả nhóm làm EDA/job trên mẫu; TV5 (G0) |
 | DC1 (rulebook) | TV1 | TV3 (S2 dùng cùng quy tắc) |

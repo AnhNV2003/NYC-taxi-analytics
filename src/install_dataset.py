@@ -1,4 +1,4 @@
-"""Download NYC TLC yellow taxi trip records (monthly parquet) from 2016 to the latest month."""
+"""Tải dữ liệu yellow taxi của NYC TLC (parquet theo tháng) từ 2016 đến tháng mới nhất."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from project_config import PROJECT_ROOT
 TLC_BASE_URL = "https://d37ci6vzurychx.cloudfront.net/trip-data"
 DATASET = "yellow"
 DEFAULT_START = "2016-01"
-# TLC publishes each month with a delay of roughly two months.
+# TLC công bố mỗi tháng trễ khoảng hai tháng.
 LATEST_LOOKBACK_MONTHS = 12
 CHUNK_SIZE = 1024 * 1024
 YEAR_MONTH_RE = re.compile(r"(?P<year>\d{4})-(?P<month>\d{2})")
@@ -64,7 +64,7 @@ def remote_exists(session: requests.Session, url: str) -> bool:
 def detect_latest_month(
     session: requests.Session, base_url: str, today: date | None = None
 ) -> YearMonth:
-    """Return the most recent month whose file exists, probing back from the current month."""
+    """Tìm tháng mới nhất đã có file, dò lùi từ tháng hiện tại."""
     candidate = ((today or date.today()).year, (today or date.today()).month)
     for _ in range(LATEST_LOOKBACK_MONTHS):
         if remote_exists(session, f"{base_url}/{file_name(candidate)}"):
@@ -77,7 +77,7 @@ def detect_latest_month(
 
 
 def download_file(session: requests.Session, url: str, target: Path, retries: int = 3) -> bool:
-    """Download to a temporary .part file and move it into place only when complete."""
+    """Tải vào file tạm .part, chỉ đổi tên thành file thật khi tải đủ."""
     part = target.with_name(target.name + ".part")
     for attempt in range(1, retries + 1):
         try:
@@ -107,18 +107,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--start",
         type=parse_year_month,
         default=parse_year_month(DEFAULT_START),
-        help=f"First month to download, YYYY-MM (default: {DEFAULT_START})",
+        help=f"Tháng đầu, YYYY-MM (mặc định: {DEFAULT_START})",
     )
     parser.add_argument(
         "--end",
         type=parse_year_month,
-        help="Last month to download, YYYY-MM (default: latest month published by TLC)",
+        help="Tháng cuối, YYYY-MM (mặc định: tháng mới nhất TLC đã công bố)",
     )
     parser.add_argument("--output-dir", default=str(PROJECT_ROOT / "dataset/parquet"))
-    parser.add_argument("--retries", type=int, default=3, help="Attempts per file")
-    parser.add_argument(
-        "--pause", type=float, default=1.0, help="Seconds to wait between downloads"
-    )
+    parser.add_argument("--retries", type=int, default=3, help="Số lần thử cho mỗi file")
+    parser.add_argument("--pause", type=float, default=1.0, help="Số giây nghỉ giữa hai lần tải")
     parser.add_argument("--base-url", default=TLC_BASE_URL, help=argparse.SUPPRESS)
     return parser.parse_args(argv)
 

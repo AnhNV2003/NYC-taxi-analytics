@@ -1,9 +1,16 @@
 from __future__ import annotations
 
+import os
+import sys
+
 from pyspark.sql import SparkSession
 
 from project_config import (
+    DEFAULT_MINIO_ACCESS_KEY,
+    DEFAULT_MINIO_ENDPOINT,
+    DEFAULT_MINIO_SECRET_KEY,
     DEFAULT_SPARK_DRIVER_HOST,
+    DEFAULT_SPARK_DRIVER_MEMORY,
     DEFAULT_SPARK_IVY_DIR,
     DEFAULT_SPARK_MASTER,
     DEFAULT_SPARK_PACKAGES,
@@ -12,16 +19,18 @@ from project_config import (
 
 def build_spark_session(
     app_name: str,
-    endpoint: str,
-    access_key: str,
-    secret_key: str,
+    endpoint: str = DEFAULT_MINIO_ENDPOINT,
+    access_key: str = DEFAULT_MINIO_ACCESS_KEY,
+    secret_key: str = DEFAULT_MINIO_SECRET_KEY,
     *,
     master: str | None = None,
     driver_host: str | None = DEFAULT_SPARK_DRIVER_HOST,
     packages: str | None = DEFAULT_SPARK_PACKAGES,
     extra_configs: dict[str, str] | None = None,
 ) -> SparkSession:
-    """Create a SparkSession connected to the cluster and configured for MinIO (S3A)."""
+    """Tạo SparkSession đọc/ghi object store qua S3A; master lấy từ `SPARK_MASTER`."""
+    # Worker phải dùng cùng Python với driver, nếu không Spark báo lệch phiên bản.
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
     builder = (
         SparkSession.builder.appName(app_name)
         .config("spark.hadoop.fs.s3a.endpoint", endpoint)
@@ -31,6 +40,8 @@ def build_spark_session(
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
         .config("spark.driver.bindAddress", "0.0.0.0")
+        .config("spark.driver.memory", DEFAULT_SPARK_DRIVER_MEMORY)
+        .config("spark.sql.session.timeZone", "America/New_York")
         .config("spark.jars.ivy", DEFAULT_SPARK_IVY_DIR)
         .config("spark.shuffle.readHostLocalDisk", "false")
     )
