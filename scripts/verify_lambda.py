@@ -54,29 +54,35 @@ def verify(es, api, hours, zone):
     assert batch_hours and live_hours, "Cần chọn cutoff có dữ liệu thật ở hai phía"
     assert totals(es, alias, before, after, zone) == (batch_hours | live_hours)
 
-    query = {"from": before.isoformat(), "to": after.isoformat(), "zone": zone}
+    query = {"from": before.isoformat(), "to": after.isoformat(), "limit": 10000}
+    if zone is not None:
+        query["zone"] = zone
     response = requests.get(api + "/demand", params=query, timeout=30)
     response.raise_for_status()
     rows = response.json()["rows"]
-    api_hours = {}
+    api_hours, seen = {}, set()
     for row in rows:
         window = datetime.fromisoformat(row["window_start"])
         key = int(window.timestamp() * 1000)
-        assert key not in api_hours, (zone, window)
+        pair = key, row["zone_id"]
+        assert pair not in seen, (row["zone_id"], window)
+        seen.add(pair)
         assert row["served_from"] == ("batch" if window < cutoff else "realtime")
-        api_hours[key] = row["pickups"]
+        api_hours[key] = api_hours.get(key, 0) + row["pickups"]
     assert api_hours == (batch_hours | live_hours), (api_hours, batch_hours, live_hours)
-    print(f"Alias/API khớp {len(rows)} giờ của zone {zone} tại cutoff {cutoff.isoformat()}.")
+    where = f"zone {zone}" if zone is not None else "toàn bộ zone"
+    print(f"Alias/API khớp {len(rows):,} ô zone–giờ của {where} tại cutoff {cutoff.isoformat()}.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default=os.environ.get("QUERY_API_URL", "http://localhost:8001"))
     parser.add_argument("--hours", type=int, default=3)
-    parser.add_argument("--zone", type=int, default=161)
+    parser.add_argument("--zone", type=int)
     args = parser.parse_args()
-    if not 1 <= args.hours <= 24:
-        parser.error("--hours phải nằm trong khoảng 1 đến 24")
+    maximum = 24 if args.zone is not None else 18
+    if not 1 <= args.hours <= maximum:
+        parser.error(f"--hours phải nằm trong khoảng 1 đến {maximum}")
     verify(client(), args.api.rstrip("/"), args.hours, args.zone)
 
 
