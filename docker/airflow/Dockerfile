@@ -12,3 +12,14 @@ USER airflow
 COPY docker/airflow/requirements.txt /tmp/requirements-airflow.txt
 # Ghim phiên bản Airflow để pip không tự đổi khi cài thêm gói.
 RUN pip install --no-cache-dir "apache-airflow==${AIRFLOW_VERSION}" -r /tmp/requirements-airflow.txt
+
+USER root
+# Tạo lại trust store cho Java để Spark tải connector từ Maven qua HTTPS.
+RUN if ! command -v which >/dev/null; then \
+        update-alternatives --install /usr/bin/which which /usr/bin/which.debianutils 10; \
+    fi \
+    && update-ca-certificates --fresh \
+    && dpkg-reconfigure ca-certificates-java \
+    && test -s /etc/ssl/certs/java/cacerts
+
+USER airflow
