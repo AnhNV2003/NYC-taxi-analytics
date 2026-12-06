@@ -201,3 +201,7 @@ crawler với ground truth của simulator theo nguồn và giờ.
 `make features START=2023-08-28 END=2023-09-01` ghi một phiên bản dataset zone × giờ ở
 `ml/demand_zone_hour/`. Tập train, validation và test theo thời gian, với các nhãn vượt ranh
 giới tập được bỏ trước khi ghi.
+
+`make batch` chạy lần lượt silver, gold, publish và đổi alias ở chế độ chạy tay.
+`make query` chạy thử Spark SQL trên dữ liệu gold. Có thể truyền file SQL và tên bảng thay
+thế, ví dụ `make query SQL_FILE=/tmp/demand.sql TABLE=zone_hourly_demand`.
