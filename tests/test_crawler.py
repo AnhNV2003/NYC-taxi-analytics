@@ -22,3 +22,24 @@ def test_envelope_keeps_raw_payload_and_safe_headers():
 
 def test_topics_cover_all_sources():
     assert set(TOPICS) == {"curb", "cmt", "mh", "portal"}
+
+
+def test_failed_delivery_rewinds_nested_checkpoint(monkeypatch):
+    from unittest.mock import Mock
+
+    import pytest
+
+    from crawler.base import Checkpoint, Crawler
+
+    monkeypatch.setattr(Checkpoint, "load", lambda self: {"files": {"a": 1}})
+    monkeypatch.setattr(Checkpoint, "save", lambda self, state: None)
+    crawler_class = type("FileCrawler", (Crawler,), {"source": "cmt"})
+    sink = Mock()
+    crawler = crawler_class(sink)
+    crawler.state["files"]["a"] = 2
+    crawler.commit()
+    crawler.state["files"]["a"] = 3
+    sink.flush.side_effect = RuntimeError("delivery failed")
+    with pytest.raises(RuntimeError):
+        crawler.commit()
+    assert crawler.state == {"files": {"a": 2}}

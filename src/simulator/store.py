@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -52,6 +53,7 @@ class SourceStore:
         upper: datetime,
         after: tuple[pd.Timestamp, str] | None = None,
         limit: int | None = None,
+        predicate: Callable[[pd.DataFrame], pd.Series] | None = None,
     ) -> pd.DataFrame:
         """Bản ghi có lower <= available_at <= upper và đứng sau `after` (cursor)."""
         if after is not None:
@@ -68,6 +70,8 @@ class SourceStore:
                     mask &= (df["available_at"] > ts) | (
                         (df["available_at"] == ts) & (df["rec_key"] > key)
                     )
+                if predicate is not None:
+                    mask &= predicate(df)
                 frames.append(df[mask])
                 # đếm sau khi lọc: cursor ở cuối một ngày đông vẫn phải sang được ngày sau
                 found += int(mask.sum())

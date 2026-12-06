@@ -6,7 +6,9 @@ ALL := --profile orchestration --profile sim --profile pipeline
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external fixtures
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
+
+.PHONY: silver gold publish recompute analytics dashboards alerts test-lambda
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -52,8 +54,46 @@ external: ## X1 + X2: thời tiết, ngày lễ, taxi zone (GeoJSON, tâm zone, 
 	$(PY) -m taxi.jobs.x1_external
 	$(PY) -m taxi.jobs.x2_zones
 
+train: ## Train + đánh giá model dự báo (MODEL=baseline|module:Class, UNTIL=2023-09-01)
+	$(PY) -m taxi.jobs.ml_train --model $(or $(MODEL),baseline) --until $(or $(UNTIL),2023-09-01)
+
+forecast: ## Bật vòng ML theo giờ ảo (O8 dự báo, A4 top-10 điều xe, O6 chấm điểm)
+	$(COMPOSE) --profile pipeline up -d --build forecast
+
+handoff: ## O4: đổi alias hợp nhất zone-demand tại batch_cutoff mới nhất + ghi lambda-state
+	$(PY) -m serving.handoff
+
+api: ## O5: query API hợp nhất ở http://localhost:8001/docs
+	$(COMPOSE) --profile pipeline up -d --build api
+
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py
+
+silver: ## Bronze -> silver (B1); START/END=YYYY-MM, FORCE=1 để tính lại
+	$(PY) -m taxi.jobs.b1_silver $(if $(START),--start $(START)) $(if $(END),--end $(END)) \
+		$(if $(RUN_ID),--run-id $(RUN_ID)) $(if $(FORCE),--force)
+
+gold: ## Silver -> gold batch views (B3); CUTOFF=ISO-8601, mặc định SIM_START
+	$(PY) -m taxi.jobs.b3_gold $(if $(CUTOFF),--cutoff $(CUTOFF)) $(if $(RUN_ID),--run-id $(RUN_ID))
+
+publish: ## Gold -> Elasticsearch + đổi alias (B4, O3); SINCE=auto|all|YYYY-MM-DD
+	$(PY) -m taxi.jobs.b4_publish $(if $(SINCE),--since $(SINCE)) $(if $(RUN_ID),--run-id $(RUN_ID))
+
+recompute: ## Kích hoạt DAG lambda_recompute
+	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute
+
+analytics: ## Tạo A1/A5 và publish vào Elasticsearch (START/END là ngày New York)
+	$(PY) -m taxi.jobs.a1_trend --start $(START) --end $(END) --publish
+	$(PY) -m taxi.jobs.a5_anomalies --start $(START) --end $(END) --publish
+
+alerts: ## Chạy phát hiện bất thường S3 (START/END là mốc giờ New York)
+	$(PY) -m taxi.jobs.s3_alerts --start $(START) --end $(END)
+
+dashboards: ## Import các dashboard và data view Kibana
+	$(PY) scripts/kibana_sync.py import
+
+test-lambda: ## Kiểm tra API và alias có khớp qua batch_cutoff
+	$(PY) scripts/verify_lambda.py
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .

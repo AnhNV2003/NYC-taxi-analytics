@@ -117,3 +117,22 @@ def test_push_and_portal(cfg):
     html = client.get("/portal/").text
     assert "Hourly trip summary" in html and "<table class='summary'>" in html
     assert client.get("/clock").json()["virtual_now"].startswith("2023-09-01T10:00")
+
+
+def test_curb_corrections_are_filtered_before_pagination(cfg):
+    end = datetime(2023, 9, 2, 12)
+    client = _client(cfg, end)
+    rec, _ = build_period(cfg, "2023-09")
+    expected = rec[(rec.source == "curb") & (rec.available_at <= end) & (rec.version > 1)]
+    assert len(expected) > 2
+    params = {"updated_since": START.isoformat(), "limit": 2}
+    count = 0
+    while True:
+        response = client.get("/curb/v2/trips", params=params, headers={"X-API-Key": "dev-key"})
+        response.raise_for_status()
+        payload = response.json()
+        count += len(payload["data"])
+        if not payload["has_more"]:
+            break
+        params["cursor"] = payload["next_cursor"]
+    assert count == len(expected)
