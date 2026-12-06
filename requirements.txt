@@ -3,3 +3,7 @@ pandas
 pyarrow
 requests
 pyyaml
+fastapi
+uvicorn
+sse-starlette
+httpx

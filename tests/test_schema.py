@@ -6,7 +6,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from taxi.schema import BASE_SCHEMA, add_derived, make_trip_uid, period_of, read_trip_file
+from taxi.columns import make_trip_uid
+from taxi.schema import BASE_SCHEMA, add_derived, period_of, read_trip_file
 
 TS = pa.timestamp("us")
 COMMON = [

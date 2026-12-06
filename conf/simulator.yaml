@@ -1,0 +1,46 @@
+# Cấu hình simulator (G0-G4). Khoảng thời gian, tốc độ lấy từ .env (SIM_START, SIM_END, SIM_SPEEDUP).
+seed: 20230901
+# Đồng hồ chạy thêm sau SIM_END để chuyến trễ / bản sửa cuối kịp công bố
+drain_hours: 72
+
+# VendorID -> nguồn
+sources:
+  curb: [2]          # G1 REST API
+  cmt: [1]           # G2 file drop
+  mh: [6, 7]         # G3 Myle (6, XML) + Helix (7, JSON lines) qua SSE
+  default: curb      # hãng khác (nếu có)
+
+# Độ trễ công bố sau khi trả khách (giây ảo)
+delay_seconds:
+  curb: [0, 300]
+  mh: [0, 30]
+cmt_file_minutes: 15
+
+# Tỷ lệ sự cố trên dữ liệu (theo chuyến)
+late_rate: 0.02              # công bố trễ thêm late_hours (G1, G3)
+late_hours: [1, 6]
+duplicate_rate: 0.01         # bản ghi lặp lại
+revision_rate: 0.03          # có bản sửa (version 2, 3)
+second_revision_share: 0.2   # phần bản sửa có thêm version 3
+void_rate: 0.005             # bị huỷ sau khi công bố
+revision_hours: [1, 48]
+corrupt_rate: 0.001          # bản ghi hỏng (thiếu trường bắt buộc, sai cú pháp)
+
+# Giới hạn thời gian lưu (giờ ảo)
+retention_hours:
+  curb: 72
+  cmt: 168
+  mh: 1
+
+# Sự cố giao thức (theo request)
+http:
+  rate_429: 0.02
+  rate_5xx: 0.01
+  retry_after_seconds: 2
+  page_size: 200
+  max_page_size: 500
+  sse_disconnect_events: [500, 3000]   # mất kết nối SSE sau N event
+
+# Mốc đổi schema / layout (giờ ảo)
+curb_v3_from: "2025-01-05T00:00:00"
+portal_layout_v2_from: "2025-01-05T00:00:00"
