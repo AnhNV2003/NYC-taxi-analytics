@@ -83,7 +83,20 @@ make crawl       # C1-C4: kéo liên tục từ simulator, ghi envelope vào Kaf
   khoảng dữ liệu mất (quá hạn lưu) ghi vào `crawler-gaps`.
 - Chạy đủ 20% (`SIM_END=2026-10-01`): build khoảng 15 phút, ~7 GB; tổng 136,557,010 chuyến.
 
-## 5. Kiểm tra code
+## 5. Speed layer
+
+```bash
+make stream   # S2: Kafka raw.* -> adapter S1 -> làm sạch -> ES; S4: raw -> bronze/crawl
+```
+
+- `realtime-trips`: mỗi chuyến một document (id = `trip_uid`, external version = `record_version`),
+  nên bản lặp bị bỏ, bản sửa/huỷ thay bản cũ.
+- `realtime-zone-demand`: zone × cửa sổ 5 phút và 1 giờ (`grain`), tính lại chính xác các cửa sổ bị
+  ảnh hưởng ở mỗi micro-batch (kể cả dữ liệu đến muộn); có `processed_at` (giờ thật) cho Kibana.
+- Bản ghi lỗi: Kafka `raw.dlq` + ES `dlq-records`; độ trễ mỗi batch: ES `stream-metrics`.
+- Checkpoint: `s3a://taxi-data/checkpoints/s2_speed`, `s4_archive`.
+
+## 6. Kiểm tra code
 
 ```bash
 make lint   # ruff check + ruff format --check (PEP 8, dòng ≤ 100 ký tự)
