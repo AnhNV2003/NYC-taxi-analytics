@@ -15,6 +15,8 @@ Ký hiệu: cỡ **S** ≤ 1 ngày, **M** 2–3 ngày, **L** 4–6 ngày; **CP**
 trễ). Thứ tự thẻ là thứ tự nên làm. Giai đoạn 1–3 làm trên máy cá nhân với dev stack (R2) và dữ liệu mẫu
 (R5); giai đoạn 4 trên cụm nhiều máy.
 
+Thẻ ghi **tuỳ chọn** chỉ làm sau khi phần bắt buộc đã chạy end-to-end (mức ưu tiên ở mục 4.6 của `REQUIREMENTS.md`).
+
 ## Quy tắc chung cho mọi người
 
 - Mỗi thẻ là một (hoặc vài) branch `feat/<id>-<mô-tả>` + PR vào `main`; Conventional Commits; ít nhất một
@@ -238,13 +240,12 @@ TV5 (cụm zone A6 làm feature).
 - **Làm gì**: join zone (borough, tên), thời tiết theo giờ, ngày lễ vào silver/gold.
 - **Cần từ**: X1, X2 (TV5).
 
-### TV2-09 · DC7 Bộ dữ liệu ML (L, CP-ML)
+### TV2-09 · DC7 Bộ dữ liệu ML (M, CP-ML)
 - **Làm gì**: sinh `ml/demand_zone_hour` (lưới đầy đủ zone × giờ, lag, rolling, lịch, thời tiết, cụm zone, cờ
-  giai đoạn, nhãn h+1…h+3), `ml/trip_fare`, `ml/trip_tip`; chia train/validation/test theo thời gian (test =
+  giai đoạn, nhãn h+1…h+3), `ml/trip_fare`, `ml/trip_tip` (chỉ khi làm A3/A8); chia train/validation/test theo thời gian (test =
   dữ liệu crawl); `_meta.json`; **một** module sinh feature dùng chung cho train và scoring real-time.
-- **Cần từ**: B1, B5, E6 (kết luận lệch 80/20), A6 (TV5).
-- **Xong khi**: test chống rò rỉ (feature tại thời điểm t chỉ dùng dữ liệu < t); TV3 dùng được `ml/trip_fare`,
-  `ml/trip_tip`.
+- **Cần từ**: B1, B5, E6 (kết luận lệch 80/20), A6 (TV5, nếu có).
+- **Xong khi**: test chống rò rỉ (feature tại thời điểm t chỉ dùng dữ liệu < t); `_meta.json` đầy đủ.
 
 ### TV2-10 · A2 Dự báo nhu cầu (L, CP-ML)
 - **Làm gì**: GBTRegressor (Spark MLlib) dự báo h+1…h+3; tune trên validation; đánh giá trên test (crawl);
@@ -252,15 +253,26 @@ TV5 (cụm zone A6 làm feature).
   `ml-demand-forecast`.
 - **Xong khi**: WAPE trên test thấp hơn baseline; có bảng sai số và feature importance.
 
+### TV2-10b · O8 Job dự báo liên tục (M, CP-ML)
+- **Làm gì**: DAG Airflow `ml_forecast` chạy mỗi giờ ảo: nạp model A2 đang dùng; dựng feature cho giờ tới bằng cùng module sinh feature của DC7 (lag lấy từ `realtime-zone-demand` sau `batch_cutoff`, từ gold trước đó); ghi dự báo h+1…h+3 cho mọi zone vào `ml-demand-forecast` kèm `model_version`; gọi A4.
+- **Cần từ**: A2 (model), S2 (TV3, real-time view), O2 (TV4, khung DAG).
+- **Đầu ra**: `src/taxi/jobs/forecast.py`, `airflow/dags/ml_forecast.py`.
+- **Xong khi**: dự báo xuất hiện đều mỗi giờ ảo trong ≥ 3 giờ ảo liên tiếp trên dev stack; feature không dùng dữ liệu sau thời điểm dự báo.
+- **Giao cho**: A4, O6, K3.
+
 ### TV2-11 · A4 Khuyến nghị điều xe (M, CP-ML)
-- **Làm gì**: cung sắp có = dropoff 30 phút gần nhất (S2); cầu = dự báo A2; chênh lệch → Top 10 zone kèm lý do;
+- **Làm gì**: cung sắp có = dropoff 30 phút gần nhất (S2); cầu = dự báo do O8 sinh; chênh lệch → Top 10 zone kèm lý do;
   lưu `dispatch-recommendations`; sau 1 giờ đối chiếu thực tế → precision@10.
 - **Xong khi**: Top 10 cập nhật theo giờ ảo; precision@10 được tính tự động và hiện trên K3.
 
 ### TV2-12 · O6 Feedback loop ML (M)
-- **Làm gì**: sau mỗi recompute đánh giá A2 (`ml-eval`); liên tục đo sai số dự báo so với thực tế
-  (`ml-forecast-error`); vượt ngưỡng → trigger DAG `ml_retrain`; chỉ thay model nếu tốt hơn.
-- **Cần từ**: O2 (TV4).
+- **Làm gì**:
+  - Mỗi giờ ảo, khi S2 đã có số chuyến thật: tính WAPE/MAE của dự báo theo zone → `ml-forecast-error`; tính precision@10 của Top 10 khuyến nghị → cập nhật `dispatch-recommendations`.
+  - Sau mỗi recompute: đánh giá A2 trên batch mới nhất → `ml-eval`.
+  - **Mức tối thiểu**: vượt ngưỡng → cảnh báo trên K3, retrain bằng trigger tay DAG `ml_retrain`.
+  - **Mức nên có**: tự trigger `ml_retrain`; chỉ thay model nếu tốt hơn.
+- **Cần từ**: O8, A4 (TV2); S2 (TV3); O2 (TV4).
+- **Xong khi**: K3 hiện sai số và precision@10 theo thời gian; retrain chạy được và chỉ thay model khi tốt hơn.
 
 ### TV2-13 · K3 Dashboard điều phối & dự báo (M)
 - **Làm gì**: bản đồ chênh lệch cung–cầu, bảng Top 10, dự báo vs thực tế, precision@10 theo thời gian, sai số
@@ -306,7 +318,7 @@ tích về giá, gian lận, tip, thu nhập, bất thường.
 
 ### TV3-04 · S3 Bất thường real-time (M)
 - **Làm gì**: so cửa sổ hiện tại với `zone_hour_baseline` (z-score) → `realtime-alerts`; chấm điểm gian lận
-  real-time bằng mô hình A3.
+  real-time bằng mô hình A3 (nếu có A3).
 - **Cần từ**: B3 (TV2).
 
 ### TV3-05 · C5 Đối soát với ground truth (M)
@@ -320,7 +332,7 @@ tích về giá, gian lận, tip, thu nhập, bất thường.
   `processed_at`, tự làm mới 5–10 giây.
 - **Cần từ**: K8 (TV4), O5 (TV2).
 
-### TV3-07 · A3 Giá bất thường / gian lận (M)
+### TV3-07 · A3 Giá bất thường / gian lận (M, tuỳ chọn)
 - **Làm gì**: giá kỳ vọng trên `ml/trip_fare` + phần dư; luật (tốc độ, tip > fare, tổng tiền không khớp);
   KMeans; điểm tổng hợp; đánh giá precision/recall, PR-AUC bằng nhãn gian lận simulator chèn.
 - **Cần từ**: DC7 (TV2), nhãn trong ground truth (TV5).
@@ -331,7 +343,7 @@ tích về giá, gian lận, tip, thu nhập, bất thường.
   liệt kê ngày chưa giải thích được.
 - **Đầu ra**: `gold/a5_anomalies`, ghi vào index `events` (annotation dashboard).
 
-### TV3-09 · A8 Hành vi tip (M)
+### TV3-09 · A8 Hành vi tip (M, tuỳ chọn)
 - **Làm gì**: trên `ml/trip_tip` (chỉ chuyến thẻ): mô hình có tip / không tip và tip %; giải thích hiện tượng
   60.7% không tip ở chuyến đón ngoài Manhattan.
 
@@ -340,8 +352,8 @@ tích về giá, gian lận, tip, thu nhập, bất thường.
   bootstrap; ghi rõ giới hạn (chưa tính thời gian chờ).
 
 ### TV3-11 · K6 Dashboard tài xế & tip (S) · TV3-12 · K7 Dashboard gian lận & bất thường (S)
-- **K6**: $/phút theo zone × giờ, sân bay vs nội thành, tốc độ theo giờ, tip % và tỷ lệ không tip.
-- **K7**: danh sách chuyến nghi vấn + điểm, phân bố theo hãng/zone/thời gian, lịch ngày bất thường, cảnh báo
+- **K6**: $/phút theo zone × giờ, sân bay vs nội thành, tốc độ theo giờ, tip % và tỷ lệ không tip (nếu có A8).
+- **K7**: danh sách chuyến nghi vấn + điểm, phân bố theo hãng/zone/thời gian (nếu có A3), lịch ngày bất thường, cảnh báo
   real-time.
 
 ### TV3-13 · O7 Test end-to-end Lambda (M)
@@ -475,7 +487,7 @@ cụm zone A6).
   - Đồng hồ ảo (`SIM_START`, `SIM_SPEEDUP`, `SIM_END`, `GET /clock`, bắt đầu được ở mọi mốc).
   - Materialize 37 file → kho riêng cho từng nguồn, sắp theo `available_at`, partition theo giờ ảo.
   - Thư viện chèn rác/sự cố theo `simulator.yaml` (seed cố định).
-  - Luồng sửa/huỷ (`version`, `updated_at`), giới hạn thời gian lưu, chuyến gian lận có nhãn.
+  - Luồng sửa/huỷ (`version`, `updated_at`), giới hạn thời gian lưu, chuyến gian lận có nhãn (chỉ khi làm A3).
   - Ground truth manifest theo giờ ảo × nguồn (số chuyến, `trip_uid` bị làm hỏng/nhân bản, phiên bản cuối,
     nhãn gian lận).
 - **Cần từ**: R1 (interface), R5.
@@ -506,9 +518,9 @@ cụm zone A6).
   theo zone, xu hướng ngoại ô 2025, sân bay.
 - **Đầu ra**: `src/taxi/eda/spatial.py` → `gold/eda/zone_*`; mục 5 `DATA_INSIGHTS.md`.
 
-### TV5-11 · A6 Phân cụm zone (S)
+### TV5-11 · A6 Phân cụm zone (S, tuỳ chọn)
 - **Làm gì**: KMeans trên `zone_profile_168h`, chọn k bằng silhouette, đặt tên cụm → `gold/a6_zone_clusters`.
-- **Giao cho**: TV2 (feature cho A2), bộ lọc dashboard.
+- **Giao cho**: TV2 (feature cho A2 nếu có), bộ lọc dashboard.
 
 ### TV5-12 · A1 Thống kê & xu hướng (M)
 - **Làm gì**: KPI theo tháng/năm, phân rã xu hướng/mùa vụ, điểm gãy, độ tập trung, tỷ trọng Manhattan / sân
@@ -533,7 +545,7 @@ cụm zone A6).
 |---|---|---|---|---|---|
 | 1. Nền tảng | R1, R5, R3, E1, E6, DC1–DC4 | Hợp đồng gold/ES/ML; E4 trên mẫu | Interface adapter, DLQ; E3 trên mẫu | R2, R4, quy ước K8 | Spec + fixtures G1–G4, X1, X2 |
 | 2. Nguồn + batch | DC5, B1 (lịch sử), DC6, B2, E2 | B3, B4, O3, B5 | S1, E3 | C0, C1, C2, S4, O2 | G0, G1, G2, G3, E5 |
-| 3. Speed, ML, dashboard | B1 ghép crawl, E7, K0, V2 | V1, O4, O5, E4, DC7, A2, A4, O6, K3 | S2, S3, C5, K2, A3, A5, A8, A9, K6, K7, O7 | K8, C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A6, A1, A7, K1 |
+| 3. Speed, ML, dashboard | B1 ghép crawl, E7, K0, V2 | V1, O4, O5, E4, DC7, A2, O8, A4, O6, K3 | S2, S3, C5, K2, A5, A9, K6, K7, O7; tuỳ chọn A3, A8 | K8, C3, C6, C7, K4, K5, M1, M2, M9, D1 | G4, C4, A1, A7, K1; tuỳ chọn A6 |
 | 4. Nhiều máy | M4 (B1 + DQ) | M4 (gold, DC7, A2) | M5, chạy lại O7 | M3, M6, M7 (dẫn dắt) | M5 (simulator) |
 | 5. Bàn giao | Báo cáo EDA, làm sạch; L1 | Báo cáo serving, ML | Báo cáo stream, bất thường; demo | Báo cáo hạ tầng, hiệu năng | Báo cáo nguồn & 3V, thị trường |
 
@@ -550,9 +562,10 @@ cụm zone A6).
 | C1 đẩy dữ liệu vào Kafka | TV4 | TV3 (S2 chạy thật) |
 | B1 (silver lịch sử) | TV1 | TV2 (B3, B5, DC7) |
 | B3 (gold) | TV2 | TV3 (S3, A9), TV5 (A1, A6, A7) |
-| A6 (cụm zone) | TV5 | TV2 (feature A2) |
-| DC7 (ML datasets) | TV2 | TV3 (A3, A8) |
-| S2 (real-time view) | TV3 | TV2 (O4, A4) |
+| A6 (cụm zone, nếu có) | TV5 | TV2 (feature A2) |
+| DC7 (ML datasets) | TV2 | TV2 (A2); TV3 (A3, A8 nếu làm) |
+| S2 (real-time view) | TV3 | TV2 (O4, O8, A4) |
+| O8 (dự báo mỗi giờ ảo) | TV2 | TV2 (A4, O6), K3 |
 | O2 (DAG) | TV4 | TV1 (DC6), TV2 (O4, O6) gắn task vào pipeline |
 | K8 (nền tảng dashboard) | TV4 | Mọi dashboard K0–K7 |
 | Feature freeze | Cả nhóm | M3: dựng cụm |
