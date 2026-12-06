@@ -6,7 +6,7 @@ ALL := --profile orchestration --profile sim --profile pipeline
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim fixtures
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external fixtures
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -44,6 +44,13 @@ crawl: ## Bật crawler C1-C4 (simulator -> Kafka raw.*)
 
 stream: ## Bật speed layer S2 + S4 (Kafka -> ES realtime-*, raw -> bronze/crawl)
 	$(COMPOSE) --profile pipeline up -d --build stream
+
+reconcile: ## C5: đối soát crawl với ground truth (FROM=kafka|bronze, UNTIL=<giờ ảo ISO>)
+	$(PY) -m taxi.jobs.c5_reconcile $(if $(FROM),--from $(FROM)) $(if $(UNTIL),--until $(UNTIL))
+
+external: ## X1 + X2: thời tiết, ngày lễ, taxi zone (GeoJSON, tâm zone, ES `zones`)
+	$(PY) -m taxi.jobs.x1_external
+	$(PY) -m taxi.jobs.x2_zones
 
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py

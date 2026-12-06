@@ -95,8 +95,37 @@ make stream   # S2: Kafka raw.* -> adapter S1 -> làm sạch -> ES; S4: raw -> b
   ảnh hưởng ở mỗi micro-batch (kể cả dữ liệu đến muộn); có `processed_at` (giờ thật) cho Kibana.
 - Bản ghi lỗi: Kafka `raw.dlq` + ES `dlq-records`; độ trễ mỗi batch: ES `stream-metrics`.
 - Checkpoint: `s3a://taxi-data/checkpoints/s2_speed`, `s4_archive`.
+### Đối soát crawl (C5)
 
-## 6. Kiểm tra code
+```bash
+make reconcile                 # đọc bronze/crawl (chưa có thì đọc thẳng Kafka), so với ground truth
+make reconcile FROM=kafka UNTIL=2023-09-02T00:00
+```
+
+- So theo giờ ảo công bố (`first_available_at`) x nguồn: `expected`, `crawled`, `missing`, `extra`
+  (uid lạ), `duplicates`, `wrong_final_version`, `corrupt_in_dlq`; portal so từng (giờ, zone) với
+  đáp án (`missing`, `mismatch`).
+- Chỉ tính bản ghi công bố trước `until - 15 phút ảo` (`--lag-minutes`); `--since` để bỏ phần trước
+  khi crawler chạy. Kết quả in ra màn hình và ghi ES `crawler-reconcile` (id `giờ-nguồn`, chạy lại
+  thì ghi đè). Exit code 1 nếu còn bản ghi mất trong giờ đã trọn cửa sổ (`--no-fail` để bỏ qua).
+
+## 6. Dữ liệu ngoài (X1, X2)
+
+```bash
+make external
+```
+
+- X1 `taxi.jobs.x1_external`: thời tiết theo giờ NYC 2016-01-01 → 2026-09-30 từ Open-Meteo archive
+  (tải từng năm, cache `dataset/reference/weather/`), lưu theo **giờ New York** (`time`) kèm
+  `time_utc` → `s3a://taxi-data/reference/weather_hourly/`. Ngày lễ liên bang Mỹ tính trong code, có
+  cả ngày nghỉ bù (`is_observed`) → `reference/holidays/`.
+- X2 `taxi.jobs.x2_zones`: shapefile taxi zone của TLC → `dataset/reference/taxi_zones.geojson`
+  (EPSG:4326) và `taxi_zone_centroids.csv` (LocationID, borough, zone, lat, lon), chép lên
+  `reference/`, và index ES `zones` (`location` kiểu `geo_point`) cho bản đồ Kibana. Đổi toạ độ
+  State Plane (EPSG:2263) bằng công thức Lambert Conformal Conic trong code, không cần pyproj.
+  Zone 264/265 (Unknown) không có hình.
+
+## 7. Kiểm tra code
 
 ```bash
 make lint   # ruff check + ruff format --check (PEP 8, dòng ≤ 100 ký tự)
