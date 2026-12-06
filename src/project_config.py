@@ -61,4 +61,4 @@ DEFAULT_SPARK_PACKAGES = ",".join(
         f"org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION}",
     ]
 )
-DEFAULT_SPARK_IVY_DIR = str(Path.home() / ".ivy2")
+DEFAULT_SPARK_IVY_DIR = os.environ.get("SPARK_IVY_DIR", str(Path.home() / ".ivy2"))

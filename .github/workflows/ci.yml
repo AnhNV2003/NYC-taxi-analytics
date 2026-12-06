@@ -26,3 +26,27 @@ jobs:
       - run: ruff check .
       - run: ruff format --check .
       - run: pytest -q
+
+  airflow:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docker/airflow/requirements.txt
+      - run: pip install apache-airflow==3.4.0 -r docker/airflow/requirements.txt
+      - name: Kiểm tra import DAG
+        env:
+          PYTHONPATH: src
+        run: |
+          python - <<'PY'
+          from airflow.dag_processing.dagbag import DagBag
+
+          dag_bag = DagBag(dag_folder="airflow/dags")
+          assert not dag_bag.import_errors, dag_bag.import_errors
+          names = {"lambda_recompute", "ml_forecast", "ml_retrain", "maintenance"}
+          assert names <= dag_bag.dags.keys(), dag_bag.dags.keys()
+          PY
