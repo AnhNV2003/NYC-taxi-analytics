@@ -8,7 +8,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish batch query recompute analytics dashboards alerts test-lambda eda features
+.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -103,6 +103,9 @@ analytics: ## Tạo A1/A5 và publish vào Elasticsearch (START/END là ngày Ne
 
 alerts: ## Chạy phát hiện bất thường S3 (START/END là mốc giờ New York)
 	$(PY) -m taxi.jobs.s3_alerts --start $(START) --end $(END)
+
+alerts-live: ## Bật S3 theo giờ ảo
+	$(COMPOSE) --profile pipeline up -d alerts
 
 dashboards: ## Import các dashboard và data view Kibana
 	$(PY) scripts/kibana_sync.py import

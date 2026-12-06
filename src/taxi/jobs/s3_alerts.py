@@ -1,18 +1,21 @@
 """S3: cảnh báo theo giờ đã đóng và cờ chất lượng chuyến."""
 
 import argparse
+import logging
+import os
 import time
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 
 import pandas as pd
+import requests
 from elasticsearch import helpers
 
 from taxi.es import NY, client
 from taxi.jobs.analytics_io import dataset
-from taxi.jobs.ml_forecast import virtual_now
 
 INDEX = "realtime-alerts"
+log = logging.getLogger(__name__)
 RULES = {"implausible_speed", "bad_amount", "fare_residual_outlier", "bad_duration", "bad_distance"}
 
 
@@ -70,11 +73,15 @@ def scan(es, index, field, start, end, filters=(), fields=True):
 def run(es, start, end):
     if start >= end or any(t.minute or t.second or t.microsecond for t in (start, end)):
         raise ValueError("Cần khoảng giờ tròn, đầu nhỏ hơn cuối")
-    base = dataset("gold/zone_hour_baseline").to_table().to_pandas()
-    base["ref_end"] = pd.to_datetime(base.ref_end, utc=True)
     groups = defaultdict(list)
-    for row in base.itertuples():
-        groups[row.day_of_week, row.hour].append(row)
+    try:
+        base = dataset("gold/zone_hour_baseline").to_table().to_pandas()
+    except FileNotFoundError:
+        log.info("Chưa có baseline batch, vẫn dò cờ bất thường theo chuyến")
+    else:
+        base["ref_end"] = pd.to_datetime(base.ref_end, utc=True)
+        for row in base.itertuples():
+            groups[row.day_of_week, row.hour].append(row)
     windows = scan(
         es,
         "realtime-zone-demand",
@@ -124,6 +131,13 @@ def run(es, start, end):
 
 def as_utc(value):
     return (value if value.tzinfo else value.replace(tzinfo=NY)).astimezone(UTC)
+
+
+def virtual_now():
+    url = os.environ.get("SIM_URL", "http://localhost:8000")
+    response = requests.get(f"{url.rstrip('/')}/clock", timeout=10)
+    response.raise_for_status()
+    return datetime.fromisoformat(response.json()["virtual_now"])
 
 
 def main():
