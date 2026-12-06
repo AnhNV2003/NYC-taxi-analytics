@@ -1,0 +1,143 @@
+# Rulebook làm sạch (DC1). Batch (B1) và stream (S2) dùng chung file này.
+# Mỗi quy tắc:
+#   id          tên cờ ghi vào dq_flags
+#   when        điều kiện (Spark SQL) trên cột của schema chuẩn + cột suy diễn
+#   action      fix (sửa bằng `set`) | flag (gắn cờ) | quarantine (đưa sang trips_quarantine)
+#   set         {cột: biểu thức} khi action = fix (hoặc flag kèm sửa)
+#   invalidates các mục đích bị ảnh hưởng: demand, fare, duration, tip
+#   evidence    dẫn chứng EDA (docs/DATA_INSIGHTS.md)
+version: "1.0.0"
+
+purposes: [demand, fare, duration, tip]
+
+rules:
+  # ---- Quarantine: dòng hỏng cấu trúc
+  - id: missing_required
+    action: quarantine
+    when: >-
+      pickup_datetime IS NULL OR dropoff_datetime IS NULL
+      OR pu_location_id IS NULL OR do_location_id IS NULL
+    evidence: "cột bắt buộc để đếm chuyến theo zone x giờ"
+  - id: pickup_out_of_range
+    action: quarantine
+    when: "pickup_datetime < TIMESTAMP'2016-01-01 00:00:00' OR pickup_datetime >= TIMESTAMP'2027-01-01 00:00:00'"
+    evidence: "pickup năm 2001, 2098 (EDA 2)"
+
+  # ---- DC2: sửa được
+  - id: fee_not_effective
+    action: fix
+    when: >-
+      (congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00')
+      OR (airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-01-01 00:00:00')
+      OR (cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00')
+    set:
+      congestion_surcharge: >-
+        CASE WHEN congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00'
+        THEN 0.0 ELSE congestion_surcharge END
+      airport_fee: >-
+        CASE WHEN airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-01-01 00:00:00'
+        THEN 0.0 ELSE airport_fee END
+      cbd_congestion_fee: >-
+        CASE WHEN cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00'
+        THEN 0.0 ELSE cbd_congestion_fee END
+    evidence: "null 100% trước ngày hiệu lực của phí (EDA 1)"
+  - id: missing_meter_data
+    action: flag
+    when: "payment_type = 0 OR (passenger_count IS NULL AND ratecode_id IS NULL)"
+    invalidates: [tip]
+    evidence: "payment_type = 0 kèm null passenger_count/RatecodeID: 30M dòng (EDA 1)"
+  - id: missing_fee
+    action: flag
+    when: >-
+      NOT (payment_type <=> 0) AND (
+        (congestion_surcharge IS NULL AND pickup_datetime >= TIMESTAMP'2019-02-01 00:00:00')
+        OR (airport_fee IS NULL AND pickup_datetime >= TIMESTAMP'2021-01-01 00:00:00')
+        OR (cbd_congestion_fee IS NULL AND pickup_datetime >= TIMESTAMP'2025-01-05 00:00:00'))
+    invalidates: [fare]
+    evidence: "phí đã hiệu lực nhưng null"
+  - id: no_dropoff_time
+    action: flag
+    when: "vendor_id = 7 AND dropoff_datetime = pickup_datetime"
+    set:
+      trip_duration_min: "CAST(NULL AS DOUBLE)"
+      avg_speed_mph: "CAST(NULL AS DOUBLE)"
+    invalidates: [duration]
+    evidence: "Helix: dropoff = pickup ở 100% dòng (EDA 1)"
+
+  # ---- DC4: giá trị bất hợp lý / outlier
+  - id: bad_distance
+    action: flag
+    when: "trip_distance IS NULL OR trip_distance <= 0 OR trip_distance > 100"
+    invalidates: [fare, duration]
+    evidence: "p99.9 = 27.9 dặm; max 19 triệu dặm (EDA 2)"
+  - id: bad_duration
+    action: flag
+    when: >-
+      NOT (vendor_id = 7 AND dropoff_datetime = pickup_datetime)
+      AND (trip_duration_min <= 1 OR trip_duration_min > 240)
+    invalidates: [duration, fare]
+    evidence: "p99 = 64 phút; dropoff trước pickup 83k dòng (EDA 2)"
+  - id: implausible_speed
+    action: flag
+    when: "avg_speed_mph > 80"
+    invalidates: [duration]
+    evidence: "> 80 mph: 0.08% số dòng"
+  - id: bad_amount
+    action: flag
+    when: >-
+      (record_status = 'active' AND (fare_amount <= 0 OR total_amount <= 0))
+      OR fare_amount > 1000 OR tip_amount < 0 OR tip_amount > 500
+      OR (fare_amount > 0 AND tip_amount > fare_amount) OR tolls_amount > 200
+    invalidates: [fare, tip]
+    evidence: "fare min −133 triệu, tip max +133 triệu (EDA 2)"
+  - id: inconsistent_total
+    action: flag
+    # CMT gộp phí congestion/airport/CBD vào `extra`: chấp nhận tổng không cộng lại bất kỳ tổ hợp
+    # nào của 3 phí đó. Nhóm payment_type = 0 để null phí nên đã có cờ missing_meter_data, bỏ qua.
+    when: >-
+      NOT (payment_type <=> 0) AND LEAST(
+        ABS(total_amount - $parts),
+        ABS(total_amount - $parts + $cs),
+        ABS(total_amount - $parts + $af),
+        ABS(total_amount - $parts + $cbd),
+        ABS(total_amount - $parts + $cs + $af),
+        ABS(total_amount - $parts + $cs + $cbd),
+        ABS(total_amount - $parts + $af + $cbd),
+        ABS(total_amount - $parts + $cs + $af + $cbd)
+      ) > 0.05
+    invalidates: [fare]
+    evidence: "CMT: extra = 1.0 + 2.5 (+0.75 CBD) ở 25-30% dòng 2023-2025 (kiểm tra 2023-08, 2025-03)"
+  - id: fare_residual_outlier
+    action: flag
+    when: >-
+      ratecode_id = 1 AND pickup_datetime >= TIMESTAMP'2022-12-19 00:00:00'
+      AND trip_distance > 0 AND trip_duration_min > 0
+      AND ABS(fare_amount - (2.41 + 2.60 * trip_distance + 0.50 * trip_duration_min)) > 5 * 1.33
+    evidence: "fare ≈ 2.41 + 2.60 × dặm + 0.50 × phút, σ = 1.33 (EDA 3); ứng viên gian lận, không loại"
+  - id: bad_passenger_count
+    action: flag
+    when: "passenger_count = 0 OR passenger_count > 6"
+    evidence: "0 khách: 5.9M dòng; max 192 (EDA 2)"
+  - id: unknown_zone
+    action: flag
+    when: "pu_location_id IN (264, 265) OR do_location_id IN (264, 265)"
+    evidence: "zone 264/265 = unknown / ngoài NYC: 1.59%"
+  - id: out_of_period
+    action: flag
+    when: "source_period IS NOT NULL AND date_format(pickup_datetime, 'yyyy-MM') <> source_period"
+    evidence: "pickup ngoài tháng của file: 19,520 dòng"
+
+# Biểu thức dùng chung, gọi trong `when` bằng $tên.
+macros:
+  parts: >-
+    (COALESCE(fare_amount, 0) + COALESCE(extra, 0) + COALESCE(mta_tax, 0)
+    + COALESCE(tip_amount, 0) + COALESCE(tolls_amount, 0) + COALESCE(improvement_surcharge, 0)
+    + COALESCE(congestion_surcharge, 0) + COALESCE(airport_fee, 0) + COALESCE(cbd_congestion_fee, 0))
+  cs: "COALESCE(congestion_surcharge, 0)"
+  af: "COALESCE(airport_fee, 0)"
+  cbd: "COALESCE(cbd_congestion_fee, 0)"
+
+# Cờ do bước khử trùng / ghép cặp huỷ (DC3, src/taxi/dedupe.py) gắn, khai báo để map sang is_valid_*.
+external_flags:
+  duplicate: [demand, fare, duration, tip]
+  negative_amount: [fare]
