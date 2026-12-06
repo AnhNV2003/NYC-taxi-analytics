@@ -7,6 +7,19 @@ name: nyc-taxi-dev
 x-restart: &restart
   restart: unless-stopped
 
+# Image chung cho simulator, crawler, streaming (docker/app/Dockerfile); code mount để sửa không cần build
+x-app: &app
+  build:
+    context: ..
+    dockerfile: docker/app/Dockerfile
+  image: nyc-taxi-app:dev
+  restart: unless-stopped
+  env_file: ../.env
+  volumes:
+    - ../src:/opt/project/src:ro
+    - ../conf:/opt/project/conf:ro
+    - spark-ivy:/root/.ivy2
+
 services:
   # ---- Object storage (S3 API, Silo = bản fork MinIO)
   silo:
@@ -173,6 +186,23 @@ services:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+
+  # ---- Nguồn giả lập (profile sim): "thế giới bên ngoài" hệ thống
+  simulator:
+    <<: *app
+    profiles: ["sim"]
+    command: ["uvicorn", "simulator.app:app", "--host", "0.0.0.0", "--port", "8000"]
+    volumes:
+      - ../src:/opt/project/src:ro
+      - ../conf:/opt/project/conf:ro
+      - ../dataset:/opt/project/dataset
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:${SIM_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
 
 volumes:
   silo-data:

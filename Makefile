@@ -2,10 +2,11 @@
 
 SHELL := /bin/bash
 COMPOSE ?= docker compose --env-file .env -f docker/compose.dev.yaml
+ALL := --profile orchestration --profile sim --profile pipeline
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim fixtures
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -18,19 +19,28 @@ up-all: up ## Như `up` + Airflow
 	$(COMPOSE) --profile orchestration up -d --build --wait airflow
 
 down: ## Tắt tất cả (giữ volume dữ liệu)
-	$(COMPOSE) --profile orchestration down
+	$(COMPOSE) $(ALL) down
 
 ps: ## Trạng thái service
-	$(COMPOSE) --profile orchestration ps
+	$(COMPOSE) $(ALL) ps
 
 logs: ## Xem log (S=<service> để lọc)
-	$(COMPOSE) --profile orchestration logs -f $(S)
+	$(COMPOSE) $(ALL) logs -f $(S)
 
 smoke: ## Kiểm tra Spark <-> Silo, Kafka; ES, Kibana
 	$(PY) scripts/smoke_dev_stack.py
 
 bronze: ## Nạp parquet lịch sử vào bronze (START=YYYY-MM để giới hạn)
 	$(PY) -m taxi.jobs.upload_bronze $(if $(START),--start $(START))
+
+sim-build: ## G0: materialize kho nguồn giả lập + ground truth (dataset/sim_store)
+	$(PY) -m simulator.build
+
+sim: ## Bật simulator (G1-G4) ở cổng 8000; SIM_CLOCK_START=... để bắt đầu ở mốc khác
+	$(COMPOSE) --profile sim up -d --build --wait simulator
+
+fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
+	$(PY) scripts/make_source_fixtures.py
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .

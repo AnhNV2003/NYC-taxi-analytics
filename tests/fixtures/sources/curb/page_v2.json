@@ -1,0 +1,500 @@
+{
+ "api_version": "v2",
+ "request_id": "00000000-0000-0000-0000-000000000000",
+ "data": [
+  {
+   "trip_id": "202309-001250266",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:00:00-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2009-01-01T00:02:43-05:00",
+    "location": {
+     "zone_id": 7
+    }
+   },
+   "dropoff": {
+    "time": "2009-01-01T00:04:43-05:00",
+    "location": {
+     "zone_id": 7
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": 0.0,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": false,
+   "payment": {
+    "type_code": 3,
+    "method": "no_charge"
+   },
+   "fare": {
+    "base_cents": -300,
+    "extra_cents": 0,
+    "mta_tax_cents": -50,
+    "tip_cents": 0,
+    "tolls_cents": 0,
+    "improvement_cents": -100,
+    "congestion_cents": 0,
+    "airport_cents": 0,
+    "total_cents": -450
+   },
+   "fare_amt_legacy": "$-3.00",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-001250266"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 8
+   }
+  },
+  {
+   "trip_id": "202309-001366103",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:00:00-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2008-12-31T15:05:04-05:00",
+    "location": {
+     "zone_id": 230
+    }
+   },
+   "dropoff": {
+    "time": "2008-12-31T16:18:04-05:00",
+    "location": {
+     "zone_id": 138
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": 11.77,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": 0,
+   "payment": {
+    "type_code": 1,
+    "method": "card"
+   },
+   "fare": {
+    "base_cents": 6880,
+    "extra_cents": 500,
+    "mta_tax_cents": 50,
+    "tip_cents": 1645,
+    "tolls_cents": 694,
+    "improvement_cents": 100,
+    "congestion_cents": 0,
+    "airport_cents": 0,
+    "total_cents": 9869
+   },
+   "fare_amt_legacy": "$68.80",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-001366103"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 5
+   }
+  },
+  {
+   "trip_id": "202309-000001192",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:00:52-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2023-08-31T23:58:44-04:00",
+    "location": {
+     "zone_id": 68
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T00:00:52-04:00",
+    "location": {
+     "zone_id": 246
+    }
+   },
+   "passengers": "5",
+   "distance": {
+    "value": 0.71,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": "N",
+   "payment": {
+    "type_code": 1,
+    "method": "card"
+   },
+   "fare": {
+    "base_cents": 510,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 250,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 250,
+    "airport_cents": 0,
+    "total_cents": 1260
+   },
+   "fare_amt_legacy": "$5.10",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000001192"
+   },
+   "experiment_flags": {
+    "surge_ui": false,
+    "bucket": 0
+   },
+   "promotions": [
+    {
+     "code": "RIDE10",
+     "discount_pct": 10,
+     "banner": "<b>10% off!</b>"
+    }
+   ]
+  },
+  {
+   "trip_id": "202309-000070438",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:00:00-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2008-12-31T20:41:22-05:00",
+    "location": {
+     "zone_id": 162
+    }
+   },
+   "dropoff": {
+    "time": "2008-12-31T21:03:22-05:00",
+    "location": {
+     "zone_id": 264
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": "6.46",
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": false,
+   "payment": {
+    "type_code": 1,
+    "method": "card"
+   },
+   "fare": {
+    "base_cents": 2890,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 678,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 250,
+    "airport_cents": 0,
+    "total_cents": 4068
+   },
+   "fare_amt_legacy": "$28.90",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000070438"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 6
+   }
+  },
+  {
+   "trip_id": "202309-000002563",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:01:51-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2023-09-01T00:01:33-04:00",
+    "location": {
+     "zone_id": 132
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T00:01:51-04:00",
+    "location": {
+     "zone_id": 132
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": 0.05,
+    "unit": "mi"
+   },
+   "rate_code": 5,
+   "store_and_forward": "N",
+   "payment": {
+    "type_code": 2,
+    "method": "cash"
+   },
+   "fare": {
+    "base_cents": 2100,
+    "extra_cents": 0,
+    "mta_tax_cents": 0,
+    "tip_cents": 0,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 0,
+    "airport_cents": 175,
+    "total_cents": 2375
+   },
+   "fare_amt_legacy": "$21.00",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000002563"
+   },
+   "experiment_flags": {
+    "surge_ui": false,
+    "bucket": 1
+   }
+  },
+  {
+   "trip_id": "202309-000003053",
+   "version": 2,
+   "status": "completed",
+   "updated_at": "2023-09-01T02:51:35-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2023-09-01T01:08:48-04:00",
+    "location": {
+     "zone_id": 113
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T01:26:42-04:00",
+    "location": {
+     "zone_id": 141
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": "4.69",
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": 0,
+   "payment": {
+    "type_code": 1,
+    "method": "card"
+   },
+   "fare": {
+    "base_cents": 2260,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 178,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 250,
+    "airport_cents": 0,
+    "total_cents": 2938
+   },
+   "fare_amt_legacy": "$22.60",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000003053"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 6
+   }
+  },
+  {
+   "trip_id": "202309-000003091",
+   "version": 2,
+   "status": "completed",
+   "updated_at": "2023-09-01T03:10:42-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2023-09-01T01:22:39-04:00",
+    "location": {
+     "zone_id": 229
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T01:44:58-04:00",
+    "location": {
+     "zone_id": 82
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": 5.74,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": false,
+   "payment": {
+    "type_code": 2,
+    "method": "cash"
+   },
+   "fare": {
+    "base_cents": 2720,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 0,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 250,
+    "airport_cents": 0,
+    "total_cents": 3220
+   },
+   "fare_amt_legacy": "$27.20",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000003091"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 8
+   }
+  },
+  {
+   "trip_id": "202309-000002108",
+   "version": 2,
+   "status": "voided",
+   "updated_at": "2023-09-01T02:12:51-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "time": "2023-09-01T00:41:02-04:00",
+    "location": {
+     "zone_id": 132
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T00:50:47-04:00",
+    "location": {
+     "zone_id": 216
+    }
+   },
+   "passengers": 2,
+   "distance": {
+    "value": 3.84,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": "N",
+   "payment": {
+    "type_code": 2,
+    "method": "cash"
+   },
+   "fare": {
+    "base_cents": 1770,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 0,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 0,
+    "airport_cents": 175,
+    "total_cents": 2195
+   },
+   "fare_amt_legacy": "$17.70",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000002108"
+   },
+   "experiment_flags": {
+    "surge_ui": false,
+    "bucket": 3
+   }
+  },
+  {
+   "trip_id": "202309-000001490",
+   "version": 1,
+   "status": "completed",
+   "updated_at": "2023-09-01T00:20:59-04:00",
+   "vendor": {
+    "id": 2,
+    "name": "Curb Mobility"
+   },
+   "pickup": {
+    "location": {
+     "zone_id": "??"
+    }
+   },
+   "dropoff": {
+    "time": "2023-09-01T00:20:59-04:00",
+    "location": {
+     "zone_id": 231
+    }
+   },
+   "passengers": 1,
+   "distance": {
+    "value": 2.4,
+    "unit": "mi"
+   },
+   "rate_code": 1,
+   "store_and_forward": false,
+   "payment": {
+    "type_code": 1,
+    "method": "card"
+   },
+   "fare": {
+    "base_cents": 1350,
+    "extra_cents": 100,
+    "mta_tax_cents": 50,
+    "tip_cents": 370,
+    "tolls_cents": 0,
+    "improvement_cents": 100,
+    "congestion_cents": 250,
+    "airport_cents": 0,
+    "total_cents": 2220
+   },
+   "fare_amt_legacy": "$13.50",
+   "reserved_1": null,
+   "reserved_2": "",
+   "_links": {
+    "self": "/curb/v2/trips/202309-000001490"
+   },
+   "experiment_flags": {
+    "surge_ui": true,
+    "bucket": 7
+   }
+  }
+ ],
+ "next_cursor": "abc",
+ "has_more": true
+}

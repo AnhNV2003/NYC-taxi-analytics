@@ -20,5 +20,9 @@ ignore = [
     "N812", # `functions as F` là quy ước của PySpark
 ]
 
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI khai báo tham số bằng Query()/Header() trong default
+extend-immutable-calls = ["fastapi.Query", "fastapi.Header"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["taxi", "simulator", "crawler", "serving", "install_dataset", "download_reference_data", "project_config", "spark_session"]

@@ -8,31 +8,24 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
+from taxi.columns import MONEY_COLUMNS, RAW_TO_CANONICAL
+
 SOURCE_HISTORICAL = "tlc_historical"
 
-# Cột gốc TLC -> (tên chuẩn, kiểu chuẩn). `Airport_fee` (từ 2023-02) gộp vào `airport_fee`.
-RAW_COLUMNS: dict[str, tuple[str, T.DataType]] = {
-    "VendorID": ("vendor_id", T.IntegerType()),
-    "tpep_pickup_datetime": ("pickup_datetime", T.TimestampType()),
-    "tpep_dropoff_datetime": ("dropoff_datetime", T.TimestampType()),
-    "passenger_count": ("passenger_count", T.IntegerType()),
-    "trip_distance": ("trip_distance", T.DoubleType()),
-    "RatecodeID": ("ratecode_id", T.IntegerType()),
-    "store_and_fwd_flag": ("store_and_fwd_flag", T.StringType()),
-    "PULocationID": ("pu_location_id", T.IntegerType()),
-    "DOLocationID": ("do_location_id", T.IntegerType()),
-    "payment_type": ("payment_type", T.IntegerType()),
-    "fare_amount": ("fare_amount", T.DoubleType()),
-    "extra": ("extra", T.DoubleType()),
-    "mta_tax": ("mta_tax", T.DoubleType()),
-    "tip_amount": ("tip_amount", T.DoubleType()),
-    "tolls_amount": ("tolls_amount", T.DoubleType()),
-    "improvement_surcharge": ("improvement_surcharge", T.DoubleType()),
-    "total_amount": ("total_amount", T.DoubleType()),
-    "congestion_surcharge": ("congestion_surcharge", T.DoubleType()),
-    "airport_fee": ("airport_fee", T.DoubleType()),
-    "cbd_congestion_fee": ("cbd_congestion_fee", T.DoubleType()),
-    "request_source": ("request_source", T.StringType()),
+# Kiểu chuẩn theo tên chuẩn (thứ tự = thứ tự cột trong schema).
+CANONICAL_TYPES: dict[str, T.DataType] = {
+    "vendor_id": T.IntegerType(),
+    "pickup_datetime": T.TimestampType(),
+    "dropoff_datetime": T.TimestampType(),
+    "passenger_count": T.IntegerType(),
+    "trip_distance": T.DoubleType(),
+    "ratecode_id": T.IntegerType(),
+    "store_and_fwd_flag": T.StringType(),
+    "pu_location_id": T.IntegerType(),
+    "do_location_id": T.IntegerType(),
+    "payment_type": T.IntegerType(),
+    **{c: T.DoubleType() for c in MONEY_COLUMNS},
+    "request_source": T.StringType(),
 }
 
 # Cột lineage / phiên bản, có cho mọi nguồn (lịch sử và crawl).
@@ -49,7 +42,7 @@ META_FIELDS: list[T.StructField] = [
 ]
 
 BASE_SCHEMA = T.StructType(
-    META_FIELDS + [T.StructField(name, dtype, True) for name, dtype in RAW_COLUMNS.values()]
+    META_FIELDS + [T.StructField(name, dtype, True) for name, dtype in CANONICAL_TYPES.items()]
 )
 BASE_COLUMNS = [f.name for f in BASE_SCHEMA.fields]
 
@@ -107,11 +100,6 @@ def period_of(path: str) -> str:
     return f"{match.group(1)}-{match.group(2)}"
 
 
-def make_trip_uid(period: str, row: int) -> str:
-    """`trip_uid` = tháng của file + vị trí dòng (0-based); simulator dùng cùng công thức."""
-    return f"{period.replace('-', '')}-{row:09d}"
-
-
 def trip_uid_col(period: Column, row: Column) -> Column:
     return F.concat(
         F.regexp_replace(period, "-", ""), F.lit("-"), F.lpad(row.cast("string"), 9, "0")
@@ -140,7 +128,8 @@ def read_trip_file(spark: SparkSession, path: str, source: str = SOURCE_HISTORIC
     lower = {c.lower(): c for c in raw.columns}
     period = period_of(path)
     cols = []
-    for raw_name, (name, dtype) in RAW_COLUMNS.items():
+    for raw_name, name in RAW_TO_CANONICAL.items():
+        dtype = CANONICAL_TYPES[name]
         actual = lower.get(raw_name.lower())
         # timestamp_ntz là giờ New York; session timezone = America/New_York nên cast giữ đúng giờ.
         src = F.lit(None) if actual is None else F.col(actual)
