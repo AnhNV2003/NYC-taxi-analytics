@@ -66,7 +66,11 @@ def trip_alert(doc):
 def scan(es, index, field, start, end, filters=(), fields=True):
     interval = {"range": {field: {"gte": start.isoformat(), "lt": end.isoformat()}}}
     return helpers.scan(
-        es, index=index, query={"query": {"bool": {"filter": [interval, *filters]}}}, _source=fields
+        es,
+        index=index,
+        query={"query": {"bool": {"filter": [interval, *filters]}}},
+        _source=fields,
+        ignore_unavailable=True,
     )
 
 
