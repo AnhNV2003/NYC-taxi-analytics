@@ -67,6 +67,28 @@ TEMPLATES: dict[str, dict] = {
             "direction": {"type": "keyword"},
         },
     },
+    "ml": {
+        "patterns": ["ml-*", "dispatch-*"],
+        "properties": {
+            "zone_id": {"type": "integer"},
+            "borough": {"type": "keyword"},
+            "zone_name": {"type": "keyword"},
+            "issued_at": {"type": "date"},
+            "window_start": {"type": "date"},
+            "window_end": {"type": "date"},
+            "horizon": {"type": "integer"},
+            "predicted": {"type": "double"},
+            "baseline": {"type": "double"},
+            "actual": {"type": "double"},
+            "abs_error": {"type": "double"},
+            "rank": {"type": "integer"},
+            "model_name": {"type": "keyword"},
+            "model_version": {"type": "keyword"},
+            "mae": {"type": "double"},
+            "wape": {"type": "double"},
+            "processed_at": {"type": "date"},
+        },
+    },
     "crawler": {
         "patterns": ["crawler-*"],
         "properties": {

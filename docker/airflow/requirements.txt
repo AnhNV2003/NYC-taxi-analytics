@@ -4,3 +4,7 @@ pyarrow
 pyyaml
 requests
 elasticsearch>=9,<10
+apache-airflow-providers-apache-spark==6.3.5
+pandas
+httpx
+lxml

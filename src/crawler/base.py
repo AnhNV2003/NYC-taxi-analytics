@@ -17,6 +17,7 @@ import os
 import socket
 import threading
 import time
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -87,7 +88,7 @@ class Checkpoint:
         try:
             with self.s3.open_input_stream(self.path) as f:
                 return json.loads(f.read().decode())
-        except (FileNotFoundError, OSError):
+        except FileNotFoundError:
             return {}
 
     def save(self, state: dict) -> None:
@@ -225,7 +226,8 @@ class Crawler:
         self.metrics = Metrics(self.crawler_id, self.source)
         self.http = HttpClient(self.metrics)
         self.checkpoint = Checkpoint(self.crawler_id)
-        self.state = self.checkpoint.load()
+        self._committed = self.checkpoint.load()
+        self.state = deepcopy(self._committed)
         self.topic = TOPICS[self.source]
         self.stop = threading.Event()
 
@@ -234,8 +236,13 @@ class Crawler:
 
     def commit(self) -> None:
         """Kafka xác nhận xong mới lưu checkpoint."""
-        self.sink.flush()
-        self.checkpoint.save(self.state)
+        try:
+            self.sink.flush()
+            self.checkpoint.save(self.state)
+        except Exception:
+            self.state = deepcopy(self._committed)
+            raise
+        self._committed = deepcopy(self.state)
 
     def gap(self, start: datetime, end: datetime, reason: str) -> None:
         """Ghi nhận khoảng dữ liệu đã mất (nguồn hết hạn lưu trước khi kịp crawl)."""
@@ -256,6 +263,7 @@ class Crawler:
             try:
                 pause = self.poll()
             except Exception:  # crawler không được chết: log rồi thử lại
+                self.state = deepcopy(self._committed)
                 log.exception("%s poll failed", self.crawler_id)
                 self.metrics.inc("errors_poll")
                 pause = 5.0
