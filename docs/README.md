@@ -191,7 +191,7 @@ cần xử lý tiếp. Cutoff lấy theo giờ simulator, trừ biên trễ cấ
 `make analytics START=2023-08-01 END=2023-09-01` tính xu hướng và phát hiện bất thường trên
 dữ liệu batch. A5 cần tám tuần lịch sử trước ngày bắt đầu và dữ liệu thời tiết, ngày lễ từ
 `make external`. Dùng `make alerts START=2023-09-01T00:00 END=2023-09-01T03:00` để chạy
-S3 trên một khoảng đã phát. Kibana ở localhost:5601 và API ở localhost:8001.
+S3 trên một khoảng đã phát hoặc `make alerts-live` để bật service theo giờ ảo. Kibana ở localhost:5601 và API ở localhost:8001.
 
 Khi cả hai phía cutoff đã có dữ liệu, `make test-lambda` so sánh alias `zone-demand` và API
 `/demand` với từng index cụ thể quanh cutoff. Dùng `make reconcile` để đối chiếu số chuyến
