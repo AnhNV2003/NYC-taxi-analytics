@@ -18,8 +18,8 @@ def main() -> None:
     )
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
-    sink = Sink()
-    crawlers = [CRAWLERS[name](sink) for name in args.only.split(",")]
+    # Mỗi checkpoint chỉ nhận kết quả giao Kafka của nguồn tương ứng.
+    crawlers = [CRAWLERS[name](Sink()) for name in args.only.split(",")]
     threads = [threading.Thread(target=c.run, name=c.crawler_id, daemon=True) for c in crawlers]
 
     def shutdown(*_):
@@ -32,7 +32,8 @@ def main() -> None:
         t.start()
     for t in threads:
         t.join()
-    sink.flush()
+    for crawler in crawlers:
+        crawler.sink.flush()
 
 
 if __name__ == "__main__":
