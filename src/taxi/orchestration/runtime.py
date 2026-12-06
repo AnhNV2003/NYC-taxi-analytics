@@ -76,7 +76,9 @@ def record_task(context):
     )
 
 
-def evaluate(batch_id, cutoff):
+def evaluate(batch_id, cutoff, enabled=False):
+    if str(enabled).lower() != "true":
+        return
     from taxi.ml import models
     from taxi.ml.data import gold_hourly
     from taxi.ml.features import HISTORY_HOURS, build_features, complete_grid
