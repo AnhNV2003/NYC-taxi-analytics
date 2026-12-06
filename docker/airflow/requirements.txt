@@ -1,0 +1,6 @@
+# Gói Python bổ sung cho image Airflow (job của project chạy trong task).
+pyspark==4.3.0
+pyarrow
+pyyaml
+requests
+elasticsearch>=9,<10

@@ -25,7 +25,7 @@ class FakeTLC(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         body = self._lookup()
-        self.send_response(200 if body else 403)  # CloudFront answers 403 for missing keys
+        self.send_response(200 if body else 403)  # CloudFront trả 403 khi file không tồn tại
         self.send_header("Content-Length", str(len(body or b"")))
         self.end_headers()
 
@@ -40,7 +40,7 @@ class FakeTLC(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if FakeTLC.truncate and self.path.endswith(TRUNCATED):
-            self.wfile.write(body[:5])  # connection drops mid-file
+            self.wfile.write(body[:5])  # mất kết nối giữa chừng
             return
         self.wfile.write(body)
 
@@ -106,7 +106,7 @@ def test_download_keeps_no_partial_files_and_reports_failure(server, tmp_path):
     assert not path("2016-02").exists()
     assert not list(tmp_path.rglob("*.part"))
 
-    # Rerun after the network recovers: completed files are skipped, the failed one is fetched.
+    # Chạy lại khi mạng ổn: bỏ qua file đã xong, tải lại file lỗi.
     FakeTLC.truncate = False
     assert inst.main(argv) == 0
     assert path("2016-02").read_bytes() == PUBLISHED[TRUNCATED]
