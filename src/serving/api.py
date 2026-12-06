@@ -204,6 +204,7 @@ def forecast(zone: int | None = None, horizon: int | None = Query(None, ge=1, le
     return {"forecast_made_at": made, "rows": [h["_source"] for h in res["hits"]["hits"]]}
 
 
+@app.get("/dispatch/top")
 @app.get("/dispatch")
 def dispatch() -> dict:
     """A4: top-10 zone nên điều xe tới trong giờ tới (lần dự báo mới nhất)."""

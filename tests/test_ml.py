@@ -62,3 +62,12 @@ def test_resolve_plugin():
     assert isinstance(models.resolve("taxi.ml.models:SameHourBaseline"), models.SameHourBaseline)
     with pytest.raises(ValueError):
         models.resolve("khong_hop_le")
+
+
+def test_dispatch_prioritizes_shortage():
+    from taxi.jobs.ml_forecast import dispatch
+
+    common = {"horizon": 1, "baseline": 10, "forecast_made_at": "2023-09-01T09:00"}
+    docs = [dict(common, zone_id=1, predicted=25), dict(common, zone_id=2, predicted=20)]
+    ranked = dispatch(docs, {1: 24, 2: 2})
+    assert [(r["zone_id"], r["expected_gap"]) for r in ranked] == [(2, 18), (1, 1)]

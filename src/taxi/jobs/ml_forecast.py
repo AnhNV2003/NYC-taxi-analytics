@@ -76,17 +76,51 @@ def forecast(series: pd.DataFrame, issue: datetime, model, meta: dict, now: str)
     return docs
 
 
-def dispatch(docs: list[dict]) -> list[dict]:
-    """A4: top-N zone theo dự báo giờ tới; kèm mức tăng so với cùng giờ 4 tuần trước."""
-    next_hour = sorted((d for d in docs if d["horizon"] == 1), key=lambda d: d["rank"])[:TOP_N]
+def recent_supply(es, issue: datetime) -> dict[int, int]:
+    """Số chuyến trả khách theo zone trong 30 phút trước giờ dự báo."""
+    result = es.search(
+        index="realtime-zone-demand",
+        size=0,
+        query={
+            "bool": {
+                "filter": [
+                    {"term": {"grain": "5m"}},
+                    {
+                        "range": {
+                            "window_start": {
+                                "gte": esu.iso_ny(issue - timedelta(minutes=30)),
+                                "lt": esu.iso_ny(issue),
+                            }
+                        }
+                    },
+                ]
+            }
+        },
+        aggs={
+            "zones": {
+                "terms": {"field": "zone_id", "size": 265},
+                "aggs": {"supply": {"sum": {"field": "dropoffs"}}},
+            }
+        },
+    )
+    return {b["key"]: int(b["supply"]["value"]) for b in result["aggregations"]["zones"]["buckets"]}
+
+
+def dispatch(docs: list[dict], supply: dict[int, int]) -> list[dict]:
+    """Xếp zone theo nhu cầu giờ tới trừ số xe vừa trả khách."""
+    candidates = [d for d in docs if d["horizon"] == 1]
+    candidates.sort(key=lambda d: (supply.get(d["zone_id"], 0) - d["predicted"], d["zone_id"]))
     out = []
-    for d in next_hour:
+    for rank, d in enumerate(candidates[:TOP_N], 1):
         lift = d["predicted"] / d["baseline"] if d["baseline"] else None
         out.append(
             {
                 "_index": DISPATCH_INDEX,
-                "_id": f"{d['forecast_made_at'][:13]}-{d['rank']}",
+                "_id": f"{d['forecast_made_at'][:13]}-{rank}",
                 **{k: v for k, v in d.items() if not k.startswith("_")},
+                "rank": rank,
+                "supply_30m": supply.get(d["zone_id"], 0),
+                "expected_gap": d["predicted"] - supply.get(d["zone_id"], 0),
                 "lift_vs_baseline": round(lift, 3) if lift else None,
             }
         )
@@ -146,11 +180,21 @@ def score(es, series: pd.DataFrame, target: datetime, now: str) -> dict | None:
             }
         )
     helpers.bulk(es, scores)
-    precision = score_dispatch(es, actual, target, now)
+    precision = score_dispatch(
+        es,
+        actual,
+        target,
+        now,
+        {
+            h["_source"]["zone_id"]: h["_source"].get("supply_30m", 0)
+            for h in hits
+            if h["_source"]["horizon"] == 1
+        },
+    )
     return {"wape": {s["_id"]: s["wape"] for s in scores}, "precision_at_10": precision}
 
 
-def score_dispatch(es, actual: dict, target: datetime, now: str) -> float | None:
+def score_dispatch(es, actual: dict, target: datetime, now: str, supply: dict) -> float | None:
     """precision@10: tỉ lệ zone được khuyến nghị cho giờ `target` nằm trong top-10 thực tế."""
     hits = list(
         helpers.scan(
@@ -162,7 +206,12 @@ def score_dispatch(es, actual: dict, target: datetime, now: str) -> float | None
     )
     if not hits:
         return None
-    top = {z for z, _ in sorted(actual.items(), key=lambda kv: -kv[1])[:TOP_N]}
+    top = {
+        z
+        for z, _ in sorted(actual.items(), key=lambda kv: (supply.get(kv[0], 0) - kv[1], kv[0]))[
+            :TOP_N
+        ]
+    }
     precision = sum(h["_source"]["zone_id"] in top for h in hits) / TOP_N
     helpers.bulk(
         es,
@@ -192,8 +241,12 @@ def step(es, issue: datetime, settle_hours: int) -> dict:
     start = min(issue - timedelta(hours=1 + HISTORY_HOURS), target)
     series = serving_hourly(es, start, issue)
     docs = forecast(series, issue, model, meta, now)
+    supply = recent_supply(es, issue)
+    for doc in docs:
+        if doc["horizon"] == 1:
+            doc["supply_30m"] = supply.get(doc["zone_id"], 0)
     helpers.bulk(es, docs, chunk_size=2000)
-    helpers.bulk(es, dispatch(docs))
+    helpers.bulk(es, dispatch(docs, supply))
     es.indices.refresh(index=FORECAST_INDEX)
     scored = score(es, series, target, now)
     return {"issue": issue, "forecasts": len(docs), "model": meta["version"], "scored": scored}
