@@ -1,0 +1,84 @@
+name: nyc-taxi-spark
+
+x-spark: &spark
+  image: ${SPARK_CLUSTER_IMAGE:-nyc-taxi-app:spark-4.3.0}
+  network_mode: host
+  environment:
+    SPARK_CONF_DIR: /run/taxi-spark
+    SPARK_LOCAL_IP: ${SPARK_CLUSTER_HOST:?set SPARK_CLUSTER_HOST}
+  volumes:
+    - ${SPARK_CLUSTER_CONF:?set SPARK_CLUSTER_CONF}:/run/taxi-spark/spark-defaults.conf:ro
+    - ${SPARK_CLUSTER_JARS:?set SPARK_CLUSTER_JARS}:/opt/taxi-spark-jars:ro
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "3"
+
+services:
+  master:
+    <<: *spark
+    profiles: [master]
+    command:
+      - spark-class
+      - org.apache.spark.deploy.master.Master
+      - --host
+      - ${SPARK_CLUSTER_HOST}
+      - --port
+      - ${SPARK_RPC_PORT:-37077}
+      - --webui-port
+      - ${SPARK_MASTER_UI_PORT:-38080}
+    restart: unless-stopped
+    cpus: 1
+    mem_limit: 2g
+
+  worker:
+    <<: *spark
+    profiles: [worker]
+    environment:
+      SPARK_CONF_DIR: /run/taxi-spark
+      SPARK_LOCAL_IP: ${SPARK_CLUSTER_HOST}
+      SPARK_LOCAL_DIRS: /var/lib/taxi-spark
+    command:
+      - spark-class
+      - org.apache.spark.deploy.worker.Worker
+      - --host
+      - ${SPARK_CLUSTER_HOST}
+      - --port
+      - ${SPARK_WORKER_RPC_PORT:-37078}
+      - --webui-port
+      - ${SPARK_WORKER_UI_PORT:-38081}
+      - --cores
+      - ${SPARK_WORKER_CORES:-2}
+      - --memory
+      - ${SPARK_WORKER_MEMORY:-3g}
+      - --work-dir
+      - /var/lib/taxi-spark
+      - ${SPARK_CLUSTER_URL:?set SPARK_CLUSTER_URL}
+    # Rút worker là thao tác chủ động. Chỉ đưa lại vào cụm bằng lệnh up.
+    restart: "no"
+    cpus: ${SPARK_WORKER_CORES:-2}
+    mem_limit: ${SPARK_WORKER_CONTAINER_MEMORY:-6g}
+    tmpfs:
+      - /var/lib/taxi-spark:size=${SPARK_WORKER_SCRATCH:-2g},mode=0700
+
+  driver:
+    <<: *spark
+    profiles: [driver]
+    env_file:
+      - path: ${SPARK_DRIVER_ENV:-../.env}
+        required: false
+    environment:
+      SPARK_CONF_DIR: /run/taxi-spark
+      SPARK_LOCAL_IP: ${SPARK_CLUSTER_HOST}
+      SPARK_MASTER: ${SPARK_CLUSTER_URL}
+      SPARK_DRIVER_HOST: ${SPARK_CLUSTER_HOST}
+      SPARK_DRIVER_MEMORY: ${SPARK_CLUSTER_DRIVER_MEMORY:-4g}
+      SPARK_PACKAGES: ""
+      PYSPARK_PYTHON: /usr/local/bin/python
+    volumes:
+      - ${SPARK_CLUSTER_CONF}:/run/taxi-spark/spark-defaults.conf:ro
+      - ../scripts:/opt/project/scripts:ro
+      - ${SPARK_CLUSTER_JARS}:/opt/taxi-spark-jars:ro
+    cpus: 2
+    mem_limit: 6g
