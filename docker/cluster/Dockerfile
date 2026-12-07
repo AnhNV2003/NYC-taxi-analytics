@@ -3,9 +3,9 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 
-RUN pip install --no-cache-dir fastapi==0.165.2 uvicorn==0.55.0
+RUN pip install --no-cache-dir fastapi==0.165.2 uvicorn==0.55.0 paramiko==5.1.0
 
-COPY src/serving/cluster.py serving/cluster.py
+COPY src/serving/cluster*.py serving/
 COPY src/serving/static serving/static
 
 EXPOSE 8010
