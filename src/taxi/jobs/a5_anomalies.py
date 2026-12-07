@@ -38,17 +38,22 @@ def detect(hourly, start, end, zone_ids, holidays, weather):
     hourly = hourly.copy()
     hourly["window_start"] = pd.to_datetime(hourly.window_start, utc=True).dt.tz_convert(NY)
     observed = hourly.groupby("window_start").pickups.sum().reindex(times)
-    if observed.isna().any():
-        raise ValueError("Thiếu giờ toàn thành phố trong khoảng dữ liệu B3")
+    covered = observed.notna()
+    if not covered.all():
+        print(f"Bỏ {(~covered).sum()} giờ không có dữ liệu toàn thành phố trong {lo} → {end}.")
     wide = (
         hourly.pivot_table(index="window_start", columns="zone_id", values="pickups", aggfunc="sum")
         .reindex(index=times, columns=zone_ids)
         .fillna(0)
+        .where(covered, axis=0)
     )
-    wide[0] = wide.sum(axis=1)
+    wide[0] = wide.sum(axis=1, min_count=1)
+    # Ngày thiếu ít nhất một giờ được loại khỏi z-score ngày.
+    complete_days = covered.resample("D").min()
+    complete_days.index = complete_days.index.tz_localize(None)
     wide.index = wide.index.tz_localize(None).rename("window_start")
     wide.columns.name = "zone_id"
-    daily = wide.resample("D").sum()
+    daily = wide.resample("D").sum(min_count=1).where(complete_days, axis=0)
     # Giờ lặp khi đổi DST không có một giá trị so sánh duy nhất.
     hours = wide.loc[~wide.index.duplicated(keep=False)]
     events = pd.concat(
