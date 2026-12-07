@@ -206,3 +206,27 @@ giới tập được bỏ trước khi ghi.
 `make batch` chạy lần lượt silver, gold, publish và đổi alias ở chế độ chạy tay.
 `make query` chạy thử Spark SQL trên dữ liệu gold. Có thể truyền file SQL và tên bảng thay
 thế, ví dụ `make query SQL_FILE=/tmp/demand.sql TABLE=zone_hourly_demand`.
+
+## Đăng ký máy vào cụm
+
+Chạy `make cluster-ui`, sau đó mở [giao diện quản lý cụm](http://localhost:8010/).
+Nếu giao diện chạy trên `vinlap`, mở SSH tunnel từ máy đang dùng trình duyệt:
+
+```bash
+ssh -N -L 8010:127.0.0.1:8010 vinlap
+```
+
+Nhập hostname, IP Tailscale hoặc IP nội bộ và chọn vai trò của máy. Mỗi hostname
+và IP chỉ được đăng ký một lần. Bạn có thể sửa hoặc xóa đăng ký trong danh sách.
+Dữ liệu được lưu trong volume `cluster-registry` và giữ lại khi khởi động lại
+container. Cổng trên host chỉ mở ở loopback. Có thể đặt `CLUSTER_UI_PORT` trong
+`.env` nếu cần đổi cổng.
+
+Nút **Kiểm tra** thử mở kết nối TCP từ container `cluster-ui` đến các cổng mặc
+định theo vai trò và lưu thời điểm kiểm tra gần nhất. Kết quả cho biết khả năng
+truy cập cổng, chưa xác nhận tư cách thành viên của Kafka, Spark hoặc các cụm
+dịch vụ khác. Crawler chưa có cổng health. Nút **Xóa** gỡ đăng ký khỏi danh bạ
+và phân vai.
+
+Giao diện thực hiện phần kiểm kê và kiểm tra kết nối của M1. Triển khai dịch vụ theo vai trò và kiểm tra
+kết nối thực tế thuộc M2 và M9 trong [REQUIREMENTS.md](REQUIREMENTS.md).

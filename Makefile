@@ -2,13 +2,13 @@
 
 SHELL := /bin/bash
 COMPOSE ?= docker compose --env-file .env -f docker/compose.dev.yaml
-ALL := --profile orchestration --profile sim --profile pipeline
+ALL := --profile orchestration --profile sim --profile pipeline --profile cluster
 PY ?= venv/bin/python
 export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features
+.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -118,3 +118,6 @@ lint: ## ruff check + format
 
 test: ## Unit test
 	venv/bin/pytest -q
+
+cluster-ui: ## Bật giao diện đăng ký máy trong cụm
+	$(COMPOSE) --profile cluster up -d --build --wait cluster-ui
