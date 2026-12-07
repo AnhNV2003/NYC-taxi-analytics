@@ -224,3 +224,20 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
   đối chiếu khớp 313 ô zone–giờ quanh mốc.
 - Bản thử lỗi chỉnh số dòng kỳ vọng ở view cuối cùng. B4 dừng đúng ở bước kiểm đếm và giữ 10
   alias cùng document `lambda-state` trỏ về lần xuất bản trước.
+
+## Kiểm chứng Spark Standalone
+
+- Cụm thử gồm master và worker dự phòng trên `vinlap`, cùng worker trên
+  `server03`. Worker dự phòng cấp 2 CPU và 3 GiB RAM cho Spark. Worker phụ
+  cấp 4 CPU và 6 GiB RAM cho Spark, với trần container 10 GiB.
+- Ba job thử đều đang chạy khi đổi thành viên. Thêm worker vào cụm đã cấp
+  executor mới cho cùng app. Rút có kiểm soát dùng tín hiệu decommission rồi
+  dừng container sau khi worker hết công việc. Khi dừng đột ngột container
+  thử trên máy phụ, job hoàn tất trên phần năng lực còn lại. Cả ba job trả
+  đủ 72 partition và checksum 2556. Worker phụ sau đó tham gia lại.
+- Một lần đọc Parquet tháng 08/2023 từ Bronze trên Silo cho **2.824.209 dòng**
+  và **259 nhóm zone** ở cả hai cấu hình, cùng checksum. Phần truy vấn mất
+  **4,91 giây** với worker dự phòng và **5,27 giây** với hai worker. Đây là một
+  phép kiểm tra trên một file, chưa xác lập cải thiện hiệu năng trên toàn bộ dữ liệu.
+- `make test-lambda` vẫn khớp **1.048 ô zone–giờ** tại cutoff sau khi dựng
+  Spark Standalone. Các phép thử này dùng driver tách riêng khỏi streaming hiện có.

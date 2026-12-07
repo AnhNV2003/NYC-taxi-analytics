@@ -54,11 +54,14 @@ SIM_SPEEDUP = float(os.environ.get("SIM_SPEEDUP", "60"))
 
 # Phải khớp Hadoop đi kèm pyspark: 4.3.0 dùng Hadoop 3.5.0, hadoop-aws 3.5.0 cần AWS SDK 2.35.4.
 SPARK_VERSION = "4.3.0"
-DEFAULT_SPARK_PACKAGES = ",".join(
-    [
-        "org.apache.hadoop:hadoop-aws:3.5.0",
-        "software.amazon.awssdk:bundle:2.35.4",
-        f"org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION}",
-    ]
+DEFAULT_SPARK_PACKAGES = os.environ.get(
+    "SPARK_PACKAGES",
+    ",".join(
+        [
+            "org.apache.hadoop:hadoop-aws:3.5.0",
+            "software.amazon.awssdk:bundle:2.35.4",
+            f"org.apache.spark:spark-sql-kafka-0-10_2.13:{SPARK_VERSION}",
+        ]
+    ),
 )
 DEFAULT_SPARK_IVY_DIR = os.environ.get("SPARK_IVY_DIR", str(Path.home() / ".ivy2"))

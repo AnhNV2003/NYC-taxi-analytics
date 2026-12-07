@@ -249,3 +249,75 @@ và dung lượng SSD được giới hạn theo phần khả dụng tại thờ
 cổng, fingerprint, số liệu và ngân sách. Mật khẩu dùng trong lần SSH đó.
 Ngân sách phục vụ cấu hình triển khai sau này. Khi triển khai cần kiểm tra lại
 tài nguyên vì mức sử dụng có thể đã thay đổi.
+
+## Spark Standalone trên master và máy phụ
+
+Bản triển khai đầu tách Spark thành Compose riêng. Master và một worker dự
+phòng chạy trên `vinlap`. Máy phụ tham gia bằng worker Spark cùng phiên bản
+Python và PySpark. Simulator, Kafka, Silo, Elasticsearch, Kibana, Airflow và
+API tiếp tục dùng stack hiện tại.
+
+### Chuẩn bị và chạy
+
+1. Dùng Docker Linux trên hai máy. Chuẩn bị image ứng dụng từ cùng một bản
+   code bằng `docker build -f docker/app/Dockerfile -t nyc-taxi-app:spark-4.3.0 .`.
+   Có thể chuyển image đã build bằng `docker save` và `docker load`.
+2. Trên master, chạy
+   `venv/bin/python scripts/spark_cluster.py init --config /path/to/spark-defaults.conf`.
+   Chuyển cùng file qua SSH tới thư mục riêng trên máy phụ. File chứa khóa RPC
+   và khóa UI. Giữ quyền đọc cho tài khoản triển khai.
+3. Tạo `.env.spark` cho mỗi máy theo mẫu cuối `.env.example`. Đặt
+   `SPARK_CLUSTER_HOST` là IP nội bộ của máy đang chạy, `SPARK_CLUSTER_URL`
+   trỏ đến master và `SPARK_CLUSTER_CONF` là đường dẫn tuyệt đối của file
+   cấu hình chung. Có thể đặt cổng UI worker bằng `SPARK_WORKER_UI_PORT`.
+4. Chạy `make spark-up` trên master và `make spark-worker` trên máy phụ.
+   Dùng `SPARK_CLUSTER_ENV=/path/to/.env.spark` nếu file ở ngoài repo.
+   Worker nhận giới hạn CPU và RAM qua Compose. RAM cấp executor phải thấp
+   hơn trần container để còn chỗ cho JVM, Python và scratch.
+5. Kiểm tra thành viên bằng `scripts/spark_cluster.py status --config <file>
+   --master-ui http://<master-ip>:38080`. RPC yêu cầu xác thực và mã hóa.
+   UI Spark cần token ký bằng khóa trong file cấu hình. REST submission tắt.
+
+Web quản lý cụm tiếp tục lưu danh bạ và ngân sách. Lệnh Compose trên máy phụ
+thực hiện thao tác tham gia thật. Với Spark, cần rút worker khỏi cụm trước
+khi xóa bản đăng ký trên web.
+
+### Thêm và rút worker khi có job
+
+- Chạy `make spark-smoke STAGE=join` trên master trong khi chỉ worker dự
+  phòng đang chạy. Khi job đã bắt đầu, chạy `make spark-worker` trên máy phụ.
+  Kết quả ghi app ID, số partition, checksum và hostname của executor.
+- Chạy `make spark-smoke STAGE=drain` khi cả hai worker đang chạy. Khi
+  máy phụ có executor, chạy lệnh dưới đây **trên máy phụ**:
+
+```bash
+python3 scripts/spark_cluster.py drain \
+  --config /path/to/spark-defaults.conf \
+  --master-ui http://<master-ip>:38080 \
+  --worker-ui http://<worker-ip>:38081 \
+  --container nyc-taxi-spark-worker-1
+```
+
+Chọn đúng cổng UI đã cấu hình. Lệnh gửi tín hiệu decommission của Spark,
+đợi master đánh dấu worker đã rút và máy phụ hết executor/driver rồi dừng
+container. Nếu hết thời gian chờ, container được giữ để hoàn tất công việc.
+Khi có job đang chạy, lệnh từ chối rút worker cuối cùng. Khởi động lại bằng
+`make spark-worker`.
+
+### Smoke đọc dữ liệu dự án
+
+Giữ Silo ở loopback trên master. Khi Silo dùng cổng 9000, có thể tạo SSH
+reverse tunnel từ master sang máy phụ dành cho đợt thử:
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:9000:127.0.0.1:9000 <worker-ssh-alias>
+```
+
+Dùng endpoint `http://127.0.0.1:9000` trong file môi trường của driver.
+`make spark-smoke MONTH=2023-08` đọc một file Bronze từ Silo, đối chiếu số
+dòng với footer Parquet và in checksum của thống kê theo zone. Test chỉ đọc.
+Spark scratch dùng tmpfs có trần dung lượng. Dữ liệu bền vẫn nằm trên Silo.
+Có thể chạy job dự án bằng cùng service driver, ví dụ
+`docker compose --env-file .env.spark -f docker/compose.spark.yaml --profile driver run --rm driver python -m taxi.jobs.b1_silver`.
+
+[Spark Standalone](https://spark.apache.org/docs/latest/spark-standalone.html) · [Spark security](https://spark.apache.org/docs/latest/security.html)

@@ -4,11 +4,13 @@ SHELL := /bin/bash
 COMPOSE ?= docker compose --env-file .env -f docker/compose.dev.yaml
 ALL := --profile orchestration --profile sim --profile pipeline --profile cluster
 PY ?= venv/bin/python
+SPARK_CLUSTER_ENV ?= .env.spark
+SPARK_COMPOSE ?= docker compose --env-file $(SPARK_CLUSTER_ENV) -f docker/compose.spark.yaml
 export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui
+.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -121,3 +123,15 @@ test: ## Unit test
 
 cluster-ui: ## Bật giao diện đăng ký máy trong cụm
 	$(COMPOSE) --profile cluster up -d --build --wait cluster-ui
+
+
+spark-up: ## Bật Spark master và worker dự phòng
+	$(SPARK_COMPOSE) --profile master --profile worker up -d master
+	$(SPARK_COMPOSE) --profile worker up -d worker
+
+spark-worker: ## Đưa worker trên máy hiện tại vào cụm Spark
+	$(SPARK_COMPOSE) --profile worker up -d worker
+
+spark-smoke: ## Thử Spark Standalone: STAGE=join|drain|loss hoặc MONTH=YYYY-MM
+	$(SPARK_COMPOSE) --profile driver run --rm -T --interactive=false driver python scripts/smoke_spark_cluster.py \
+		$(if $(MONTH),--month $(MONTH),--stage $(or $(STAGE),join))
