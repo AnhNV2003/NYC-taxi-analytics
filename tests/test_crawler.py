@@ -43,3 +43,23 @@ def test_failed_delivery_rewinds_nested_checkpoint(monkeypatch):
     with pytest.raises(RuntimeError):
         crawler.commit()
     assert crawler.state == {"files": {"a": 2}}
+
+
+def test_expired_push_notice_reports_only_unavailable_interval(monkeypatch):
+    from datetime import datetime
+    from unittest.mock import Mock
+
+    from crawler.base import Checkpoint
+    from crawler.sources import PushCrawler
+
+    monkeypatch.setattr(Checkpoint, "load", lambda self: {})
+    crawler = PushCrawler(Mock())
+    sink = Mock()
+    monkeypatch.setattr(crawler, "gap", sink)
+    crawler.report_expired_replay(
+        '{"reason":"replay window exceeded","gap_start":"2023-09-01T00:00:00",'
+        '"gap_end":"2023-09-01T01:00:00"}'
+    )
+    sink.assert_called_once_with(
+        datetime(2023, 9, 1), datetime(2023, 9, 1, 1), "push replay window exceeded"
+    )

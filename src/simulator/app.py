@@ -185,8 +185,15 @@ def create_app(
         replay_from = clock.now() - retention["mh"]
         after = decode_cursor(last_event_id) if last_event_id else None
         notice = None
-        if after is None or after[0].to_pydatetime() < replay_from:
-            notice = "replay window exceeded" if after else None
+        if after is not None and after[0].to_pydatetime() < replay_from:
+            notice = json.dumps(
+                {
+                    "reason": "replay window exceeded",
+                    "gap_start": after[0].isoformat(),
+                    "gap_end": replay_from.isoformat(),
+                }
+            )
+        if after is None or notice:
             after = (pd.Timestamp(replay_from), "")
         lo, hi = http["sse_disconnect_events"]
         budget = rng.randint(lo, hi)
@@ -206,8 +213,14 @@ def create_app(
                     after = (r["available_at"], r["rec_key"])
                     sent += 1
                 beat += 1
-                if beat % 4 == 0:
-                    yield {"event": "heartbeat", "data": now.isoformat()}
+                if beat % 4 == 0 and len(df) < 500:
+                    # Đã gửi hết đến mốc now, cả khi cửa sổ không có chuyến.
+                    after = (pd.Timestamp(now), "\uffff")
+                    yield {
+                        "event": "heartbeat",
+                        "data": now.isoformat(),
+                        "id": encode_cursor(*after),
+                    }
                 if rng.random() < 0.1:
                     status = {"driver": f"d{rng.randint(1, 99)}", "status": "idle"}
                     yield {"event": "driver_status", "data": json.dumps(status)}
