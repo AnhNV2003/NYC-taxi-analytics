@@ -241,3 +241,18 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
   phép kiểm tra trên một file, chưa xác lập cải thiện hiệu năng trên toàn bộ dữ liệu.
 - `make test-lambda` vẫn khớp **1.048 ô zone–giờ** tại cutoff sau khi dựng
   Spark Standalone. Các phép thử này dùng driver tách riêng khỏi streaming hiện có.
+
+### Batch và Airflow trên hai máy
+
+- Tháng 08/2023 có **2.824.209** dòng Bronze, **2.824.202** dòng Silver và
+  **7** dòng quarantine. So từng dòng của **9** view Gold giữa local và
+  Airflow chạy Spark Standalone. Dùng số thập phân khi tính giá vé trung bình
+  để ổn định kết quả ở nửa cent khi Spark đổi thứ tự cộng.
+- DAG thử nghiệm hoàn tất **7 bước**. Elasticsearch riêng nhận **443.387**
+  document qua **9** alias batch. Alias hợp nhất áp cutoff
+  `2023-09-01T00:00:00-04:00` cho cả batch và realtime.
+- Một lượt B3 trên toàn bộ Silver lịch sử cho cùng số dòng trên từng view,
+  tổng **36.841.949**. Local với 4 core mất **208 giây**. Spark Standalone
+  với 2+4 core mất **366 giây** khi truy cập Silo qua tunnel. Lượt Standalone
+  mất một executor vì heap 1 GiB, Spark thử lại task và hoàn tất. Giữ B3 ở
+  local mặc định và chỉ chuyển khi cần dành CPU trên master cho luồng khác.

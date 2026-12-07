@@ -11,6 +11,7 @@ from project_config import (
     DEFAULT_MINIO_ACCESS_KEY,
     DEFAULT_MINIO_ENDPOINT,
     DEFAULT_MINIO_SECRET_KEY,
+    DEFAULT_SPARK_DRIVER_BIND_ADDRESS,
     DEFAULT_SPARK_DRIVER_HOST,
     DEFAULT_SPARK_DRIVER_MEMORY,
     DEFAULT_SPARK_IVY_DIR,
@@ -49,7 +50,7 @@ def build_spark_session(
         .config("spark.hadoop.fs.s3a.path.style.access", "true")
         .config("spark.hadoop.fs.s3a.connection.ssl.enabled", "false")
         .config("spark.hadoop.fs.s3a.impl", "org.apache.hadoop.fs.s3a.S3AFileSystem")
-        .config("spark.driver.bindAddress", "0.0.0.0")
+        .config("spark.driver.bindAddress", DEFAULT_SPARK_DRIVER_BIND_ADDRESS)
         .config("spark.driver.memory", DEFAULT_SPARK_DRIVER_MEMORY)
         .config("spark.sql.session.timeZone", "America/New_York")
         .config("spark.driver.extraJavaOptions", "-Duser.timezone=America/New_York")

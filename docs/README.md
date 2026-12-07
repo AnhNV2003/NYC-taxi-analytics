@@ -320,4 +320,48 @@ Spark scratch dùng tmpfs có trần dung lượng. Dữ liệu bền vẫn nằ
 Có thể chạy job dự án bằng cùng service driver, ví dụ
 `docker compose --env-file .env.spark -f docker/compose.spark.yaml --profile driver run --rm driver python -m taxi.jobs.b1_silver`.
 
+### Điều phối batch trên hai máy
+
+Khi bật overlay, B1 (Bronze → Silver) mặc định chạy trên Spark Standalone.
+Đặt `BATCH_SPARK_JOBS=gold` để chuyển riêng B3 (Silver → Gold), hoặc
+`BATCH_SPARK_JOBS=silver,gold` để thử cả hai. Driver ở Airflow trên
+master và executor ở Spark worker. DC6 kiểm chất lượng và B4 ghi
+Elasticsearch chạy Spark local trên master. Mỗi executor batch mặc định
+có heap 2 GiB, chỉnh bằng `BATCH_SPARK_EXECUTOR_MEMORY` trong giới hạn
+RAM của worker.
+
+1. Hoàn tất bước chuẩn bị Spark và xác nhận tunnel Silo từ mỗi worker. Đặt
+   Silo ở cùng cổng loopback trên master và worker. Airflow cũng truy cập
+   simulator, Kafka và Elasticsearch qua các cổng publish trên master.
+2. Chép `dataset/reference/taxi_zone_lookup.csv` lên
+   `s3://<bucket>/reference/taxi_zone_lookup.csv` để cả hai worker đọc được.
+   Ví dụ với S3 client đã cấu hình alias `dev`:
+
+   ```bash
+   mcli cp dataset/reference/taxi_zone_lookup.csv dev/taxi-data/reference/taxi_zone_lookup.csv
+   ```
+
+3. Cấp quyền đọc file `SPARK_CLUSTER_CONF` cho UID 50000 của image Airflow
+   qua ACL trên master (`setfacl -m u:50000:r /path/to/spark-defaults.conf`).
+   Giữ file trong thư mục riêng. File được mount read-only.
+4. Chạy `make spark-airflow SPARK_CLUSTER_ENV=/path/to/.env.spark`. API
+   Airflow vẫn bind loopback. Sau đó kích hoạt bằng
+   `make recompute CUTOFF=2023-09-01` khi cutoff hợp lệ. Kiểm tra Spark
+   master có application cho các bước đã chọn và kiểm DAG log còn lại.
+   Để quay về Airflow local, chạy `make up-all`.
+
+Có thể smoke B1/B3 với hai bucket QA chứa cùng file Bronze và CSV zone. Một
+lượt dùng `SPARK_MASTER=local[2]` và một lượt dùng driver Standalone. Chạy
+B1 và B3 với cùng tháng và cutoff trong từng bucket, sau đó đối chiếu
+manifest Silver và toàn bộ hàng trong chín view Gold:
+
+```bash
+PYTHONPATH=src venv/bin/python scripts/verify_spark_batch.py <bucket-local> <bucket-spark> 2023-08
+```
+
+Smoke B4 và handoff bằng một Elasticsearch QA riêng để kiểm số document
+và alias mà không đổi endpoint phục vụ của dự án.
+
 [Spark Standalone](https://spark.apache.org/docs/latest/spark-standalone.html) · [Spark security](https://spark.apache.org/docs/latest/security.html)
+
+[Airflow SparkSubmitOperator](https://airflow.apache.org/docs/apache-airflow-providers-apache-spark/stable/operators.html)
