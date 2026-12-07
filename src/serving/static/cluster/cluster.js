@@ -86,7 +86,24 @@ function action(label, node, callback) {
   return button;
 }
 
+function masterRow(node) {
+  const item = element("li", "", "node");
+  const info = element("div");
+  const name = element("h3", node.hostname);
+  name.append(" ", element("span", "Master", "master-mark"));
+  info.append(name, element("p", node.address || "Máy quản lý cục bộ"));
+  const details = element("details", "", "master-services");
+  details.append(element("summary", "Dịch vụ trên master"));
+  const chips = element("div", "", "chips");
+  chips.append(element("span", "Web quản lý cụm", "chip"));
+  for (const role of node.roles) chips.append(element("span", roles[role], "chip"));
+  details.append(chips);
+  item.append(info, details);
+  return item;
+}
+
 function row(node) {
+  if (node.kind === "master") return masterRow(node);
   const item = element("li", "", "node");
   const info = element("div");
   const chips = element("div", "", "chips");
@@ -115,9 +132,11 @@ function row(node) {
 }
 
 function render() {
-  byId("count").textContent = nodes.length;
-  byId("nodes").replaceChildren(...nodes.map(row));
-  byId("inventory-empty").hidden = nodes.length > 0;
+  const master = nodes.find(({ kind }) => kind === "master");
+  const workers = nodes.filter(({ kind }) => kind !== "master");
+  byId("count").textContent = workers.length;
+  byId("nodes").replaceChildren(...[master, ...workers].filter(Boolean).map(row));
+  byId("inventory-empty").hidden = workers.length > 0;
   message("inventory-message");
 }
 

@@ -173,6 +173,9 @@ Quyết định thiết kế:
 
 ### 3.1 Hai môi trường: dev trên 1 máy, triển khai cuối trên nhiều máy
 
+Master chạy stack đầy đủ và giữ web quản lý cùng danh bạ SQLite. Danh bạ luôn có master.
+Máy phụ có thể chạy mọi vai trò trong stack ngoại trừ web quản lý.
+
 Mọi feature (trừ nhóm M) phải **phát triển và chạy được trọn vẹn trên 1 máy** của từng thành viên. Chỉ
 giai đoạn cuối mới dựng cụm nhiều máy. Code không được biết mình đang chạy ở đâu: mọi endpoint lấy từ
 `.env`, nên chuyển môi trường = đổi `.env` + compose file, **không sửa code**.

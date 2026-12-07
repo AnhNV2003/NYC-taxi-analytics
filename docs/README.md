@@ -209,24 +209,25 @@ thế, ví dụ `make query SQL_FILE=/tmp/demand.sql TABLE=zone_hourly_demand`.
 
 ## Đăng ký máy vào cụm
 
-Chạy `make cluster-ui`, sau đó mở [giao diện quản lý cụm](http://localhost:8010/).
-Nếu giao diện chạy trên `vinlap`, mở SSH tunnel từ máy đang dùng trình duyệt:
+`vinlap` là master. Máy này chạy toàn bộ stack một máy và là nơi duy nhất
+chạy giao diện quản lý cụm. Master luôn có mặt trong danh bạ. Máy phụ có thể chạy
+một hoặc nhiều dịch vụ trong stack, ngoại trừ web quản lý cụm.
+
+Chạy `make cluster-ui` trên master. Mở [giao diện quản lý cụm](http://localhost:8010/)
+sau khi kết nối SSH tunnel từ máy đang dùng trình duyệt:
 
 ```bash
 ssh -N -L 8010:127.0.0.1:8010 vinlap
 ```
 
-Nhập hostname, IP Tailscale hoặc IP nội bộ và chọn vai trò của máy. Mỗi hostname
-và IP chỉ được đăng ký một lần. Bạn có thể sửa hoặc xóa đăng ký trong danh sách.
-Dữ liệu được lưu trong volume `cluster-registry` và giữ lại khi khởi động lại
-container. Cổng trên host chỉ mở ở loopback. Có thể đặt `CLUSTER_UI_PORT` trong
-`.env` nếu cần đổi cổng.
+Image `nyc-taxi-cluster-ui:dev` có FastAPI và Uvicorn. SQLite chạy trong cùng
+process ứng dụng, lưu danh bạ và kết quả kiểm tra trong `registry.sqlite3`
+thuộc volume `cluster-registry`. Volume được giữ khi thay container. Cổng web
+chỉ mở trên loopback của master. Đặt `CLUSTER_UI_PORT` trong `.env` để đổi cổng. Có thể khai báo alias và IP của master bằng
+`CLUSTER_MASTER_HOSTNAME` và `CLUSTER_MASTER_ADDRESS`.
 
-Nút **Kiểm tra** thử mở kết nối TCP từ container `cluster-ui` đến các cổng mặc
-định theo vai trò và lưu thời điểm kiểm tra gần nhất. Kết quả cho biết khả năng
-truy cập cổng, chưa xác nhận tư cách thành viên của Kafka, Spark hoặc các cụm
-dịch vụ khác. Crawler chưa có cổng health. Nút **Xóa** gỡ đăng ký khỏi danh bạ
-và phân vai.
-
-Giao diện thực hiện phần kiểm kê và kiểm tra kết nối của M1. Triển khai dịch vụ theo vai trò và kiểm tra
-kết nối thực tế thuộc M2 và M9 trong [REQUIREMENTS.md](REQUIREMENTS.md).
+Nhập hostname, IP Tailscale hoặc IP nội bộ rồi chọn vai trò của máy phụ.
+Nút **Kiểm tra** thử kết nối TCP tới các cổng có sẵn theo vai trò và lưu
+thời điểm kiểm tra. **Xóa** gỡ máy khỏi danh bạ phân vai. Các thao tác
+này phục vụ kiểm kê M1. Việc cài dịch vụ và xác nhận thành viên của cụm thuộc
+M2 và M9 trong [REQUIREMENTS.md](REQUIREMENTS.md).
