@@ -1,5 +1,7 @@
 """Điều phối batch và ML theo giờ ảo."""
 
+import os
+import sys
 from datetime import UTC, datetime, timedelta
 
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
@@ -27,17 +29,42 @@ OPTIONS = {
     "default_args": {"retries": 2, "retry_delay": timedelta(seconds=30)},
 }
 DAY = timedelta(days=1) / SIM_SPEEDUP
+BATCH_MASTER = os.getenv("BATCH_SPARK_MASTER")
+BATCH_JOBS = {job.strip() for job in os.getenv("BATCH_SPARK_JOBS", "silver").split(",")}
+if BATCH_MASTER and BATCH_JOBS - {"silver", "gold"}:
+    raise ValueError("BATCH_SPARK_JOBS chỉ nhận silver, gold hoặc silver,gold")
 
 
 def spark_task(task_id, job):
+    options = {
+        "conn_id": "spark_default",
+        "packages": DEFAULT_SPARK_PACKAGES,
+        "conf": {"spark.jars.ivy": DEFAULT_SPARK_IVY_DIR},
+    }
+    if BATCH_MASTER and job in BATCH_JOBS:
+        host = os.environ["BATCH_SPARK_DRIVER_HOST"]
+        env = {
+            "SPARK_MASTER": BATCH_MASTER,
+            "SPARK_DRIVER_HOST": host,
+            "SPARK_DRIVER_BIND_ADDRESS": host,
+            "SPARK_PACKAGES": "",
+            "PYSPARK_DRIVER_PYTHON": sys.executable,
+            "PYSPARK_PYTHON": "/usr/local/bin/python",
+            "ZONE_LOOKUP_PATH": os.environ["BATCH_SPARK_ZONE_LOOKUP"],
+        }
+        options = {
+            "conn_id": "spark_batch",
+            "deploy_mode": "client",
+            "executor_memory": os.getenv("BATCH_SPARK_EXECUTOR_MEMORY", "2g"),
+            "properties_file": "/run/taxi-spark/spark-defaults.conf",
+            "env_vars": env,
+        }
     return SparkSubmitOperator(
         task_id=task_id,
-        conn_id="spark_default",
         application=APP,
         application_args=[job, RUN, CUTOFF],
-        packages=DEFAULT_SPARK_PACKAGES,
         driver_memory=DEFAULT_SPARK_DRIVER_MEMORY,
-        conf={"spark.jars.ivy": DEFAULT_SPARK_IVY_DIR},
+        **options,
     )
 
 

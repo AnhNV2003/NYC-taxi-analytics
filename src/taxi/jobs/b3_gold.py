@@ -71,6 +71,12 @@ def avg_if(cond: Column, value: Column) -> Column:
     return F.avg(F.when(cond, value))
 
 
+def avg_fare_if(cond: Column) -> Column:
+    # Tránh lệch một cent khi Spark thay đổi thứ tự cộng giữa các partition.
+    fares = F.col("fare_amount").cast("decimal(18,6)")
+    return F.round(avg_if(cond, fares), 2).cast("double")
+
+
 def hour_start(ts: str) -> Column:
     return F.date_trunc("hour", F.col(ts))
 
@@ -100,7 +106,7 @@ def zone_hourly_demand(silver: DataFrame, zones: DataFrame) -> DataFrame:
         .agg(
             sum_if(demand).alias("pickups"),
             F.round(sum_if(fare, F.col("total_amount")), 2).alias("revenue"),
-            F.round(avg_if(fare, F.col("fare_amount")), 2).alias("avg_fare"),
+            avg_fare_if(fare).alias("avg_fare"),
             F.round(avg_if(duration, F.col("trip_distance")), 3).alias("avg_distance"),
             F.round(avg_if(duration, F.col("trip_duration_min")), 2).alias("avg_duration_min"),
         )
@@ -155,7 +161,7 @@ def od_daily(silver: DataFrame, zones: DataFrame) -> DataFrame:
         )
         .agg(
             F.count("*").alias("trips"),
-            F.round(avg_if(fare, F.col("fare_amount")), 2).alias("avg_fare"),
+            avg_fare_if(fare).alias("avg_fare"),
             F.round(avg_if(duration, F.col("trip_duration_min")), 2).alias("avg_duration_min"),
         )
         .join(pu, "pu_zone_id")

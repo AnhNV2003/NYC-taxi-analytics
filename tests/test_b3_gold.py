@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
+from pyspark.sql import functions as F
 from test_cleaning import trip
 
 from taxi.cleaning import load_rules
 from taxi.jobs.b1_silver import process_frame, with_period
-from taxi.jobs.b3_gold import build_views, hourly_grid, iso_ny, parse_cutoff
+from taxi.jobs.b3_gold import avg_fare_if, build_views, hourly_grid, iso_ny, parse_cutoff
 from taxi.schema import BASE_SCHEMA
 
 CUTOFF = datetime(2023, 9, 1)
@@ -102,3 +103,10 @@ def test_cutoff_helpers():
     assert parse_cutoff("2023-09-01T04:00:00+00:00") == CUTOFF
     assert iso_ny(CUTOFF) == "2023-09-01T00:00:00-04:00"
     assert iso_ny(datetime(2023, 1, 1)) == "2023-01-01T00:00:00-05:00"
+
+
+def test_avg_fare_rounds_half_cent_across_partitions(spark):
+    fares = spark.createDataFrame([(16.15,), (16.8,)], "fare_amount double")
+    for partitions in (1, 2):
+        actual = fares.repartition(partitions).agg(avg_fare_if(F.lit(True))).first()[0]
+        assert actual == 16.48
