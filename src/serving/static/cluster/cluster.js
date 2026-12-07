@@ -42,7 +42,7 @@ async function request(path, method = "GET", data) {
 
 function message(id, text = "", error = false) {
   const element = byId(id);
-  element.hidden = !text;
+  if (id !== "inventory-message") element.hidden = !text;
   element.textContent = text;
   element.dataset.error = error;
 }
@@ -77,6 +77,7 @@ function element(tag, text, className) {
 
 function action(label, node, callback) {
   const button = element("button", label, "button button-quiet");
+  if (callback === checkNode) button.classList.add("button-check");
   button.type = "button";
   button.dataset.nodeId = node.id;
   button.disabled = busy;
@@ -116,7 +117,8 @@ function row(node) {
 function render() {
   byId("count").textContent = nodes.length;
   byId("nodes").replaceChildren(...nodes.map(row));
-  message("inventory-message", nodes.length ? "" : "Chưa có máy nào trong danh bạ.");
+  byId("inventory-empty").hidden = nodes.length > 0;
+  message("inventory-message");
 }
 
 function resetForm() {
@@ -227,6 +229,7 @@ byId("cancel").addEventListener("click", () => {
 
 async function load() {
   byId("retry").hidden = true;
+  message("inventory-message", "Đang tải danh sách…");
   try {
     [roles, nodes] = await Promise.all([request("roles"), request("nodes")]);
     ready = true;

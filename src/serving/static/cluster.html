@@ -10,25 +10,32 @@
   </head>
   <body>
     <header class="masthead">
-      <a class="brand" href="/" aria-label="NYC Taxi Analytics">
-        <span class="brand-mark" aria-hidden="true"></span> NYC Taxi Analytics
-      </a>
-      <a class="mast-link" href="#inventory">Danh sách máy <span aria-hidden="true">↘</span></a>
+      <div class="masthead-bar">
+        <a class="brand" href="/">
+          <span class="brand-mark" aria-hidden="true"></span> NYC Taxi Analytics
+        </a>
+        <nav aria-label="Quản lý cụm">
+          <a class="mast-link" href="#registration">Đăng ký máy</a>
+          <a class="mast-link" href="#inventory">Danh sách máy <span aria-hidden="true">↓</span></a>
+        </nav>
+      </div>
+      <div class="masthead-main">
+        <div>
+          <h1>Quản lý cụm</h1>
+          <p>Đăng ký máy, phân vai và kiểm tra kết nối.</p>
+        </div>
+        <div class="cluster-total">
+          <output id="count" aria-label="Số máy đã đăng ký" aria-live="off">–</output>
+          <span>Máy đã đăng ký</span>
+        </div>
+      </div>
     </header>
 
     <main>
-      <section class="hero" aria-labelledby="title">
-        <div class="hero-inner">
-          <h1 id="title">Quản lý cụm.</h1>
-          <p class="hero-copy">Đăng ký máy và phân công vai trò cho cụm xử lý dữ liệu.</p>
-          <a class="button button-light" href="#registration">Đăng ký máy <span aria-hidden="true">↘</span></a>
-        </div>
-      </section>
-
       <div class="workspace">
-        <section class="registration" id="registration" aria-labelledby="form-title">
+        <section class="panel registration" id="registration" tabindex="-1" aria-labelledby="form-title">
           <h2 id="form-title" tabindex="-1">Đăng ký máy</h2>
-          <p class="description">Dùng địa chỉ Tailscale hoặc IP nội bộ để nhận diện máy.</p>
+          <p class="description">Dùng IP Tailscale hoặc IP nội bộ.</p>
           <form id="node-form">
             <div class="fields">
               <label>
@@ -49,22 +56,23 @@
             <p class="message" id="form-message" role="alert" hidden></p>
             <div class="form-actions">
               <button class="button button-dark" id="save" type="submit" disabled>
-                <span id="save-label">Lưu đăng ký</span><span aria-hidden="true">↗</span>
+                <span id="save-label">Lưu đăng ký</span>
               </button>
               <button class="button button-quiet" id="cancel" type="button" hidden>Hủy chỉnh sửa</button>
             </div>
           </form>
-          <p class="scope">Đăng ký máy vào danh bạ trước khi triển khai dịch vụ theo vai trò.</p>
+          <p class="scope">Triển khai dịch vụ theo vai trò sau khi đăng ký máy.</p>
         </section>
 
-        <section class="inventory" id="inventory" aria-labelledby="inventory-title">
-          <div class="inventory-head">
-            <h2 id="inventory-title" tabindex="-1">Máy đã đăng ký</h2>
-            <output id="count" aria-label="Số máy đã đăng ký">–</output>
-          </div>
-          <p class="scope">Trạng thái dựa trên kết nối TCP tới cổng của từng vai trò.</p>
-          <p class="message" id="inventory-message" role="status">Đang tải danh sách…</p>
+        <section class="panel inventory" id="inventory" tabindex="-1" aria-labelledby="inventory-title">
+          <h2 id="inventory-title" tabindex="-1">Danh sách máy</h2>
+          <p class="description">Kết quả kiểm tra cổng TCP theo vai trò.</p>
+          <p class="message" id="inventory-message" role="status" aria-atomic="true">Đang tải danh sách…</p>
           <button class="button button-quiet" id="retry" type="button" hidden>Thử lại</button>
+          <div id="inventory-empty" class="empty-state" hidden>
+            <span class="server-mark" aria-hidden="true"><i></i><i></i></span>
+            <p>Chưa có máy nào trong danh bạ.</p>
+          </div>
           <ul id="nodes" class="nodes" aria-label="Danh sách máy"></ul>
         </section>
       </div>
@@ -76,7 +84,7 @@
         <p id="remove-description"></p>
         <div class="dialog-actions">
           <button class="button button-quiet" value="cancel" autofocus>Giữ lại</button>
-          <button class="button button-dark" value="remove">Xóa đăng ký</button>
+          <button class="button button-danger" value="remove">Xóa đăng ký</button>
         </div>
       </form>
     </dialog>
