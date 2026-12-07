@@ -218,3 +218,9 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
   2,6 giây và P95 5,1 giây. `stream-metrics.lag_s` dùng giờ thật.
 - Vòng forecast trên mẫu có 789 dự báo mỗi giờ phát hành. Lần đánh giá giờ 11:00 ảo ngày
   02/09/2023 cho WAPE 17,38% ở h+1 và precision@10 bằng 0,9. Đây là một giờ đã chấm điểm.
+
+- Các lần recompute trên stack kiểm thử dùng cùng tập lịch sử 3 tháng và lần lượt đặt cutoff
+  00:00, 01:00, 02:00 ngày 01/09/2023. Airflow hoàn tất cả ba lần. Sau cutoff cuối, API và alias
+  đối chiếu khớp 313 ô zone–giờ quanh mốc.
+- Bản thử lỗi chỉnh số dòng kỳ vọng ở view cuối cùng. B4 dừng đúng ở bước kiểm đếm và giữ 10
+  alias cùng document `lambda-state` trỏ về lần xuất bản trước.
