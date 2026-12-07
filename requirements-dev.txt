@@ -1,3 +1,4 @@
 -r requirements.txt
 pytest
 ruff
+paramiko==5.1.0

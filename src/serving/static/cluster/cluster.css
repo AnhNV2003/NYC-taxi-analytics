@@ -21,7 +21,7 @@
 [hidden] { display: none !important; }
 body { max-width: 94rem; margin: 0 auto; padding: var(--edge); }
 a { color: inherit; }
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: wait; opacity: .55; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
@@ -164,7 +164,7 @@ h2 {
 
 .fields label, legend { font-size: .85rem; font-weight: 600; }
 
-.fields input {
+.fields input, .fields select {
   display: block;
   width: 100%;
   min-height: 2.75rem;
@@ -368,3 +368,22 @@ dialog p { margin: .75rem 0 1.2rem; overflow-wrap: anywhere; }
 
 .master-services .chips { margin-top: .5rem; }
 .nodes:has(.master-mark) + .empty-state { min-height: 8rem; }
+
+.field-wide { grid-column: 1 / -1; }
+.ssh-button { margin-top: .55rem; }
+
+.ssh-key, .resources {
+  padding: .65rem;
+  border: 1px solid var(--line);
+  border-radius: .25rem;
+  background: #eeede5;
+  font-size: .85rem;
+}
+
+.ssh-key { margin-top: .65rem; overflow-wrap: anywhere; }
+#ssh-message:not(:empty) { margin-top: .55rem; }
+.resources { display: grid; gap: .4rem; margin: 0; }
+.resources div { display: grid; grid-template-columns: 3rem minmax(0, 1fr); gap: .5rem; }
+.resources dt { font-weight: 600; }
+.resources dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.resource-fields { margin-top: .65rem; }
