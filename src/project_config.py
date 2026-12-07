@@ -27,6 +27,7 @@ _load_dotenv(PROJECT_ROOT / ".env")
 # ---- Spark ----
 DEFAULT_SPARK_MASTER = os.environ.get("SPARK_MASTER", "local[*]")
 DEFAULT_SPARK_DRIVER_HOST = os.environ.get("SPARK_DRIVER_HOST", "localhost")
+DEFAULT_SPARK_DRIVER_BIND_ADDRESS = os.environ.get("SPARK_DRIVER_BIND_ADDRESS", "0.0.0.0")
 DEFAULT_SPARK_DRIVER_MEMORY = os.environ.get("SPARK_DRIVER_MEMORY", "4g")
 
 # ---- Object storage (Silo hoặc S3 bất kỳ; giữ tên MINIO_* cho tương thích) ----

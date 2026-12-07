@@ -1,0 +1,31 @@
+# B1 và B3 có thể dùng Spark Standalone. Airflow vẫn chạy trên master.
+services:
+  airflow:
+    network_mode: host
+    ports: !reset []
+    environment:
+      AIRFLOW__API__HOST: 127.0.0.1
+      AIRFLOW__API__PORT: ${AIRFLOW_PORT:-8080}
+      AIRFLOW_CONN_SPARK_BATCH: '{"conn_type":"spark","host":"${SPARK_CLUSTER_URL:?set SPARK_CLUSTER_URL}"}'
+      BATCH_SPARK_JOBS: ${BATCH_SPARK_JOBS:-silver}
+      BATCH_SPARK_EXECUTOR_MEMORY: ${BATCH_SPARK_EXECUTOR_MEMORY:-2g}
+      BATCH_SPARK_MASTER: ${SPARK_CLUSTER_URL}
+      BATCH_SPARK_DRIVER_HOST: ${SPARK_CLUSTER_HOST:?set SPARK_CLUSTER_HOST}
+      BATCH_SPARK_ZONE_LOOKUP: s3a://${MINIO_BUCKET:-taxi-data}/reference/taxi_zone_lookup.csv
+      MINIO_ENDPOINT: http://127.0.0.1:${SILO_API_PORT:-9000}
+      ES_URL: http://127.0.0.1:${ES_PORT:-9200}
+      SIM_URL: http://127.0.0.1:${SIM_PORT:-8000}
+      KAFKA_BOOTSTRAP: 127.0.0.1:${KAFKA_PORT:-9092}
+    volumes:
+      - ${SPARK_CLUSTER_CONF:?set SPARK_CLUSTER_CONF}:/run/taxi-spark/spark-defaults.conf:ro
+      - ${SPARK_CLUSTER_JARS:?set SPARK_CLUSTER_JARS}:/opt/taxi-spark-jars:ro
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >
+          import json, os, urllib.request;
+          port = os.environ["AIRFLOW__API__PORT"];
+          data = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/v2/monitor/health", timeout=5));
+          assert all(data[k]["status"] == "healthy" for k in ("metadatabase", "scheduler", "dag_processor"))

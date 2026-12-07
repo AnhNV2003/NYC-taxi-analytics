@@ -10,7 +10,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
 
-.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke
+.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke spark-airflow
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -135,3 +135,7 @@ spark-worker: ## Đưa worker trên máy hiện tại vào cụm Spark
 spark-smoke: ## Thử Spark Standalone: STAGE=join|drain|loss hoặc MONTH=YYYY-MM
 	$(SPARK_COMPOSE) --profile driver run --rm -T --interactive=false driver python scripts/smoke_spark_cluster.py \
 		$(if $(MONTH),--month $(MONTH),--stage $(or $(STAGE),join))
+
+spark-airflow: ## Bật Airflow trên master với B1/B3 dùng Spark Standalone
+	$(COMPOSE) --env-file "$(SPARK_CLUSTER_ENV)" -f docker/compose.airflow-spark.yaml \
+		--profile orchestration up -d --wait airflow
