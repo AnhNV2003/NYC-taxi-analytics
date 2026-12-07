@@ -22,11 +22,11 @@
       <div class="masthead-main">
         <div>
           <h1>Quản lý cụm</h1>
-          <p>Đăng ký máy, phân vai và kiểm tra kết nối.</p>
+          <p>Đăng ký máy phụ và kiểm tra kết nối từ master.</p>
         </div>
         <div class="cluster-total">
-          <output id="count" aria-label="Số máy đã đăng ký" aria-live="off">–</output>
-          <span>Máy đã đăng ký</span>
+          <output id="count" aria-label="Số máy phụ đã đăng ký" aria-live="off">–</output>
+          <span>Máy phụ đã đăng ký</span>
         </div>
       </div>
     </header>
@@ -50,7 +50,7 @@
               </label>
             </div>
             <fieldset>
-              <legend>Vai trò trên máy</legend>
+              <legend>Vai trò máy phụ</legend>
               <div class="roles" id="roles"></div>
             </fieldset>
             <p class="message" id="form-message" role="alert" hidden></p>
@@ -66,14 +66,14 @@
 
         <section class="panel inventory" id="inventory" tabindex="-1" aria-labelledby="inventory-title">
           <h2 id="inventory-title" tabindex="-1">Danh sách máy</h2>
-          <p class="description">Kết quả kiểm tra cổng TCP theo vai trò.</p>
+          <p class="description">Kiểm tra cổng TCP của máy phụ theo vai trò.</p>
           <p class="message" id="inventory-message" role="status" aria-atomic="true">Đang tải danh sách…</p>
           <button class="button button-quiet" id="retry" type="button" hidden>Thử lại</button>
+          <ul id="nodes" class="nodes" aria-label="Danh sách máy"></ul>
           <div id="inventory-empty" class="empty-state" hidden>
             <span class="server-mark" aria-hidden="true"><i></i><i></i></span>
-            <p>Chưa có máy nào trong danh bạ.</p>
+            <p>Chưa đăng ký máy phụ.</p>
           </div>
-          <ul id="nodes" class="nodes" aria-label="Danh sách máy"></ul>
         </section>
       </div>
     </main>

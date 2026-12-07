@@ -22,22 +22,38 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 Role = Literal[
-    "kafka", "elasticsearch", "silo", "spark", "airflow", "simulator", "crawler", "serving"
+    "kafka",
+    "elasticsearch",
+    "kibana",
+    "silo",
+    "spark",
+    "airflow",
+    "simulator",
+    "crawler",
+    "stream",
+    "alerts",
+    "forecast",
+    "serving",
 ]
 
 ROLE_LABELS: dict[Role, str] = {
     "kafka": "Kafka broker",
     "elasticsearch": "Elasticsearch",
+    "kibana": "Kibana",
     "silo": "Silo",
     "spark": "Spark worker",
     "airflow": "Airflow",
     "simulator": "Simulator",
     "crawler": "Crawler",
+    "stream": "Spark Streaming",
+    "alerts": "Anomaly alerts",
+    "forecast": "Forecast",
     "serving": "Serving API",
 }
 ROLE_PORTS: dict[Role, int] = {
     "kafka": 9092,
     "elasticsearch": 9200,
+    "kibana": 5601,
     "silo": 9000,
     "spark": 8081,
     "airflow": 8080,
@@ -97,9 +113,33 @@ class NodeHealth(BaseModel):
 
 
 class Node(Registration):
+    kind: Literal["worker"] = "worker"
     id: UUID
     registered_at: datetime
     health: NodeHealth | None = None
+
+
+class MasterNode(BaseModel):
+    kind: Literal["master"] = "master"
+    id: Literal["master"] = "master"
+    hostname: str
+    address: str | None = None
+    roles: list[Role] = Field(default_factory=lambda: list(ROLE_LABELS))
+
+    @field_validator("hostname")
+    @classmethod
+    def validate_hostname(cls, value: str) -> str:
+        return Registration.validate_hostname(value.strip())
+
+    @field_validator("address")
+    @classmethod
+    def validate_address(cls, value: str | None) -> str | None:
+        return Registration.validate_address(value.strip()) if value else None
+
+
+def ensure_worker(form: Registration, master: MasterNode) -> None:
+    if form.hostname == master.hostname or form.address == master.address:
+        raise HTTPException(409, "Máy master đã có trong danh sách.")
 
 
 @contextmanager
@@ -151,6 +191,10 @@ async def lifespan(application: FastAPI):
             """
         )
     application.state.registry_path = path
+    application.state.master = MasterNode(
+        hostname=os.getenv("CLUSTER_MASTER_HOSTNAME", "vinlap"),
+        address=os.getenv("CLUSTER_MASTER_ADDRESS") or None,
+    )
     yield
 
 
@@ -193,16 +237,18 @@ def list_roles() -> dict[Role, str]:
 
 
 @app.get("/api/nodes")
-def list_nodes(request: Request) -> list[Node]:
+def list_nodes(request: Request) -> list[MasterNode | Node]:
     with database(request.app.state.registry_path) as db:
-        return [
+        workers = [
             node_from_row(row)
             for row in db.execute("SELECT * FROM nodes ORDER BY registered_at DESC, hostname")
         ]
+    return [request.app.state.master, *workers]
 
 
 @app.post("/api/nodes", status_code=201)
 def register_node(form: Registration, request: Request) -> Node:
+    ensure_worker(form, request.app.state.master)
     node = Node(**form.model_dump(), id=uuid4(), registered_at=datetime.now(UTC))
     try:
         with database(request.app.state.registry_path) as db:
@@ -224,6 +270,7 @@ def register_node(form: Registration, request: Request) -> Node:
 
 @app.put("/api/nodes/{node_id}")
 def update_node(node_id: UUID, form: Registration, request: Request) -> Node:
+    ensure_worker(form, request.app.state.master)
     try:
         with database(request.app.state.registry_path) as db:
             db.execute(

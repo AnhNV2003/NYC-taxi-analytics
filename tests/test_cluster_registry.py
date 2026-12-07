@@ -13,7 +13,9 @@ def test_registry_persists_and_allows_update_and_delete(tmp_path, monkeypatch):
         assert client.get("/").status_code == 200
         assert client.get("/assets/cluster.js").status_code == 200
         assert client.get("/api/roles").json()["spark"] == "Spark worker"
-        assert client.get("/api/nodes").json() == []
+        (master,) = client.get("/api/nodes").json()
+        assert master["kind"] == "master"
+        assert master["hostname"] == "vinlap"
         response = client.post("/api/nodes", json=WORKER)
         assert response.status_code == 201
         node = response.json()
@@ -22,12 +24,12 @@ def test_registry_persists_and_allows_update_and_delete(tmp_path, monkeypatch):
         route = "/api/nodes/" + node["id"]
 
     with TestClient(app, base_url="http://localhost") as client:
-        assert client.get("/api/nodes").json() == [node]
+        assert client.get("/api/nodes").json() == [master, node]
         updated = client.put(route, json={**WORKER, "roles": ["spark", "spark"]}).json()
         assert updated["roles"] == ["spark"]
         assert updated["registered_at"] == node["registered_at"]
         assert client.delete(route).status_code == 204
-        assert client.get("/api/nodes").json() == []
+        assert client.get("/api/nodes").json() == [master]
         assert client.delete(route).status_code == 404
         assert client.put(route, json=WORKER).status_code == 404
 
@@ -89,7 +91,36 @@ def test_health_probes_assigned_ports_and_invalidates_after_an_edit(tmp_path, mo
             {"role": "spark", "port": 8081, "status": "unreachable"},
             {"role": "crawler", "port": None, "status": "unsupported"},
         ]
-        assert client.get("/api/nodes").json()[0]["health"] == health
+        assert client.get("/api/nodes").json()[1]["health"] == health
         assert client.put(route, json=WORKER).json()["health"] is None
         assert client.delete(route).status_code == 204
         assert client.post(route + "/check").status_code == 404
+
+
+def test_master_is_always_listed_and_cannot_be_registered_or_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("CLUSTER_REGISTRY_PATH", str(tmp_path / "registry.sqlite3"))
+    monkeypatch.setenv("CLUSTER_MASTER_HOSTNAME", "Lab-Master")
+    monkeypatch.setenv("CLUSTER_MASTER_ADDRESS", "fd7a:115c:a1e0:0::0001")
+    with TestClient(app, base_url="http://localhost") as client:
+        (master,) = client.get("/api/nodes").json()
+        assert master["id"] == "master"
+        assert master["hostname"] == "lab-master"
+        assert master["address"] == "fd7a:115c:a1e0::1"
+        assert "kafka" in master["roles"]
+
+        assert (
+            client.post("/api/nodes", json={**WORKER, "hostname": "Lab-Master"}).status_code == 409
+        )
+        payload = {**WORKER, "address": "fd7a:115c:a1e0::1"}
+        assert client.post("/api/nodes", json=payload).status_code == 409
+        assert client.delete("/api/nodes/master").status_code == 422
+
+        response = client.post("/api/nodes", json={**WORKER, "roles": ["kibana", "stream", "silo"]})
+        assert response.status_code == 201
+        worker = response.json()
+        assert worker["kind"] == "worker"
+        assert set(worker["roles"]) == {"kibana", "stream", "silo"}
+        route = "/api/nodes/" + worker["id"]
+        assert client.put(route, json=payload).status_code == 409
+        assert client.put(route, json={**WORKER, "roles": ["cluster-ui"]}).status_code == 422
+        assert client.get("/api/nodes").json() == [master, worker]
