@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from datetime import datetime, timedelta
@@ -9,6 +10,7 @@ from datetime import datetime, timedelta
 import requests
 
 from crawler.base import SIM_URL, Crawler, envelope, virtual_now
+from simulator.store import decode_cursor
 
 API_KEY = os.environ.get("SIM_API_KEY", "dev-key")
 
@@ -152,6 +154,19 @@ class PushCrawler(Crawler):
 
     source = "mh"
 
+    def report_expired_replay(self, payload: str) -> None:
+        if payload.startswith("{"):
+            notice = json.loads(payload)
+            start = datetime.fromisoformat(notice["gap_start"])
+            end = datetime.fromisoformat(notice["gap_end"])
+        elif cursor := self.state.get("last_event_id"):
+            start = decode_cursor(cursor)[0].to_pydatetime()
+            end = virtual_now(self.http) - timedelta(hours=1)
+        else:
+            return
+        if start < end:
+            self.gap(start, end, "push replay window exceeded")
+
     def poll(self) -> float:
         headers = {"Accept": "text/event-stream"}
         if self.state.get("last_event_id"):
@@ -196,9 +211,11 @@ class PushCrawler(Crawler):
                         self.sink.send(self.topic, event_id or "", env)
                         self.state["last_event_id"] = event_id
                         self.metrics.inc("records")
+                    elif event == "heartbeat" and event_id:
+                        self.state["last_event_id"] = event_id
+                        self.metrics.set("virtual_now", "".join(data))
                     elif event == "system_notice" and "replay window exceeded" in "".join(data):
-                        now = virtual_now(self.http)
-                        self.gap(now - timedelta(hours=1), now, "push replay window exceeded")
+                        self.report_expired_replay("".join(data))
                     else:
                         self.metrics.inc(f"ignored_{event}")
                     event, data, event_id = "message", [], None
