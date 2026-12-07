@@ -1,8 +1,11 @@
 from contextlib import nullcontext
+from sqlite3 import connect
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from serving.cluster import app
+from serving.cluster_ssh import parse_resources
 
 WORKER = {"hostname": "Spark-01", "address": "100.64.0.12", "roles": ["spark", "kafka"]}
 
@@ -124,3 +127,84 @@ def test_master_is_always_listed_and_cannot_be_registered_or_removed(tmp_path, m
         assert client.put(route, json=payload).status_code == 409
         assert client.put(route, json={**WORKER, "roles": ["cluster-ui"]}).status_code == 422
         assert client.get("/api/nodes").json() == [master, worker]
+
+
+def test_ssh_probe_validates_budget_and_saves_without_password(tmp_path, monkeypatch):
+    database_path = tmp_path / "registry.sqlite3"
+    monkeypatch.setenv("CLUSTER_REGISTRY_PATH", str(database_path))
+    fingerprint = "SHA256:" + "A" * 43
+    monkeypatch.setattr(
+        "serving.cluster.read_fingerprint",
+        lambda address, port: {"algorithm": "ssh-ed25519", "fingerprint": fingerprint},
+    )
+    sample = parse_resources(
+        """8
+cpu 100 0 30 900 20 0 0 0 0 0
+cpu 110 0 40 980 20 0 0 0 0 0
+MemTotal: 16777216 kB
+MemAvailable: 8388608 kB
+1B-blocks Used Avail Mounted on
+107374182400 53687091200 53687091200 /
+214748364800 107374182400 107374182400 /data pool
+10737418240 1073741824 9663676416 /boot/efi
+"""
+    )
+    secret = "fixture-only-password"
+
+    def read_resources(address, port, username, password, host_key):
+        assert (address, port, username, host_key) == (WORKER["address"], 2222, "demo", fingerprint)
+        assert password.get_secret_value() == secret
+        return sample
+
+    monkeypatch.setattr("serving.cluster.read_resources", read_resources)
+    with TestClient(app, base_url="http://localhost") as client:
+        target = {"address": WORKER["address"], "port": 2222}
+        assert client.post("/api/ssh/fingerprint", json=target).json()["fingerprint"] == fingerprint
+        login = {**target, "username": "demo", "password": secret, "fingerprint": fingerprint}
+        invalid = client.post("/api/ssh/resources", json={**login, "fingerprint": ""})
+        assert invalid.status_code == 422
+        assert secret not in invalid.text
+        response = client.post("/api/ssh/resources", json=login)
+        assert response.status_code == 200
+        assert secret not in response.text
+        probe = response.json()
+        assert probe["ssh"]["resources"]["cpu_used_pct"] == 20.0
+        assert [disk["mount"] for disk in probe["ssh"]["resources"]["disks"]] == ["/", "/data pool"]
+        budget = {"cpu_cores": 2, "memory_mib": 2048, "disk_gib": 12, "disk_mount": "/data pool"}
+        payload = {**WORKER, "probe_id": probe["probe_id"], "budget": budget}
+        assert (
+            client.post(
+                "/api/nodes", json={**payload, "budget": {**budget, "disk_gib": 101}}
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post("/api/nodes", json={**payload, "address": "100.64.0.99"}).status_code == 409
+        )
+        saved = client.post("/api/nodes", json=payload)
+        assert saved.status_code == 201
+        assert saved.json()["resource_profile"]["budget"] == budget
+        assert client.post("/api/nodes", json=payload).status_code == 409
+        assert client.get("/api/nodes").json()[1] == saved.json()
+        assert secret not in database_path.read_bytes().decode("latin-1")
+
+
+def test_preexisting_registry_is_migrated(tmp_path, monkeypatch):
+    path = tmp_path / "registry.sqlite3"
+    monkeypatch.setenv("CLUSTER_REGISTRY_PATH", str(path))
+    node_id = str(uuid4())
+    with connect(path) as db:
+        db.execute(
+            "CREATE TABLE nodes (id TEXT PRIMARY KEY, hostname TEXT NOT NULL UNIQUE, "
+            "address TEXT NOT NULL UNIQUE, roles TEXT NOT NULL, registered_at TEXT NOT NULL, "
+            "health TEXT)"
+        )
+        db.execute(
+            "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, NULL)",
+            (node_id, "legacy", WORKER["address"], '["spark"]', "2026-12-07T02:00:00Z"),
+        )
+    with TestClient(app, base_url="http://localhost") as client:
+        worker = client.get("/api/nodes").json()[1]
+        assert worker["id"] == node_id
+        assert worker["resource_profile"] is None
+        assert client.put("/api/nodes/" + node_id, json=WORKER).status_code == 200

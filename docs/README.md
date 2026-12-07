@@ -231,3 +231,21 @@ Nút **Kiểm tra** thử kết nối TCP tới các cổng có sẵn theo vai t
 thời điểm kiểm tra. **Xóa** gỡ máy khỏi danh bạ phân vai. Các thao tác
 này phục vụ kiểm kê M1. Việc cài dịch vụ và xác nhận thành viên của cụm thuộc
 M2 và M9 trong [REQUIREMENTS.md](REQUIREMENTS.md).
+
+
+### Đọc tài nguyên qua SSH
+
+Dùng form đăng ký để nhập IP nội bộ, username, cổng và mật khẩu SSH của máy phụ
+Linux. Bấm **Xem fingerprint SSH**, đối chiếu với fingerprint của khóa máy chủ
+tương ứng rồi bấm **Xác nhận và đọc tài nguyên**. Có thể xem fingerprint từ
+console của máy phụ bằng `ssh-keygen -lf <file-khóa-công-khai>` với file
+`/etc/ssh/ssh_host_*_key.pub` đúng loại khóa hiển thị. Master đọc số CPU logic và mức dùng trong một
+giây, RAM tổng và khả dụng, cùng dung lượng của các điểm gắn SSD cục bộ.
+
+Chọn CPU, RAM và đĩa trong phạm vi kết quả đo, sau đó lưu cùng vai trò. RAM
+và dung lượng SSD được giới hạn theo phần khả dụng tại thời điểm đo. Web chỉ
+đề xuất điểm gắn có thiết bị nền được Linux báo là không quay. Máy phụ có thể
+đăng ký CPU/RAM với 0 GiB SSD. SQLite lưu username,
+cổng, fingerprint, số liệu và ngân sách. Mật khẩu dùng trong lần SSH đó.
+Ngân sách phục vụ cấu hình triển khai sau này. Khi triển khai cần kiểm tra lại
+tài nguyên vì mức sử dụng có thể đã thay đổi.

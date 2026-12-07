@@ -50,6 +50,50 @@
               </label>
             </div>
             <fieldset>
+              <legend>Kết nối SSH</legend>
+              <div class="fields">
+                <label>
+                  Username SSH
+                  <input name="ssh_username" type="text" maxlength="128" autocomplete="off" spellcheck="false">
+                </label>
+                <label>
+                  Cổng SSH
+                  <input name="ssh_port" type="number" min="1" max="65535" value="22">
+                </label>
+                <label class="field-wide">
+                  Mật khẩu SSH
+                  <input name="ssh_password" type="password" autocomplete="off" maxlength="1024">
+                </label>
+              </div>
+              <p class="scope">Mật khẩu chỉ dùng để đọc tài nguyên máy trong lần này.</p>
+              <div id="ssh-key" class="ssh-key" hidden>
+                <p>Đối chiếu fingerprint SSH với máy phụ trước khi xác nhận.</p>
+                <code id="fingerprint"></code>
+              </div>
+              <button class="button button-quiet ssh-button" id="read-ssh" type="button" disabled>
+                Xem fingerprint SSH
+              </button>
+              <p class="message" id="ssh-message" role="status" aria-atomic="true"></p>
+            </fieldset>
+
+            <fieldset id="resource-budget" hidden disabled>
+              <legend>Ngân sách tài nguyên</legend>
+              <dl class="resources">
+                <div><dt>CPU</dt><dd id="cpu-summary"></dd></div>
+                <div><dt>RAM</dt><dd id="memory-summary"></dd></div>
+                <div><dt>SSD</dt><dd id="disk-summary"></dd></div>
+              </dl>
+              <p class="scope" id="measured-at"></p>
+              <div class="fields resource-fields">
+                <label>CPU logic <input name="cpu_cores" type="number" min="1" required></label>
+                <label>RAM (MiB) <input name="memory_mib" type="number" min="1" required></label>
+                <label>Điểm gắn SSD <select name="disk_mount"></select></label>
+                <label>SSD (GiB) <input name="disk_gib" type="number" min="0" required></label>
+              </div>
+              <p class="scope" id="resource-max"></p>
+            </fieldset>
+
+            <fieldset>
               <legend>Vai trò máy phụ</legend>
               <div class="roles" id="roles"></div>
             </fieldset>
@@ -61,7 +105,7 @@
               <button class="button button-quiet" id="cancel" type="button" hidden>Hủy chỉnh sửa</button>
             </div>
           </form>
-          <p class="scope">Triển khai dịch vụ theo vai trò sau khi đăng ký máy.</p>
+          <p class="scope">Ngân sách được lưu để áp dụng khi triển khai dịch vụ.</p>
         </section>
 
         <section class="panel inventory" id="inventory" tabindex="-1" aria-labelledby="inventory-title">

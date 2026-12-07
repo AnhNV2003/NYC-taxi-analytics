@@ -9,17 +9,28 @@ import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing, contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from serving.cluster_ssh import (
+    ResourceBudget,
+    ResourceProfile,
+    SSHProbeError,
+    SSHProfile,
+    read_fingerprint,
+    read_resources,
+    validate_budget,
+)
 
 Role = Literal[
     "kafka",
@@ -101,6 +112,34 @@ class Registration(BaseModel):
         return [role for role in ROLE_LABELS if role in values]
 
 
+class NodeWrite(Registration):
+    probe_id: UUID | None = None
+    budget: ResourceBudget | None = None
+
+
+class SSHTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    address: Annotated[str, Field(max_length=45)]
+    port: Annotated[int, Field(ge=1, le=65535)] = 22
+
+    @field_validator("address")
+    @classmethod
+    def validate_address(cls, value: str) -> str:
+        return Registration.validate_address(value)
+
+
+class SSHLogin(SSHTarget):
+    username: Annotated[str, Field(min_length=1, max_length=128)]
+    password: Annotated[SecretStr, Field(min_length=1, max_length=1024)]
+    fingerprint: Annotated[str, Field(pattern=r"^SHA256:[A-Za-z0-9+/]{43}$")]
+
+
+class ProbeResult(BaseModel):
+    probe_id: UUID
+    ssh: SSHProfile
+
+
 class RoleCheck(BaseModel):
     role: Role
     port: int | None
@@ -117,6 +156,7 @@ class Node(Registration):
     id: UUID
     registered_at: datetime
     health: NodeHealth | None = None
+    resource_profile: ResourceProfile | None = None
 
 
 class MasterNode(BaseModel):
@@ -153,8 +193,9 @@ def database(path: Path):
 def node_from_row(row: sqlite3.Row) -> Node:
     data = dict(row)
     data["roles"] = json.loads(data["roles"])
-    if data["health"] is not None:
-        data["health"] = json.loads(data["health"])
+    for column in ("health", "resource_profile"):
+        if data[column] is not None:
+            data[column] = json.loads(data[column])
     return Node.model_validate(data)
 
 
@@ -178,6 +219,7 @@ async def lifespan(application: FastAPI):
     path = Path(os.environ.get("CLUSTER_REGISTRY_PATH", "dataset/cluster/registry.sqlite3"))
     path.parent.mkdir(parents=True, exist_ok=True)
     with database(path) as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute(
             """
             CREATE TABLE IF NOT EXISTS nodes (
@@ -186,7 +228,21 @@ async def lifespan(application: FastAPI):
                 address TEXT NOT NULL UNIQUE,
                 roles TEXT NOT NULL,
                 registered_at TEXT NOT NULL,
-                health TEXT
+                health TEXT,
+                resource_profile TEXT
+            )
+            """
+        )
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(nodes)")}
+        if "resource_profile" not in columns:
+            db.execute("ALTER TABLE nodes ADD COLUMN resource_profile TEXT")
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS ssh_probes (
+                id TEXT PRIMARY KEY,
+                address TEXT NOT NULL,
+                profile TEXT NOT NULL,
+                expires_at TEXT NOT NULL
             )
             """
         )
@@ -218,6 +274,80 @@ async def protect_writes(request: Request, call_next):
     return await call_next(request)
 
 
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = [{key: item[key] for key in ("loc", "type", "msg")} for item in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=422)
+
+
+@app.exception_handler(SSHProbeError)
+async def ssh_probe_error(_request: Request, exc: SSHProbeError) -> JSONResponse:
+    return JSONResponse({"detail": exc.detail}, status_code=exc.status)
+
+
+@app.post("/api/ssh/fingerprint")
+def ssh_fingerprint(target: SSHTarget, request: Request) -> dict[str, str]:
+    if target.address == request.app.state.master.address:
+        raise HTTPException(409, "Máy master đã có trong danh sách.")
+    return read_fingerprint(target.address, target.port)
+
+
+@app.post("/api/ssh/resources")
+def ssh_resources(form: SSHLogin, request: Request) -> ProbeResult:
+    if form.address == request.app.state.master.address:
+        raise HTTPException(409, "Máy master đã có trong danh sách.")
+    resources = read_resources(
+        form.address, form.port, form.username, form.password, form.fingerprint
+    )
+    profile = SSHProfile(
+        username=form.username,
+        port=form.port,
+        fingerprint=form.fingerprint,
+        resources=resources,
+    )
+    now = datetime.now(UTC)
+    probe_id = uuid4()
+    with database(request.app.state.registry_path) as db:
+        db.execute("DELETE FROM ssh_probes WHERE expires_at <= ?", (now.isoformat(),))
+        db.execute(
+            "INSERT INTO ssh_probes VALUES (?, ?, ?, ?)",
+            (
+                str(probe_id),
+                form.address,
+                profile.model_dump_json(),
+                (now + timedelta(minutes=10)).isoformat(),
+            ),
+        )
+    return ProbeResult(probe_id=probe_id, ssh=profile)
+
+
+def select_profile(
+    db: sqlite3.Connection, form: NodeWrite, current: Node | None = None
+) -> ResourceProfile | None:
+    prior = current.resource_profile if current and current.address == form.address else None
+    if form.probe_id is None:
+        if form.budget is None:
+            return prior
+        if prior is None:
+            raise HTTPException(422, "Hãy đọc tài nguyên qua SSH trước khi chọn ngân sách.")
+        validate_budget(prior.resources, form.budget)
+        return prior.model_copy(update={"budget": form.budget})
+    if form.budget is None:
+        raise HTTPException(422, "Chọn ngân sách tài nguyên trước khi lưu.")
+    row = db.execute(
+        "SELECT profile FROM ssh_probes WHERE id = ? AND address = ? AND expires_at > ?",
+        (str(form.probe_id), form.address, datetime.now(UTC).isoformat()),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(409, "Kết quả SSH không còn hiệu lực. Hãy đọc tài nguyên lại.")
+    profile = SSHProfile.model_validate_json(row["profile"])
+    if prior and profile.port == prior.port and profile.fingerprint != prior.fingerprint:
+        raise HTTPException(409, "Fingerprint SSH khác với khóa đã lưu trên máy này.")
+    validate_budget(profile.resources, form.budget)
+    db.execute("DELETE FROM ssh_probes WHERE id = ?", (str(form.probe_id),))
+    return ResourceProfile(**profile.model_dump(), budget=form.budget)
+
+
 @app.get("/", include_in_schema=False)
 def page():
     return FileResponse(
@@ -247,20 +377,30 @@ def list_nodes(request: Request) -> list[MasterNode | Node]:
 
 
 @app.post("/api/nodes", status_code=201)
-def register_node(form: Registration, request: Request) -> Node:
+def register_node(form: NodeWrite, request: Request) -> Node:
     ensure_worker(form, request.app.state.master)
-    node = Node(**form.model_dump(), id=uuid4(), registered_at=datetime.now(UTC))
     try:
         with database(request.app.state.registry_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            profile = select_profile(db, form)
+            node = Node(
+                hostname=form.hostname,
+                address=form.address,
+                roles=form.roles,
+                id=uuid4(),
+                registered_at=datetime.now(UTC),
+                resource_profile=profile,
+            )
             db.execute(
-                "INSERT INTO nodes (id, hostname, address, roles, registered_at) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO nodes (id, hostname, address, roles, registered_at, resource_profile) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     str(node.id),
                     node.hostname,
                     node.address,
                     json.dumps(node.roles),
                     node.registered_at.isoformat(),
+                    profile.model_dump_json() if profile else None,
                 ),
             )
     except sqlite3.IntegrityError as exc:
@@ -269,13 +409,23 @@ def register_node(form: Registration, request: Request) -> Node:
 
 
 @app.put("/api/nodes/{node_id}")
-def update_node(node_id: UUID, form: Registration, request: Request) -> Node:
+def update_node(node_id: UUID, form: NodeWrite, request: Request) -> Node:
     ensure_worker(form, request.app.state.master)
     try:
         with database(request.app.state.registry_path) as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = require_node(db, node_id)
+            profile = select_profile(db, form, current)
             db.execute(
-                "UPDATE nodes SET hostname = ?, address = ?, roles = ?, health = NULL WHERE id = ?",
-                (form.hostname, form.address, json.dumps(form.roles), str(node_id)),
+                "UPDATE nodes SET hostname = ?, address = ?, roles = ?, health = NULL, "
+                "resource_profile = ? WHERE id = ?",
+                (
+                    form.hostname,
+                    form.address,
+                    json.dumps(form.roles),
+                    profile.model_dump_json() if profile else None,
+                    str(node_id),
+                ),
             )
             return require_node(db, node_id)
     except sqlite3.IntegrityError as exc:
