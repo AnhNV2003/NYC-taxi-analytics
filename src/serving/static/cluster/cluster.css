@@ -324,6 +324,10 @@ dialog::backdrop { background: #272721a6; }
 dialog p { margin: .75rem 0 1.2rem; overflow-wrap: anywhere; }
 .dialog-actions { justify-content: flex-end; }
 
+@media (min-width: 1280px) {
+  .roles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
 @media (max-width: 820px) {
   .workspace { grid-template-columns: 1fr; }
   .empty-state { min-height: 9rem; }
@@ -336,9 +340,31 @@ dialog p { margin: .75rem 0 1.2rem; overflow-wrap: anywhere; }
   .cluster-total span { font-size: .7rem; }
   .brand, .mast-link { padding-inline: .55rem; }
   .fields { grid-template-columns: 1fr; }
+  .roles { gap: .3rem; }
+  .role { min-height: 2.25rem; }
 }
 
 @media (max-width: 360px) {
   .mast-link { font-size: .75rem; }
   .masthead-main { padding-inline: .4rem; }
 }
+
+.master-mark {
+  display: inline-block;
+  margin-inline-start: .3rem;
+  padding: .1rem .4rem;
+  border: 1px solid var(--line);
+  border-radius: .25rem;
+  background: #e4e5d9;
+  font-size: .75rem;
+  font-weight: 550;
+  vertical-align: middle;
+}
+
+.master-services summary {
+  cursor: pointer;
+  font-size: .82rem;
+}
+
+.master-services .chips { margin-top: .5rem; }
+.nodes:has(.master-mark) + .empty-state { min-height: 8rem; }
