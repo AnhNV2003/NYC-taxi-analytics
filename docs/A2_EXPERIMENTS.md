@@ -29,6 +29,12 @@ lệch trung bình trên mỗi khu vực–giờ.
 | 5.2 | Cùng cách làm cho giờ thứ hai | 14,82% | 2,461 | 0,74 điểm | Lượt 4 |
 | 5.3 | Cùng cách làm cho giờ thứ ba | 15,26% | 2,534 | 0,30 điểm | Lượt 4 |
 | 6.1 | Thêm bản tin thời tiết đã quan sát, giờ thứ nhất | 14,27% | 2,371 | 0,13 điểm | Lượt 5.1 |
+| 6.2 | So tác động thời tiết với cùng 295 cây | 14,31% | 2,376 | 0,10 điểm | Lượt 5.1 |
+| 7.1 | Thêm số chuyến đã ghi nhận ở 5 khu vực lân cận | 14,10% | 2,342 | 0,17 điểm | Lượt 6.1 |
+| 7.2 | Thêm số chuyến trả khách đã ghi nhận | 14,26% | 2,368 | 0,02 điểm | Lượt 6.1 |
+| 8.1 | Mô hình riêng cho 42 khu vực đông khách, chấm đủ 263 khu vực | 13,58% | 2,256 | 0,52 điểm | Lượt 7.1 |
+| 8.2 | Mô hình riêng cho khu vực đông khách ở giờ thứ hai, thêm lịch thời tiết và lân cận cho nhóm này | 14,22% | 2,361 | 0,60 điểm | Lượt 5.2 |
+| 8.3 | Cùng cấu hình cho giờ thứ ba | 14,57% | 2,419 | 0,69 điểm | Lượt 5.3 |
 
 ## Sai số còn lại và thay đổi kế tiếp
 
@@ -56,8 +62,26 @@ lệch trung bình trên mỗi khu vực–giờ.
 - **Lượt 6.** Dùng báo thời tiết của Central Park, JFK và LaGuardia có mốc
   quan sát ít nhất 45 phút trước giờ phát. WAPE giảm 0,13 điểm ở giờ thứ
   nhất, với phần giảm rõ nhất vào tháng 1 và ban đêm. Lượt 5.1 và 6.1 dùng
-  cùng quy tắc dừng nhưng lần lượt chọn 295 và 400 cây. Chưa có phép so giữ
-  cố định số cây. [Báo cáo](experiments/a2/arrival-weather-h1.json)
+  cùng quy tắc dừng nhưng lần lượt chọn 295 và 400 cây. Khi giữ cả hai ở
+  295 cây và dùng cùng tỷ lệ phối hợp, thời tiết vẫn giảm 0,10 điểm.
+  [Báo cáo lượt 6.1](experiments/a2/arrival-weather-h1.json) ·
+  [Đối chiếu 295 cây](experiments/a2/arrival-weather-fixed-h1.json) ·
+  [Nguồn dữ liệu METAR](https://mesonet.agron.iastate.edu/request/download.phtml?network=NY_ASOS)
+- **Lượt 7.** Tín hiệu lân cận giảm mạnh nhất ở tháng 12 và khung 00–02 giờ.
+  Thêm số chuyến trả khách chỉ giảm 0,02 điểm, còn tăng sai số ở tháng 1
+  và đầu đêm. Chọn tín hiệu lân cận làm mốc để kiểm tra mô hình riêng theo
+  lưu lượng. [Lân cận](experiments/a2/arrival-weather-neighbors-h1.json) ·
+  [Trả khách](experiments/a2/arrival-weather-dropoffs-h1.json) ·
+  [Phạm vi nguồn trả khách](experiments/a2/dropoff-data.json)
+- **Lượt 8.** Chọn 42 khu vực từ trung bình trên train, lấy ngưỡng 30 chuyến
+  mỗi giờ. WAPE nhóm này giảm từ 12,39% xuống 11,83% và điểm chung giảm
+  0,52 điểm. Vẫn chấm toàn bộ 263 khu vực. Điểm nhóm còn lại là 38,27% và
+  nhóm đông khách vẫn tạo ra 81,3% sai số. Ở giờ thứ hai và thứ ba, nhánh
+  chuyên khu vực đông khách còn được bổ sung thời tiết và tín hiệu lân cận
+  so với lượt 5. Vì vậy mức giảm của hai mốc này là kết quả của cả nhóm
+  thay đổi. [Giờ thứ nhất](experiments/a2/arrival-weather-busy-h1.json) ·
+  [Giờ thứ hai](experiments/a2/arrival-weather-busy-h2.json) ·
+  [Giờ thứ ba](experiments/a2/arrival-weather-busy-h3.json)
 
 Thời điểm ghi nhận chuyến trong lượt 5 được ước lượng từ giờ trả khách
 và độ trễ công bố mô phỏng trên dữ liệu TLC lịch sử. Kết quả đo hiệu quả
