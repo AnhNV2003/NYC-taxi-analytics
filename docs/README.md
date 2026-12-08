@@ -365,3 +365,22 @@ và alias mà không đổi endpoint phục vụ của dự án.
 [Spark Standalone](https://spark.apache.org/docs/latest/spark-standalone.html) · [Spark security](https://spark.apache.org/docs/latest/security.html)
 
 [Airflow SparkSubmitOperator](https://airflow.apache.org/docs/apache-airflow-providers-apache-spark/stable/operators.html)
+
+
+## Train thử GBT cho nhu cầu taxi
+
+Chạy `make features` nếu Silo chưa có bộ DC7. Lệnh dưới đây train trên 12 tháng.
+
+```bash
+make train-gbt OUTPUT=/tmp/taxi-a2-pilot START=2021-12-01
+```
+
+`START` giới hạn khoảng train. Bỏ tham số này để dùng đủ các dòng train
+đã chia trong DC7. Lượt thử dùng zone, lịch của giờ đích và trung bình cùng
+giờ trong 4 tuần. Job loại các mốc bị lệch do đổi giờ mùa hè. Hai cách fit
+GBT là dự đoán số chuyến trực tiếp và dự đoán phần chênh so với baseline.
+
+Đọc `report.json` trong thư mục kết quả để so MAE và WAPE riêng cho từng
+horizon. Thư mục cũng chứa bộ mã hóa zone và các model Spark ML. Báo cáo
+dùng tập validation lịch sử. Đánh giá theo replay và chọn model phục vụ là
+các bước riêng.
