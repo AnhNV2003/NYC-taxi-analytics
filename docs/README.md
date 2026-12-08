@@ -400,4 +400,6 @@ PYTHONPATH=src SPARK_MASTER='local[4]' SPARK_DRIVER_MEMORY=7g venv/bin/python \
 ```
 
 Mở `report.json` để xem MAE, WAPE và trọng số GBT đã chọn. Cả hai lệnh
-nằm trước mốc bắt đầu replay và lưu kết quả riêng.
+nằm trước mốc bắt đầu replay và lưu kết quả riêng. Xem
+[nhật ký thực nghiệm A2](A2_EXPERIMENTS.md) để đối chiếu thay đổi và điểm
+của mỗi lượt.
