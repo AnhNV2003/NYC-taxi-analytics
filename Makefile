@@ -8,7 +8,7 @@ SPARK_CLUSTER_ENV ?= .env.spark
 SPARK_COMPOSE ?= docker compose --env-file $(SPARK_CLUSTER_ENV) -f docker/compose.spark.yaml
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train forecast handoff api fixtures
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train train-gbt forecast handoff api fixtures
 
 .PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke spark-airflow
 
@@ -58,6 +58,11 @@ external: ## X1 + X2: thời tiết, ngày lễ, taxi zone (GeoJSON, tâm zone, 
 
 train: ## Train + đánh giá model dự báo (MODEL=baseline|module:Class, UNTIL=2023-09-01)
 	$(PY) -m taxi.jobs.ml_train --model $(or $(MODEL),baseline) --until $(or $(UNTIL),2023-09-01)
+
+train-gbt: ## Train thử A2 từ DC7, so với baseline (OUTPUT=<thư mục mới>, START=YYYY-MM-DD)
+	$(if $(OUTPUT),,$(error Cần đặt OUTPUT thành đường dẫn thư mục mới))
+	SPARK_MASTER='local[4]' SPARK_DRIVER_MEMORY=7g $(PY) -m taxi.jobs.ml_train_gbt \
+		--output "$(OUTPUT)" $(if $(START),--train-start "$(START)")
 
 forecast: ## Bật vòng ML theo giờ ảo (O8 dự báo, A4 top-10 điều xe, O6 chấm điểm)
 	$(COMPOSE) --profile pipeline up -d --build forecast
