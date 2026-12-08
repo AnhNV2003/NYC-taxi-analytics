@@ -384,3 +384,20 @@ GBT là dự đoán số chuyến trực tiếp và dự đoán phần chênh so
 horizon. Thư mục cũng chứa bộ mã hóa zone và các model Spark ML. Báo cáo
 dùng tập validation lịch sử. Đánh giá theo replay và chọn model phục vụ là
 các bước riêng.
+
+### Tối ưu dự báo theo mùa vụ
+
+Chạy hai lệnh theo thứ tự để thử trung vị cùng giờ trong 8 tuần và GBT
+học phần chênh. Lượt `tune` chỉ đọc dữ liệu trước 01/06/2023. Lượt
+`validate` dùng trọng số đã lưu và chấm dữ liệu từ tháng 06 đến hết tháng
+08/2023.
+
+```bash
+PYTHONPATH=src SPARK_MASTER='local[4]' SPARK_DRIVER_MEMORY=7g venv/bin/python \
+  -m taxi.jobs.ml_tune_weekly tune --output /tmp/a2-weekly-tune
+PYTHONPATH=src SPARK_MASTER='local[4]' SPARK_DRIVER_MEMORY=7g venv/bin/python \
+  -m taxi.jobs.ml_tune_weekly validate --tuning-dir /tmp/a2-weekly-tune --output /tmp/a2-weekly-val
+```
+
+Mở `report.json` để xem MAE, WAPE và trọng số GBT đã chọn. Cả hai lệnh
+nằm trước mốc bắt đầu replay và lưu kết quả riêng.
