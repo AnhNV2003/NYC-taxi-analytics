@@ -1,0 +1,8 @@
+{
+  "train_from": "2021-12-01 00:00:00",
+  "read_through_exclusive": "2023-06-01 00:00:00",
+  "trips": 57811257,
+  "rows": 5803984,
+  "clock": "UTC epoch hours",
+  "publication": "dropoff, vendor latency and deterministic delays"
+}

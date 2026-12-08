@@ -1,0 +1,183 @@
+{
+  "horizon": 1,
+  "reference": "busy-quarters-h1",
+  "start": "2022-12-01",
+  "end_exclusive": "2023-06-01",
+  "busy_zones": 2,
+  "busy_train_rows": 17472,
+  "busy_tune_rows": 8700,
+  "best_iteration": 400,
+  "blend_share": 0.5,
+  "comparison_global": {
+    "wape": 0.13514664889617856,
+    "mae": 2.2442468699512097,
+    "rows": 1144050
+  },
+  "score": {
+    "wape": 0.13491114801104495,
+    "mae": 2.240336139432557,
+    "rows": 1144050
+  },
+  "feature_count": 134,
+  "change": "JFK and LaGuardia specialist including already visible dropoffs",
+  "wape_delta_points": -0.02355008851336049,
+  "candidates": {
+    "0.0": {
+      "wape": 0.13514664889617856,
+      "mae": 2.2442468699512097,
+      "rows": 1144050
+    },
+    "0.25": {
+      "wape": 0.13498687469657775,
+      "mae": 2.241593657679342,
+      "rows": 1144050
+    },
+    "0.5": {
+      "wape": 0.13491114801104495,
+      "mae": 2.240336139432557,
+      "rows": 1144050
+    },
+    "0.75": {
+      "wape": 0.13491134640101013,
+      "mae": 2.240339433898695,
+      "rows": 1144050
+    },
+    "1.0": {
+      "wape": 0.13499101116673862,
+      "mae": 2.241662347952368,
+      "rows": 1144050
+    }
+  },
+  "airports": {
+    "132": {
+      "name": "JFK",
+      "reference": {
+        "wape": 0.14190391630683244,
+        "mae": 31.182260163572963,
+        "rows": 4350
+      },
+      "result": {
+        "wape": 0.13940288979290863,
+        "mae": 30.632679422865728,
+        "rows": 4350
+      }
+    },
+    "138": {
+      "name": "LaGuardia",
+      "reference": {
+        "wape": 0.17356317593125442,
+        "mae": 24.838925354376872,
+        "rows": 4350
+      },
+      "result": {
+        "wape": 0.17021655014931045,
+        "mae": 24.35998396867842,
+        "rows": 4350
+      }
+    }
+  },
+  "slices": {
+    "month": {
+      "1": {
+        "wape": 0.145824,
+        "delta_points": -0.0291,
+        "error_share": 0.169353,
+        "bias_pct": -2.6014
+      },
+      "2": {
+        "wape": 0.133611,
+        "delta_points": -0.0273,
+        "error_share": 0.147734,
+        "bias_pct": 0.5061
+      },
+      "3": {
+        "wape": 0.130624,
+        "delta_points": -0.0065,
+        "error_share": 0.168426,
+        "bias_pct": -0.2891
+      },
+      "4": {
+        "wape": 0.132451,
+        "delta_points": -0.0255,
+        "error_share": 0.164611,
+        "bias_pct": -1.7087
+      },
+      "5": {
+        "wape": 0.129388,
+        "delta_points": -0.0359,
+        "error_share": 0.172463,
+        "bias_pct": -2.0833
+      },
+      "12": {
+        "wape": 0.138591,
+        "delta_points": -0.0177,
+        "error_share": 0.177412,
+        "bias_pct": -2.506
+      }
+    },
+    "hour_group": {
+      "0": {
+        "wape": 0.203196,
+        "delta_points": -0.0639,
+        "error_share": 0.08394,
+        "bias_pct": -2.5812
+      },
+      "3": {
+        "wape": 0.290629,
+        "delta_points": 0.0011,
+        "error_share": 0.040306,
+        "bias_pct": -3.9737
+      },
+      "6": {
+        "wape": 0.162085,
+        "delta_points": 0.012,
+        "error_share": 0.095685,
+        "bias_pct": -1.4815
+      },
+      "9": {
+        "wape": 0.124768,
+        "delta_points": -0.017,
+        "error_share": 0.131168,
+        "bias_pct": -1.0546
+      },
+      "12": {
+        "wape": 0.113439,
+        "delta_points": -0.0147,
+        "error_share": 0.146297,
+        "bias_pct": -1.1515
+      },
+      "15": {
+        "wape": 0.113552,
+        "delta_points": -0.0308,
+        "error_share": 0.162047,
+        "bias_pct": -1.2849
+      },
+      "18": {
+        "wape": 0.121958,
+        "delta_points": -0.0148,
+        "error_share": 0.171762,
+        "bias_pct": -0.9669
+      },
+      "21": {
+        "wape": 0.154325,
+        "delta_points": -0.0493,
+        "error_share": 0.168796,
+        "bias_pct": -2.4332
+      }
+    },
+    "volume_group": {
+      "busy": {
+        "wape": 0.117342,
+        "delta_points": -0.0252,
+        "error_share": 0.812194,
+        "bias_pct": -0.7389
+      },
+      "other": {
+        "wape": 0.382719,
+        "delta_points": 0.0,
+        "error_share": 0.187806,
+        "bias_pct": -11.8763
+      }
+    }
+  }
+}
