@@ -35,6 +35,13 @@ lệch trung bình trên mỗi khu vực–giờ.
 | 8.1 | Mô hình riêng cho 42 khu vực đông khách, chấm đủ 263 khu vực | 13,58% | 2,256 | 0,52 điểm | Lượt 7.1 |
 | 8.2 | Mô hình riêng cho khu vực đông khách ở giờ thứ hai, thêm lịch thời tiết và lân cận cho nhóm này | 14,22% | 2,361 | 0,60 điểm | Lượt 5.2 |
 | 8.3 | Cùng cấu hình cho giờ thứ ba | 14,57% | 2,419 | 0,69 điểm | Lượt 5.3 |
+| 9.1 | Thêm số chuyến đã công bố theo khoảng 15 phút, giờ thứ nhất | 13,51% | 2,244 | 0,07 điểm | Lượt 8.1 |
+| 9.2 | Cùng thay đổi cho giờ thứ hai | 14,16% | 2,351 | 0,06 điểm | Lượt 8.2 |
+| 9.3 | Cùng thay đổi cho giờ thứ ba | 14,50% | 2,408 | 0,06 điểm | Lượt 8.3 |
+| 10 | Hiệu chỉnh dự báo khu vực ít khách bằng kết quả các tháng trước | 13,56% | 2,252 | 0,02 điểm | Lượt 8.1 |
+| 11 | Tiếp tục huấn luyện mô hình 15 phút đến 1.144 cây, giờ thứ nhất | 13,47% | 2,237 | 0,05 điểm | Lượt 9.1 |
+| 12 | Mô hình riêng cho JFK và LaGuardia, thêm số chuyến trả khách đã công bố | 13,49% | 2,240 | 0,02 điểm | Lượt 9.1 |
+| 13 | Thêm số chuyến từ bốn khu vực có nhu cầu biến động tương quan | 13,41% | 2,227 | 0,06 điểm | Lượt 11 |
 
 ## Sai số còn lại và thay đổi kế tiếp
 
@@ -83,6 +90,28 @@ lệch trung bình trên mỗi khu vực–giờ.
   [Giờ thứ hai](experiments/a2/arrival-weather-busy-h2.json) ·
   [Giờ thứ ba](experiments/a2/arrival-weather-busy-h3.json)
 
+- **Lượt 9.** Tách lượt đón khách đã công bố thành các khoảng 15 phút. Giờ
+  thứ nhất cải thiện cả sáu tháng, nhưng nhóm đông khách vẫn đóng góp khoảng
+  81,3% tổng sai số. [Giờ thứ nhất](experiments/a2/busy-quarters-h1.json) ·
+  [Giờ thứ hai](experiments/a2/busy-quarters-h2.json) ·
+  [Giờ thứ ba](experiments/a2/busy-quarters-h3.json) ·
+  [Phạm vi nguồn](experiments/a2/quarter-publication-data.json)
+- **Lượt 10.** Chỉ sửa nhóm ít khách. Mức giảm chung khoảng 0,02 điểm.
+  Làm tròn đơn thuần cũng đạt 13,56%. Hiệu chỉnh theo tháng có độ lệch
+  dự báo thiếu lớn hơn trong nhóm ít khách. [Báo cáo](experiments/a2/sparse-calibration-h1.json)
+- **Lượt 11.** Lỗi validation của lượt 9.1 còn giảm sát giới hạn 400 cây.
+  Huấn luyện tiếp giảm 0,05 điểm, rõ nhất vào tháng 1 và tháng 12.
+  [Báo cáo](experiments/a2/busy-deeper-h1.json)
+- **Lượt 12.** Hai sân bay chiếm khoảng 9,5% tổng sai số tuyệt đối trước thử
+  nghiệm. Mô hình riêng giảm WAPE của JFK từ 14,19% xuống 13,94% và
+  LaGuardia từ 17,36% xuống 17,02%. WAPE toàn bộ vẫn cao hơn lượt 11.
+  [Báo cáo](experiments/a2/airports-h1.json)
+- **Lượt 13.** Chọn khu vực có biến động nhu cầu liên quan từ tập train.
+  Ở giờ phát chỉ đọc số chuyến đã công bố của các khu vực đó. So trực tiếp
+  với lượt 9.1 ở cùng 398 cây và cùng trọng số 50%, WAPE giảm từ 13,51% xuống
+  13,48%. Phối hợp với lượt 11 cho điểm cuối 13,41%, cải thiện cả sáu tháng.
+  [Báo cáo](experiments/a2/demand-links-h1.json)
+
 Thời điểm ghi nhận chuyến trong lượt 5 được ước lượng từ giờ trả khách
 và độ trễ công bố mô phỏng trên dữ liệu TLC lịch sử. Kết quả đo hiệu quả
 của tín hiệu ước lượng. Cần kiểm tra riêng bằng thời điểm ghi nhận của
@@ -92,6 +121,36 @@ crawler để đánh giá khi phục vụ.
 
 Cấu hình lượt 1 đạt WAPE **18,27%** trên 580.178 cặp khu vực–giờ từ tháng
 06 đến 08/2023, so với **18,59%** của trung bình 4 tuần. [Báo cáo](experiments/a2/weekly-median-validation.json)
+
+## Test replay với mô hình đã khóa
+
+Chọn cấu hình tốt nhất theo WAPE trên phần chọn mô hình ở từng giờ dự báo.
+Test từ **02:00 ngày 01/09/2023** đến trước **00:00 ngày 08/09/2023** theo giờ
+New York, cùng 43.658 cặp khu vực–giờ cho 263 khu vực ở mỗi mốc. Cấu hình và
+mã băm file mô hình được lưu trước khi chấm. Kiểm tra tái lập dự báo validation
+khớp toàn bộ 1.144.050 dòng ở cả ba mốc.
+
+| Dự báo | WAPE chọn cấu hình | WAPE test ground truth | MAE test | Giảm WAPE so với trung bình 4 tuần |
+|---|---:|---:|---:|---:|
+| Trung bình cùng giờ 4 tuần | 19,32% | 25,05% | 3,766 | — |
+| Giờ thứ nhất · lượt 13 | 13,41% | 14,97% | 2,250 | 10,08 điểm |
+| Giờ thứ hai · lượt 9.2 | 14,16% | 16,02% | 2,408 | 9,03 điểm |
+| Giờ thứ ba · lượt 9.3 | 14,50% | 16,55% | 2,487 | 8,51 điểm |
+
+Nhãn chính là 656.351 chuyến trong ground truth sau khi bỏ chuyến hủy.
+Đầu vào gần giờ phát lấy theo mốc công bố của từng phiên bản trong simulator.
+Chỉ dùng chuyến đã công bố và bản tin thời tiết có mốc quan sát ít nhất
+45 phút trước giờ phát. Những bản ghi có thứ tự thời gian bất hợp lệ bị
+loại khỏi đầu vào. Đây là đánh giá offline ở lớp nguồn, với một phép đối chiếu
+riêng trên đầu ra crawler.
+
+Dữ liệu crawler lưu trong Elasticsearch có 355.683 chuyến, khoảng 54,2%
+số chuyến theo ground truth. Chấm cả tuần cho WAPE lần lượt 92,69%, 91,58%,
+90,78% theo ba giờ, so với 85,04% của trung bình 4 tuần. Khoảng 01–03/09 có
+240.074 chuyến crawler và 240.042 chuyến ground truth. Riêng khoảng này,
+WAPE theo nhãn crawler là 15,04%, 15,49%, 16,04%, so với 20,33% của trung
+bình 4 tuần. Báo cáo lưu cả hai khoảng và số chuyến theo ngày. Kết quả test
+chỉ dùng để đánh giá cấu hình đã khóa. [Báo cáo test](experiments/a2/frozen-replay-test.json)
 
 ## Lượt GBT ban đầu
 
@@ -107,3 +166,10 @@ chỉnh trước khi thêm tín hiệu theo thời gian.
   NumPy. Chuyển mốc dự báo sang số giờ UTC và chạy lại cho cả ba mốc.
 - Lượt lấy thời tiết từng trạm gặp phản hồi 429. Lượt sau gộp hai trạm
   sân bay vào một yêu cầu và đã lấy được dữ liệu đến hết tháng 05/2023.
+
+- Lượt 13 gặp lỗi do mảng từ pandas ở chế độ chỉ đọc. Tạo bản sao trước
+  khi tính tương quan rồi chạy lại.
+- Khi chuẩn bị test, khóa mã vùng được đọc ở dạng số có phần thập phân.
+  Lượt đầu ráp luồng công bố còn dùng trạng thái `active` của Elasticsearch
+  cho file simulator có trạng thái `completed`. Lưu log của các lần chạy
+  lỗi, kiểm tra đầu vào có sự kiện hợp lệ rồi chấm lại với nguyên cấu hình.
