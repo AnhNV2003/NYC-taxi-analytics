@@ -164,11 +164,27 @@ class Sink:
             errors, self.errors = self.errors, []
             raise RuntimeError(f"Kafka delivery failed: {remaining} pending, {errors[:3]}")
 
-    def index(self, index: str, doc: dict) -> None:
-        try:
-            requests.post(f"{self.es_url}/{index}/_doc", json=doc, timeout=5)
-        except requests.RequestException as exc:
-            log.warning("ES %s: %s", index, exc)
+    def index(
+        self, index: str, doc: dict, doc_id: str | None = None, durable: bool = False
+    ) -> None:
+        """Ghi một document vào ES. `durable`: thử lại, vẫn lỗi thì ném ngoại lệ để caller
+        không lưu checkpoint (lượt sau phát hiện lại và ghi lại, id cố định nên không trùng)."""
+        url = f"{self.es_url}/{index}/_doc" + (f"/{doc_id}" if doc_id else "")
+        attempts = 5 if durable else 1
+        error = ""
+        for attempt in range(attempts):
+            try:
+                resp = requests.post(url, json=doc, timeout=10)
+                if resp.status_code < 300:
+                    return
+                error = f"HTTP {resp.status_code}: {resp.text[:200]}"
+            except requests.RequestException as exc:
+                error = str(exc)
+            if attempt + 1 < attempts:
+                time.sleep(min(2**attempt, 10))
+        log.warning("ES %s: %s", index, error)
+        if durable:
+            raise RuntimeError(f"không ghi được {index}: {error}")
 
 
 class HttpClient:
@@ -255,7 +271,8 @@ class Crawler:
             "gap_end": end.isoformat(),
             "reason": reason,
         }
-        self.sink.index("crawler-gaps", doc)
+        doc_id = f"{self.crawler_id}-{start:%Y%m%dT%H%M%S}"
+        self.sink.index("crawler-gaps", doc, doc_id=doc_id, durable=True)
 
     def run(self, metrics_every: float = 15.0) -> None:
         last_metrics = time.monotonic()
