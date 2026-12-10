@@ -124,6 +124,20 @@ def test_fee_not_effective_is_filled(spark):
     assert "missing_fee" not in r.dq_flags
 
 
+def test_airport_fee_recorded_from_2021_03_29(spark):
+    # TLC chỉ ghi airport_fee từ 2021-03-29: trước đó null không phải lỗi
+    before, after = datetime(2021, 3, 28, 23, 0), datetime(2021, 3, 29, 1, 0)
+    rows = run(
+        spark,
+        [
+            trip("b", pickup=before, source_period="2021-03", airport_fee=None),
+            trip("a", pickup=after, source_period="2021-03", airport_fee=None),
+        ],
+    )
+    assert rows["b"].airport_fee == 0.0 and "missing_fee" not in rows["b"].dq_flags
+    assert "missing_fee" in rows["a"].dq_flags and not rows["a"].is_valid_fare
+
+
 def test_quarantine(spark):
     rows = run(
         spark,
