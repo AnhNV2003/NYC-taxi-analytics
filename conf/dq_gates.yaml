@@ -1,0 +1,29 @@
+# DC6: ngưỡng cổng chất lượng silver theo tháng x nguồn.
+# Ngưỡng lấy từ profile 92 tháng lịch sử (2016-01 -> 2023-08, rule 1.1.0): warn ~2x, error ~5x
+# mức cao nhất đã quan sát. Vượt error thì DAG dừng, view cũ vẫn phục vụ.
+version: 1.0.0
+required_columns:
+  [pickup_datetime, pu_location_id, do_location_id, fare_amount, total_amount, trip_distance]
+null_rate: {warn: 0.001, error: 0.01}  # quan sát: 0 ở mọi tháng
+flag_rates:  # quan sát lớn nhất (tháng)
+  bad_amount: {warn: 0.01, error: 0.03}  # 0.53% (2020-04)
+  bad_distance: {warn: 0.06, error: 0.15}  # 3.2% (2020-06)
+  bad_duration: {warn: 0.04, error: 0.10}  # 2.0% (2020-04)
+  bad_passenger_count: {warn: 0.06, error: 0.15}  # 2.8% (2020-04)
+  duplicate: {warn: 0.02, error: 0.05}  # 0.79% (2020-10)
+  fare_residual_outlier: {warn: 0.03, error: 0.10}  # 1.1% (2023-08)
+  implausible_speed: {warn: 0.005, error: 0.02}  # 0.22% (2020-09)
+  inconsistent_total: {warn: 0.03, error: 0.10}  # 1.3% (2020-04)
+  missing_fee: {warn: 0.01, error: 0.05}  # 0 sau khi sửa ngày airport_fee (rule 1.1.0)
+  missing_meter_data: {warn: 0.30, error: 0.40}  # 17% (2020-05); EDA: 24-27% năm 2025-26
+  negative_amount: {warn: 0.005, error: 0.02}  # 0.15% (2023-08)
+  out_of_period: {warn: 0.005, error: 0.02}  # 0.06% (2020-04)
+  unknown_zone: {warn: 0.05, error: 0.10}  # 2.4% (2019-01)
+histograms:
+  trip_distance: [0.5, 1, 2, 3, 5, 10, 20]
+  fare_amount: [5, 10, 15, 20, 30, 50, 80]
+  trip_duration_min: [5, 10, 15, 20, 30, 45, 60]
+psi:
+  baseline_months: 3  # so với gộp 3 tháng trước cùng nguồn
+  limit: {warn: 0.1, error: 0.25}  # p90 = 0.012; cao nhất 0.176 (2020-04, COVID)
+psi_exempt: []  # [{period: YYYY-MM, reason: ...}] để hạ error -> warn cho biến động đã biết

@@ -155,6 +155,21 @@ Quy ước document ES (speed layer dùng giống hệt): `zone_id`, `borough`, 
 `window_end` ISO-8601 kèm offset New York, `grain` (`1h`/`1d`), `layer`, `run_id`, `batch_cutoff`, chỉ
 số `pickups`, `dropoffs`, `revenue`, `avg_fare`, `avg_distance`, `avg_duration_min`.
 
+### Cổng chất lượng DC6 và báo cáo DQ (B2)
+
+Task `dc6_dq_gates` của DAG `lambda_recompute` chạy sau B1
+(`python -m taxi.jobs.dc6_gates --run-id <id>`; `--profile-only` chỉ cập nhật profile). Mỗi tháng x
+nguồn của silver được profile một lần: số dòng, tỉ lệ từng cờ, tỉ lệ null cột bắt buộc, histogram
+`trip_distance`, `fare_amount`, `trip_duration_min`. Profile cache ở `silver/_dq/`; tháng lịch sử
+chỉ tính lại khi manifest B1 đổi. Ngưỡng nằm trong `conf/dq_gates.yaml`, lấy từ profile 92 tháng
+lịch sử: warn khoảng 2x, error khoảng 5x mức cao nhất đã quan sát. PSI so với gộp 3 tháng trước cùng
+nguồn (warn 0.1, error 0.25). Kết quả ghi vào `gold/dq_report` và ES `dq-checks` (một doc
+`kind=summary` + mỗi vi phạm một doc). Có lỗi mức error thì DAG dừng trước B3, view cũ vẫn phục vụ.
+
+Lần chạy đầu bắt được lỗi rulebook: 84-93% chuyến quý 1/2021 bị gắn `missing_fee` vì TLC chỉ ghi
+`airport_fee` từ 2021-03-29. Rule 1.1.0 dời ngày hiệu lực. Sau khi B1 tính lại 92 tháng: 2,107
+kiểm tra, 0 error, 1 warn (PSI `trip_duration_min` 2020-04 = 0.176, COVID).
+
 ## 8. Kiểm tra code
 
 ```bash
