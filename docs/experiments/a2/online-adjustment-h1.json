@@ -1,0 +1,149 @@
+{
+  "change": "28-day rolling median signed residuals, oldest at least 72h, by area, time and weekday flag",
+  "horizon": 1,
+  "reference": "rounded-dense-h1",
+  "comparison_global": {
+    "wape": 0.13223530570508377,
+    "mae": 2.1959010700565513,
+    "rows": 1144050
+  },
+  "score": {
+    "wape": 0.13201000999390422,
+    "mae": 2.1921598067787875,
+    "rows": 1144050
+  },
+  "weight": 0.25,
+  "candidates": {
+    "0.0": {
+      "wape": 0.13223530570508377,
+      "mae": 2.1959010700565513,
+      "rows": 1144050
+    },
+    "0.125": {
+      "wape": 0.1320651157114529,
+      "mae": 2.193074892984292,
+      "rows": 1144050
+    },
+    "0.25": {
+      "wape": 0.13201000999390422,
+      "mae": 2.1921598067787875,
+      "rows": 1144050
+    },
+    "0.5": {
+      "wape": 0.13225304302203272,
+      "mae": 2.19619561615421,
+      "rows": 1144050
+    },
+    "1.0": {
+      "wape": 0.1340362283904485,
+      "mae": 2.2258072137357687,
+      "rows": 1144050
+    }
+  },
+  "candidate_fit": "weights compared on model selection data only",
+  "affected_rows": 169554,
+  "slices": {
+    "month": {
+      "1": {
+        "wape": 0.142747,
+        "delta_points": -0.0102,
+        "error_share": 0.169423,
+        "bias_pct": -2.8008
+      },
+      "2": {
+        "wape": 0.131602,
+        "delta_points": -0.0572,
+        "error_share": 0.148711,
+        "bias_pct": 0.8731
+      },
+      "3": {
+        "wape": 0.12753,
+        "delta_points": -0.048,
+        "error_share": 0.168049,
+        "bias_pct": -0.1122
+      },
+      "4": {
+        "wape": 0.129966,
+        "delta_points": 0.0115,
+        "error_share": 0.165073,
+        "bias_pct": -1.9192
+      },
+      "5": {
+        "wape": 0.12628,
+        "delta_points": -0.0375,
+        "error_share": 0.172019,
+        "bias_pct": -1.9761
+      },
+      "12": {
+        "wape": 0.135085,
+        "delta_points": 0.0044,
+        "error_share": 0.176725,
+        "bias_pct": -2.4313
+      }
+    },
+    "hour_group": {
+      "0": {
+        "wape": 0.195885,
+        "delta_points": -0.0956,
+        "error_share": 0.082698,
+        "bias_pct": -2.1851
+      },
+      "3": {
+        "wape": 0.287176,
+        "delta_points": -0.0377,
+        "error_share": 0.040703,
+        "bias_pct": -4.7124
+      },
+      "6": {
+        "wape": 0.159291,
+        "delta_points": 0.006,
+        "error_share": 0.096102,
+        "bias_pct": -1.9592
+      },
+      "9": {
+        "wape": 0.122548,
+        "delta_points": -0.0138,
+        "error_share": 0.131665,
+        "bias_pct": -1.1842
+      },
+      "12": {
+        "wape": 0.111516,
+        "delta_points": -0.0191,
+        "error_share": 0.146978,
+        "bias_pct": -1.1902
+      },
+      "15": {
+        "wape": 0.1111,
+        "delta_points": -0.0129,
+        "error_share": 0.162032,
+        "bias_pct": -1.1717
+      },
+      "18": {
+        "wape": 0.119027,
+        "delta_points": -0.015,
+        "error_share": 0.171319,
+        "bias_pct": -0.9308
+      },
+      "21": {
+        "wape": 0.150744,
+        "delta_points": -0.0432,
+        "error_share": 0.168503,
+        "bias_pct": -1.9087
+      }
+    },
+    "volume_group": {
+      "busy": {
+        "wape": 0.114498,
+        "delta_points": -0.0241,
+        "error_share": 0.809923,
+        "bias_pct": -0.6372
+      },
+      "other": {
+        "wape": 0.379018,
+        "delta_points": 0.0,
+        "error_share": 0.190077,
+        "bias_pct": -12.5395
+      }
+    }
+  }
+}

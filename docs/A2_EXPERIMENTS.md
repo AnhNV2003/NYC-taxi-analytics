@@ -43,6 +43,19 @@ lệch trung bình trên mỗi khu vực–giờ.
 | 12 | Mô hình riêng cho JFK và LaGuardia, thêm số chuyến trả khách đã công bố | 13,49% | 2,240 | 0,02 điểm | Lượt 9.1 |
 | 13 | Thêm số chuyến từ bốn khu vực có nhu cầu biến động tương quan | 13,41% | 2,227 | 0,06 điểm | Lượt 11 |
 
+| 14.1 | Học phần chênh đã chuẩn hóa so với mức mùa vụ, giờ thứ nhất | 13,40% | 2,225 | 0,072 điểm | Lượt 11 |
+| 14.2 | Cùng cách học phần chênh, giờ thứ hai | 14,09% | 2,339 | 0,069 điểm | Lượt 9.2 |
+| 14.3 | Cùng cách học phần chênh, giờ thứ ba | 14,42% | 2,395 | 0,080 điểm | Lượt 9.3 |
+| 15 | Phối hợp dự báo phần chênh với cấu hình tương quan khu vực | 13,36% | 2,218 | 0,049 điểm | Lượt 13 |
+| 16.1 | Làm tròn ở khu vực ít khách trên cấu hình lượt 15 | 13,33% | 2,214 | 0,025 điểm | Lượt 15 |
+| 17.1 | Phối hợp mạng nơ-ron nhỏ với mô hình cây | 13,25% | 2,200 | 0,111 điểm | Lượt 15 |
+| 17.2 | Phối hợp mạng nơ-ron nhỏ, giờ thứ hai | 13,97% | 2,320 | 0,116 điểm | Lượt 14.2 |
+| 17.3 | Phối hợp mạng nơ-ron nhỏ, giờ thứ ba | 14,30% | 2,375 | 0,122 điểm | Lượt 14.3 |
+| 18 | Làm tròn nhóm ít khách sau khi phối hợp mạng nơ-ron | 13,22% | 2,196 | 0,025 điểm | Lượt 17.1 |
+| 19.1 | Thêm xu thế và nhịp nhu cầu quanh cùng giờ các tuần trước | 13,19% | 2,190 | 0,033 điểm | Lượt 18 |
+| 19.2 | Hiệu chỉnh theo sai lệch 28 ngày đã chốt ít nhất 72 giờ | 13,20% | 2,192 | 0,023 điểm | Lượt 18 |
+| 20 | Kết hợp nhịp nhu cầu với hiệu chỉnh sai lệch đã chốt | 13,17% | 2,187 | 0,018 điểm | Lượt 19.1 |
+
 ## Sai số còn lại và thay đổi kế tiếp
 
 - **Lượt 1.** Khu vực có trung bình ít nhất 30 chuyến/giờ đóng góp 84,3% tổng
@@ -111,6 +124,49 @@ lệch trung bình trên mỗi khu vực–giờ.
   với lượt 9.1 ở cùng 398 cây và cùng trọng số 50%, WAPE giảm từ 13,51% xuống
   13,48%. Phối hợp với lượt 11 cho điểm cuối 13,41%, cải thiện cả sáu tháng.
   [Báo cáo](experiments/a2/demand-links-h1.json)
+
+- **Lượt 14.** Cho mô hình dự báo độ lệch tương đối so với mức cùng giờ
+  các tuần trước. Trọng số lúc train quy sai số về số chuyến. Ở giờ đầu,
+  riêng mô hình phần chênh đạt 13,72%. Phối hợp 25% giảm WAPE xuống 13,40%.
+  Giờ thứ hai cải thiện 0,069 điểm. Tháng 2 tăng khoảng 0,025 điểm.
+  [Giờ thứ nhất](experiments/a2/busy-residual-h1.json) ·
+  [Giờ thứ hai](experiments/a2/busy-residual-h2.json) ·
+  [Giờ thứ ba](experiments/a2/busy-residual-h3.json)
+- **Lượt 15.** Phối hợp cùng mô hình phần chênh với cấu hình tốt nhất của
+  lượt 13 giúp giảm 0,049 điểm. Mức giảm rõ nhất ở 00–02 giờ. Tháng 1 và
+  12–14 giờ tăng nhẹ. [Báo cáo](experiments/a2/residual-vs-champion-h1.json)
+- **Lượt 14.3.** Giảm 0,080 điểm ở giờ thứ ba. Giảm mạnh nhất vào tháng
+  12 và vẫn có tăng nhẹ ở tháng 2. [Điểm theo tháng](experiments/a2/busy-residual-h3.json)
+- **Lượt 16.1.** Làm tròn đầu ra ở khu vực dưới 30 chuyến/giờ theo trung
+  bình trên train. WAPE chung giảm 0,025 điểm nhưng nhóm ít khách dự báo
+  thiếu nhiều hơn về tổng lượng chuyến. [Báo cáo](experiments/a2/rounded-low-demand-h1.json)
+- **Lượt 17.1.** Mạng nơ-ron học phần chênh so với nhu cầu cùng giờ, dùng
+  cùng tín hiệu đã có trước lúc phát. Chọn vòng 20, phối hợp 25% vào mô
+  hình cây. Cả sáu tháng giảm sai số, riêng tháng 1 giảm 0,158 điểm và
+  12–14 giờ giảm 0,110 điểm. Mạng nơ-ron đứng riêng đạt 13,59%. Nhóm
+  đông khách vẫn tạo khoảng 81% sai số. Chạy PyTorch trên CPU trong thư
+  mục thử nghiệm. [Báo cáo](experiments/a2/dense-busy-h1.json) ·
+  [PyTorch](https://pytorch.org/get-started/locally/)
+- **Lượt 17.2–17.3.** Huấn luyện riêng theo mốc giờ phát. Phối hợp mạng
+  nơ-ron giảm 0,116 điểm ở giờ thứ hai và 0,122 điểm ở giờ thứ ba.
+  [Giờ thứ hai](experiments/a2/dense-busy-h2.json) ·
+  [Giờ thứ ba](experiments/a2/dense-busy-h3.json)
+- **Lượt 18.** Áp dụng cùng quy tắc làm tròn cho cấu hình phối hợp với
+  mạng nơ-ron. MAE giảm từ 2,200 xuống 2,196 chuyến trên mỗi cặp
+  khu vực–giờ. [Báo cáo](experiments/a2/rounded-dense-h1.json)
+
+- **Lượt 19.1.** Bổ sung chênh lệch giữa các tuần, hình dạng nhu cầu
+  quanh giờ đích và thống kê bảy ngày trước. Phối hợp 25% cải thiện
+  cả sáu tháng, rõ nhất ở tháng 2. [Báo cáo](experiments/a2/weekly-shape-h1.json)
+- **Lượt 19.2.** Kiểm tra sai lệch dai dẳng theo khu vực, khung giờ và
+  ngày thường hay cuối tuần. Lấy trung vị sai lệch trong 28 ngày và chỉ
+  dùng số chuyến của các giờ đã qua ít nhất 72 giờ khi phát dự báo. Tháng
+  4 và 12 tăng nhẹ dù WAPE chung giảm. [Báo cáo](experiments/a2/online-adjustment-h1.json)
+- **Lượt 20.** Tính lại phần hiệu chỉnh trên cấu hình lượt 19.1. Giờ đầu
+  đạt 13,17% trên tập chọn mô hình. JFK và LaGuardia vẫn chiếm khoảng
+  9,4% tổng sai số. Sai lệch tổng của JFK gần 0 dù WAPE còn 13,70%,
+  nên nâng hoặc hạ đồng loạt dự báo ở vùng này khó giải quyết phần biến
+  động theo giờ. [Báo cáo và 10 vùng có sai số lớn nhất](experiments/a2/weekly-shape-adjusted-h1.json)
 
 Thời điểm ghi nhận chuyến trong lượt 5 được ước lượng từ giờ trả khách
 và độ trễ công bố mô phỏng trên dữ liệu TLC lịch sử. Kết quả đo hiệu quả
