@@ -16,14 +16,98 @@ API_KEY = os.environ.get("SIM_API_KEY", "dev-key")
 
 
 class CurbCrawler(Crawler):
-    """C1: poll REST theo cursor; 410 thì đổi API version; ghi nhận khoảng mất khi quá hạn lưu."""
+    """C1 + C6: poll REST theo cursor; 410 thì đổi API version.
+
+    Khi cursor tụt quá `catchup_after` (crawler vừa dừng lâu), phần tồn đọng tách thành job kéo bù
+    lưu trong checkpoint; luồng chính nhảy về giờ ảo hiện tại nên dữ liệu mới không bị chặn. Mỗi
+    lượt poll kéo bù tối đa `catchup_pages` trang, job cũ nhất (sắp hết hạn lưu) làm trước.
+    """
 
     source = "curb"
     retention = timedelta(hours=72)
+    catchup_after = timedelta(minutes=30)
+    catchup_pages = 40
+
+    def fetch(self, params: dict) -> tuple[requests.Response, dict]:
+        """Một trang curb; gặp 410 thì đổi API version và gọi lại."""
+        while True:
+            version = self.state.get("api_version", "v2")
+            url = f"{SIM_URL}/curb/{version}/trips"
+            resp = self.http.get(url, params=params, headers={"X-API-Key": API_KEY})
+            if resp.status_code == 410:
+                self.state["api_version"] = resp.json()["detail"]["use"].split("/")[2]
+                continue
+            resp.raise_for_status()
+            return resp, resp.json()
+
+    def split_backlog(self, now: datetime) -> None:
+        """Tách phần tồn đọng thành job kéo bù, luồng chính bắt đầu lại từ `now`."""
+        cursor = self.state.get("cursor")
+        if cursor:
+            position = decode_cursor(cursor)[0].to_pydatetime()
+        elif self.state.get("from"):
+            position = datetime.fromisoformat(self.state["from"])
+        else:
+            # lần đầu chạy: phần còn lưu ở nguồn là tồn đọng
+            position = now - self.retention
+        if now - position <= self.catchup_after:
+            return
+        job = {"start": position.isoformat(), "end": now.isoformat(), "cursor": cursor}
+        self.state.setdefault("catchup", []).append(job)
+        self.state["cursor"] = None
+        self.state["from"] = now.isoformat()
+        self.metrics.inc("catchup_jobs_started")
+
+    def catch_up(self, now: datetime) -> None:
+        jobs = sorted(self.state.get("catchup", []), key=lambda j: j["start"])
+        lower = now - self.retention
+        budget = self.catchup_pages
+        while jobs and budget and not self.stop.is_set():
+            job = jobs[0]
+            position = (
+                decode_cursor(job["cursor"])[0].to_pydatetime()
+                if job["cursor"]
+                else datetime.fromisoformat(job["start"])
+            )
+            end = datetime.fromisoformat(job["end"])
+            if position < lower:
+                # đã quá hạn lưu: báo mất có chủ đích, giữ phần còn lấy được
+                self.gap(position, min(end, lower), "catch-up outside retention")
+                job["start"], job["cursor"] = lower.isoformat(), None
+                if end <= lower:
+                    jobs.pop(0)
+                    continue
+            params = {"from": job["start"], "to": job["end"], "limit": 500}
+            if job["cursor"]:
+                params["cursor"] = job["cursor"]
+            resp, body = self.fetch(params)
+            budget -= 1
+            if body["data"]:
+                env = envelope(
+                    self.source,
+                    self.crawler_id,
+                    resp,
+                    resp.url,
+                    resp.text,
+                    "application/json",
+                    {"backfill": True},
+                )
+                self.sink.send(self.topic, body["next_cursor"], env)
+                self.metrics.inc("catchup_records", len(body["data"]))
+                job["cursor"] = body["next_cursor"]
+            if not body["has_more"]:
+                jobs.pop(0)
+                self.metrics.inc("catchup_jobs_done")
+        self.state["catchup"] = jobs
+        backlog = sum(
+            (datetime.fromisoformat(j["end"]) - datetime.fromisoformat(j["start"])).total_seconds()
+            for j in jobs
+        )
+        self.metrics.set("catchup_jobs", len(jobs))
+        self.metrics.set("catchup_backlog_seconds", backlog)
 
     def recover(self, start: datetime, end: datetime, *, corrections: bool = False) -> int:
         """Kéo bù một khoảng khép kín, độc lập với cursor của luồng chính."""
-        version = self.state.get("api_version", "v2")
         lower = virtual_now(self.http) - self.retention
         if start < lower:
             self.gap(start, min(end, lower), "backfill outside retention")
@@ -33,13 +117,7 @@ class CurbCrawler(Crawler):
             params["updated_since"] = start.isoformat()
         count = 0
         while start <= end and not self.stop.is_set():
-            url = f"{SIM_URL}/curb/{version}/trips"
-            resp = self.http.get(url, params=params, headers={"X-API-Key": API_KEY})
-            if resp.status_code == 410:
-                version = resp.json()["detail"]["use"].split("/")[2]
-                continue
-            resp.raise_for_status()
-            body = resp.json()
+            resp, body = self.fetch(params)
             if body["data"]:
                 env = envelope(
                     self.source,
@@ -59,24 +137,18 @@ class CurbCrawler(Crawler):
         return count
 
     def poll(self) -> float:
-        version = self.state.get("api_version", "v2")
         now = virtual_now(self.http)
         last_seen = self.state.get("last_crawl_virtual")
-        if last_seen and now - datetime.fromisoformat(last_seen) > self.retention:
-            self.gap(datetime.fromisoformat(last_seen), now - self.retention, "retention exceeded")
+        # khoảng quá hạn lưu được báo trong catch_up, theo đúng vị trí cursor
+        self.split_backlog(now)
         pages = 0
         while not self.stop.is_set():
             params = {"limit": 500}
+            if self.state.get("from"):
+                params["from"] = self.state["from"]
             if self.state.get("cursor"):
                 params["cursor"] = self.state["cursor"]
-            url = f"{SIM_URL}/curb/{version}/trips"
-            resp = self.http.get(url, params=params, headers={"X-API-Key": API_KEY})
-            if resp.status_code == 410:
-                version = resp.json()["detail"]["use"].split("/")[2]
-                self.state["api_version"] = version
-                continue
-            resp.raise_for_status()
-            body = resp.json()
+            resp, body = self.fetch(params)
             if body["data"]:
                 env = envelope(
                     self.source, self.crawler_id, resp, resp.url, resp.text, "application/json"
@@ -89,7 +161,8 @@ class CurbCrawler(Crawler):
                 if updated:
                     lag = now - datetime.fromisoformat(updated).replace(tzinfo=None)
                     self.metrics.set("crawl_lag_seconds", max(lag.total_seconds(), 0))
-            self.state["cursor"] = body["next_cursor"]
+            if body["next_cursor"]:
+                self.state["cursor"] = body["next_cursor"]
             pages += 1
             if not body["has_more"]:
                 break
@@ -99,6 +172,7 @@ class CurbCrawler(Crawler):
             # Các bản sửa mới có thể đến sau lượt poll chính.
             corrections = self.recover(datetime.fromisoformat(last_seen), now, corrections=True)
             self.metrics.inc("corrections", corrections)
+        self.catch_up(now)
         self.state["last_crawl_virtual"] = now.isoformat()
         self.metrics.set("virtual_now", now.isoformat())
         self.commit()
@@ -236,7 +310,10 @@ class PortalScraper(Crawler):
         latest = now.replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
         done = self.state.get("last_hour")
         start = datetime.fromisoformat(done) + timedelta(hours=1) if done else latest
-        start = max(start, latest - timedelta(hours=71))
+        oldest = latest - timedelta(hours=71)
+        if start < oldest:
+            self.gap(start, oldest, "portal pages expired")
+            start = oldest
         hour = start
         while hour <= latest and not self.stop.is_set():
             page, pages = 1, 1
