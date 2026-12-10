@@ -62,6 +62,18 @@ lệch trung bình trên mỗi khu vực–giờ.
 | 23.1 | Thêm hình dạng nhu cầu theo tuần, giờ thứ hai | 13,90% | 2,308 | 0,045 điểm | Lượt 21.1 |
 | 23.2 | Thêm hình dạng nhu cầu theo tuần, giờ thứ ba | 14,22% | 2,362 | 0,051 điểm | Lượt 21.2 |
 
+| 24 | Thêm sáu tháng train, giảm trọng số dữ liệu cũ | 13,11% | 2,176 | 0,023 điểm | Lượt 22 |
+| 25.1 | Học sai số tuyệt đối riêng cho 40 vùng có 1 đến dưới 30 chuyến/giờ | 13,06% | 2,169 | 0,044 điểm | Lượt 24 |
+| 25.2 | Dùng mô hình đếm Poisson và xấp xỉ trung vị cho nhóm 40 vùng | 13,03% | 2,163 | 0,079 điểm | Lượt 24 |
+| 26 | Thêm lịch nghỉ học NYC đã công bố trước giờ phát | 13,11% | 2,176 | 0,000 điểm | Lượt 24 |
+| 27 | Tách xác suất có chuyến và số chuyến ở 181 vùng rất ít khách | 13,02% | 2,162 | 0,009 điểm | Lượt 25.2 |
+| 28.1 | Mô hình đếm riêng cho nhóm 40 vùng ở giờ thứ hai | 13,81% | 2,294 | 0,086 điểm | Lượt 23.1 |
+| 28.2 | Mô hình đếm riêng cho nhóm 40 vùng ở giờ thứ ba | 14,12% | 2,345 | 0,101 điểm | Lượt 23.2 |
+| 29 | Thêm luồng trả khách theo nhóm nơi đón trước giờ phát | 12,99% | 2,156 | 0,033 điểm | Lượt 27 |
+| 30.1 | Dự báo riêng tổng chuyến sân bay và nhóm đông khách khác, giờ thứ nhất | 13,02% | 2,162 | 0,000 điểm | Lượt 27 |
+| 30.2 | Dự báo riêng tổng chuyến theo nhóm, giờ thứ hai | 13,81% | 2,294 | 0,000 điểm | Lượt 28.1 |
+| 30.3 | Dự báo riêng tổng chuyến theo nhóm, giờ thứ ba | 14,12% | 2,345 | 0,000 điểm | Lượt 28.2 |
+
 ## Sai số còn lại và thay đổi kế tiếp
 
 - **Lượt 1.** Khu vực có trung bình ít nhất 30 chuyến/giờ đóng góp 84,3% tổng
@@ -184,6 +196,31 @@ lệch trung bình trên mỗi khu vực–giờ.
   [Báo cáo](experiments/a2/weekly-shape-h2.json)
 - **Lượt 23.2.** Dùng dự báo của lượt 21.2 để đối chiếu trên đúng các cặp khu vực–giờ. Tháng 12 tăng sai số nhiều nhất.
   [Báo cáo](experiments/a2/weekly-shape-h3.json)
+
+- **Lượt 24.** Mở rộng train đến 01/06/2021 với trọng số giảm một nửa sau 365 ngày. WAPE giảm ở cả sáu tháng, rõ nhất vào tháng 1 và 2.
+  [Báo cáo](experiments/a2/extended-train-h1.json)
+- **Lượt 25.1.** WAPE của nhóm 40 vùng giảm từ 30,27% xuống 29,52%.
+  [Báo cáo](experiments/a2/medium-regression_l1-h1.json)
+- **Lượt 25.2.** WAPE của nhóm 40 vùng giảm từ 30,27% xuống 28,92%. Các vùng khác dùng nguyên dự báo của lượt 24.
+  [Báo cáo](experiments/a2/medium-poisson-h1.json)
+- **Lượt 26.** Ở cùng 800 cây, lịch nghỉ giảm WAPE trên các ngày nghỉ từ 13,02% xuống 13,00% khi chỉ dùng mô hình cây. Thử phối hợp vào cấu hình lượt 24 cho kết quả tốt nhất ở trọng số 0%.
+  [Báo cáo](experiments/a2/school-calendar-h1.json) · [Lịch 2021–22](https://pwsblobprd.schools.nyc/prd-pws/docs/default-source/default-document-library/doe-calendar-sy-21-22.pdf) · [Lịch 2022–23](https://pwsblobprd.schools.nyc/prd-pws/docs/default-source/default-document-library/parent-facing-calendar-2022-23.pdf)
+- **Lượt 27.** Khoảng 85,6% cặp khu vực–giờ trong nhóm có 0 chuyến. Sai lệch tuyệt đối trung bình giảm từ 0,180 xuống 0,178 chuyến trong nhóm.
+  [Báo cáo](experiments/a2/sparse-hurdle-h1.json)
+- **Lượt 28.1.** So sánh trên cùng 263 vùng và chỉ điều chỉnh dự báo của nhóm lưu lượng trung bình. Trọng số được chọn là 100%. Cả sáu tháng giảm sai số.
+  [Báo cáo](experiments/a2/medium-poisson-h2.json)
+- **Lượt 28.2.** So sánh trên cùng 263 vùng và chỉ điều chỉnh dự báo của nhóm lưu lượng trung bình. Trọng số được chọn là 100%. Cả sáu tháng giảm sai số.
+  [Báo cáo](experiments/a2/medium-poisson-h3.json)
+- **Lượt 29.** Tách chuyến đến từ cùng vùng, sân bay, Manhattan và các nơi còn lại. Mốc công bố dựa vào giờ trả khách và mô phỏng độ trễ nguồn. Trọng số được chọn là 25%. Cả sáu tháng giảm sai số.
+  [Báo cáo](experiments/a2/directional-h1.json) · [Phạm vi nguồn](experiments/a2/directional-inflow-data.json)
+- **Lượt 30.1.** Dùng tổng dự báo độc lập để hiệu chỉnh các dự báo từng khu vực. Chọn trọng số 0% cho hai sân bay và 0% cho nhóm đông khách còn lại.
+  [Báo cáo](experiments/a2/group-totals-h1.json)
+- **Lượt 30.2.** Dùng tổng dự báo độc lập để hiệu chỉnh các dự báo từng khu vực. Chọn trọng số 0% cho hai sân bay và 0% cho nhóm đông khách còn lại.
+  [Báo cáo](experiments/a2/group-totals-h2.json)
+- **Lượt 30.3.** Dùng tổng dự báo độc lập để hiệu chỉnh các dự báo từng khu vực. Chọn trọng số 0% cho hai sân bay và 0% cho nhóm đông khách còn lại.
+  [Báo cáo](experiments/a2/group-totals-h3.json)
+
+Ở cấu hình lượt 27, 42 vùng đông khách đóng góp 81,4% sai số tuyệt đối. Ngay cả giả định xóa toàn bộ sai số của 221 vùng còn lại, WAPE chung vẫn là 10,60%. Khi giả định biết chính xác tổng lượng chuyến từng giờ của hai sân bay và nhóm đông khách còn lại, việc chỉnh tỷ lệ làm WAPE xuống 11,78%. Đây là phép chẩn đoán dùng nhãn của tập chọn mô hình. Các lượt dự báo học tổng từ dữ liệu train và chỉ đọc các tín hiệu có trước giờ phát. [Báo cáo chẩn đoán](experiments/a2/aggregate-error-diagnostic.json)
 
 Thời điểm ghi nhận chuyến trong lượt 5 được ước lượng từ giờ trả khách
 và độ trễ công bố mô phỏng trên dữ liệu TLC lịch sử. Kết quả đo hiệu quả
