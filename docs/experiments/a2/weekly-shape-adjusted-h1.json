@@ -1,0 +1,221 @@
+{
+  "change": "28-day rolling median signed residuals, oldest at least 72h, by area, time and weekday flag",
+  "horizon": 1,
+  "reference": "weekly-shape-h1",
+  "comparison_global": {
+    "wape": 0.13190257222770488,
+    "mae": 2.1903756939467134,
+    "rows": 1144050
+  },
+  "score": {
+    "wape": 0.13172667459696658,
+    "mae": 2.187454735784299,
+    "rows": 1144050
+  },
+  "weight": 0.25,
+  "candidates": {
+    "0.0": {
+      "wape": 0.13190257222770488,
+      "mae": 2.1903756939467134,
+      "rows": 1144050
+    },
+    "0.125": {
+      "wape": 0.13175942564178708,
+      "mae": 2.1879986000267824,
+      "rows": 1144050
+    },
+    "0.25": {
+      "wape": 0.13172667459696658,
+      "mae": 2.187454735784299,
+      "rows": 1144050
+    },
+    "0.5": {
+      "wape": 0.131986435925105,
+      "mae": 2.191768335510008,
+      "rows": 1144050
+    },
+    "1.0": {
+      "wape": 0.13377750295631574,
+      "mae": 2.2215108160783235,
+      "rows": 1144050
+    }
+  },
+  "candidate_fit": "weights compared on model selection data only",
+  "affected_rows": 169554,
+  "slices": {
+    "month": {
+      "1": {
+        "wape": 0.142409,
+        "delta_points": 0.0015,
+        "error_share": 0.169385,
+        "bias_pct": -2.5177
+      },
+      "2": {
+        "wape": 0.130773,
+        "delta_points": -0.0565,
+        "error_share": 0.148092,
+        "bias_pct": 0.6333
+      },
+      "3": {
+        "wape": 0.127273,
+        "delta_points": -0.0347,
+        "error_share": 0.168072,
+        "bias_pct": -0.2913
+      },
+      "4": {
+        "wape": 0.129783,
+        "delta_points": 0.0132,
+        "error_share": 0.165195,
+        "bias_pct": -1.9272
+      },
+      "5": {
+        "wape": 0.126176,
+        "delta_points": -0.0353,
+        "error_share": 0.172247,
+        "bias_pct": -1.9389
+      },
+      "12": {
+        "wape": 0.135013,
+        "delta_points": 0.0044,
+        "error_share": 0.177009,
+        "bias_pct": -2.5339
+      }
+    },
+    "hour_group": {
+      "0": {
+        "wape": 0.195515,
+        "delta_points": -0.0912,
+        "error_share": 0.08272,
+        "bias_pct": -2.3031
+      },
+      "3": {
+        "wape": 0.285785,
+        "delta_points": -0.0399,
+        "error_share": 0.040593,
+        "bias_pct": -4.797
+      },
+      "6": {
+        "wape": 0.15896,
+        "delta_points": 0.0082,
+        "error_share": 0.096108,
+        "bias_pct": -1.9816
+      },
+      "9": {
+        "wape": 0.122064,
+        "delta_points": -0.0075,
+        "error_share": 0.131427,
+        "bias_pct": -1.2033
+      },
+      "12": {
+        "wape": 0.111271,
+        "delta_points": -0.0124,
+        "error_share": 0.14697,
+        "bias_pct": -1.2218
+      },
+      "15": {
+        "wape": 0.110856,
+        "delta_points": -0.0105,
+        "error_share": 0.162024,
+        "bias_pct": -1.2066
+      },
+      "18": {
+        "wape": 0.118857,
+        "delta_points": -0.0088,
+        "error_share": 0.171442,
+        "bias_pct": -0.9221
+      },
+      "21": {
+        "wape": 0.150612,
+        "delta_points": -0.0372,
+        "error_share": 0.168717,
+        "bias_pct": -1.9883
+      }
+    },
+    "volume_group": {
+      "busy": {
+        "wape": 0.114195,
+        "delta_points": -0.0188,
+        "error_share": 0.809514,
+        "bias_pct": -0.6746
+      },
+      "other": {
+        "wape": 0.379018,
+        "delta_points": 0.0,
+        "error_share": 0.190486,
+        "bias_pct": -12.5395
+      }
+    }
+  },
+  "highest_error_areas": [
+    {
+      "zone": 132,
+      "area": "JFK Airport",
+      "wape": 0.13697082495423277,
+      "absolute_error_share": 0.05231743665519491,
+      "net_bias": 0.0003096608173169993
+    },
+    {
+      "zone": 138,
+      "area": "LaGuardia Airport",
+      "wape": 0.16745791592254916,
+      "absolute_error_share": 0.04165681602836305,
+      "net_bias": -0.017080364649431266
+    },
+    {
+      "zone": 186,
+      "area": "Penn Station/Madison Sq West",
+      "wape": 0.13289424261664032,
+      "absolute_error_share": 0.03440705435486878,
+      "net_bias": -0.013883522880580784
+    },
+    {
+      "zone": 161,
+      "area": "Midtown Center",
+      "wape": 0.09496882779575583,
+      "absolute_error_share": 0.032375067594573564,
+      "net_bias": -0.010675870122033141
+    },
+    {
+      "zone": 142,
+      "area": "Lincoln Square East",
+      "wape": 0.12190511246133928,
+      "absolute_error_share": 0.03180040276801869,
+      "net_bias": -0.014095759632070192
+    },
+    {
+      "zone": 237,
+      "area": "Upper East Side South",
+      "wape": 0.08066451025328586,
+      "absolute_error_share": 0.029510186172068343,
+      "net_bias": -5.445592004193618e-05
+    },
+    {
+      "zone": 230,
+      "area": "Times Sq/Theatre District",
+      "wape": 0.11539085089569273,
+      "absolute_error_share": 0.02871886537185113,
+      "net_bias": -0.006024502621696223
+    },
+    {
+      "zone": 236,
+      "area": "Upper East Side North",
+      "wape": 0.08379638367067514,
+      "absolute_error_share": 0.02789982011372547,
+      "net_bias": -0.002932498047519565
+    },
+    {
+      "zone": 162,
+      "area": "Midtown East",
+      "wape": 0.09503195252529219,
+      "absolute_error_share": 0.025468546786710636,
+      "net_bias": -0.0028408306846737243
+    },
+    {
+      "zone": 163,
+      "area": "Midtown North",
+      "wape": 0.10252235485956186,
+      "absolute_error_share": 0.022606591018473517,
+      "net_bias": -0.0013347903119056651
+    }
+  ]
+}
