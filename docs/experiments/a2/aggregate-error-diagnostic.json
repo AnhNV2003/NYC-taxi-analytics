@@ -1,0 +1,28 @@
+{
+  "reference": "sparse-hurdle-h1",
+  "score": {
+    "wape": 0.13018123696100442,
+    "mae": 2.161791179894894,
+    "rows": 1144050
+  },
+  "purpose": "Diagnostics with actual future values, not a predictive experiment",
+  "busy_share_of_error": 0.814025343341301,
+  "wape_if_all_other_areas_perfect": 0.1059708261137769,
+  "oracle_scale_diagnostic": {
+    "busy_city_per_hour": {
+      "wape": 0.12270716736742686,
+      "mae": 2.0376766907219537,
+      "rows": 1144050
+    },
+    "busy_areas_per_day": {
+      "wape": 0.12490908307711135,
+      "mae": 2.0742417293649176,
+      "rows": 1144050
+    },
+    "airport_and_other_per_hour": {
+      "wape": 0.1177994134021894,
+      "mae": 1.9561784696048612,
+      "rows": 1144050
+    }
+  }
+}
