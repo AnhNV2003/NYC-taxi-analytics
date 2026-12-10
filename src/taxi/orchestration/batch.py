@@ -14,6 +14,7 @@ from taxi import es as esu
 from taxi.jobs import b1_silver as b1
 from taxi.jobs import b3_gold as b3
 from taxi.jobs import b4_publish as b4
+from taxi.jobs import dc6_gates as dc6
 from taxi.storage import BRONZE_CRAWL, GOLD, key, object_store, s3a
 
 
@@ -56,16 +57,8 @@ def gates(spark, run_id, cutoff):
         )
         if report.where(F.col("missing") > 0).limit(1).count():
             raise RuntimeError("C5 còn thiếu dữ liệu crawl trước cutoff, chưa đổi batch view")
-    esu.client().index(
-        index="dq-checks",
-        id=run_id,
-        document={
-            "run_id": run_id,
-            "batch_cutoff": cutoff,
-            "periods": len(periods),
-            "status": "success",
-        },
-    )
+    # DC6: tỉ lệ cờ, null cột bắt buộc, PSI; lỗi mức error thì dừng DAG
+    dc6.run(spark, run_id, cutoff)
 
 
 def gold(spark, run_id, cutoff):

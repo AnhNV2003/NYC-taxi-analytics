@@ -6,7 +6,7 @@
 #   set         {cột: biểu thức} khi action = fix (hoặc flag kèm sửa)
 #   invalidates các mục đích bị ảnh hưởng: demand, fare, duration, tip
 #   evidence    dẫn chứng EDA (docs/DATA_INSIGHTS.md)
-version: "1.0.0"
+version: "1.1.0"
 
 purposes: [demand, fare, duration, tip]
 
@@ -28,19 +28,19 @@ rules:
     action: fix
     when: >-
       (congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00')
-      OR (airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-01-01 00:00:00')
+      OR (airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-03-29 00:00:00')
       OR (cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00')
     set:
       congestion_surcharge: >-
         CASE WHEN congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00'
         THEN 0.0 ELSE congestion_surcharge END
       airport_fee: >-
-        CASE WHEN airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-01-01 00:00:00'
+        CASE WHEN airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-03-29 00:00:00'
         THEN 0.0 ELSE airport_fee END
       cbd_congestion_fee: >-
         CASE WHEN cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00'
         THEN 0.0 ELSE cbd_congestion_fee END
-    evidence: "null 100% trước ngày hiệu lực của phí (EDA 1)"
+    evidence: "null 100% trước ngày hiệu lực (EDA 1); airport_fee chỉ được ghi từ 2021-03-29 (DC6)"
   - id: missing_meter_data
     action: flag
     when: "payment_type = 0 OR (passenger_count IS NULL AND ratecode_id IS NULL)"
@@ -51,7 +51,7 @@ rules:
     when: >-
       NOT (payment_type <=> 0) AND (
         (congestion_surcharge IS NULL AND pickup_datetime >= TIMESTAMP'2019-02-01 00:00:00')
-        OR (airport_fee IS NULL AND pickup_datetime >= TIMESTAMP'2021-01-01 00:00:00')
+        OR (airport_fee IS NULL AND pickup_datetime >= TIMESTAMP'2021-03-29 00:00:00')
         OR (cbd_congestion_fee IS NULL AND pickup_datetime >= TIMESTAMP'2025-01-05 00:00:00'))
     invalidates: [fare]
     evidence: "phí đã hiệu lực nhưng null"
