@@ -56,6 +56,12 @@ lệch trung bình trên mỗi khu vực–giờ.
 | 19.2 | Hiệu chỉnh theo sai lệch 28 ngày đã chốt ít nhất 72 giờ | 13,20% | 2,192 | 0,023 điểm | Lượt 18 |
 | 20 | Kết hợp nhịp nhu cầu với hiệu chỉnh sai lệch đã chốt | 13,17% | 2,187 | 0,018 điểm | Lượt 19.1 |
 
+| 21.1 | Làm tròn nhóm ít khách, giờ thứ hai | 13,94% | 2,315 | 0,027 điểm | Lượt 17.2 |
+| 21.2 | Làm tròn nhóm ít khách, giờ thứ ba | 14,27% | 2,370 | 0,029 điểm | Lượt 17.3 |
+| 22 | Mạng nơ-ron dùng cùng lúc nhu cầu đã công bố ở 42 khu vực đông khách | 13,13% | 2,180 | 0,043 điểm | Lượt 20 |
+| 23.1 | Thêm hình dạng nhu cầu theo tuần, giờ thứ hai | 13,90% | 2,308 | 0,045 điểm | Lượt 21.1 |
+| 23.2 | Thêm hình dạng nhu cầu theo tuần, giờ thứ ba | 14,22% | 2,362 | 0,051 điểm | Lượt 21.2 |
+
 ## Sai số còn lại và thay đổi kế tiếp
 
 - **Lượt 1.** Khu vực có trung bình ít nhất 30 chuyến/giờ đóng góp 84,3% tổng
@@ -167,6 +173,17 @@ lệch trung bình trên mỗi khu vực–giờ.
   9,4% tổng sai số. Sai lệch tổng của JFK gần 0 dù WAPE còn 13,70%,
   nên nâng hoặc hạ đồng loạt dự báo ở vùng này khó giải quyết phần biến
   động theo giờ. [Báo cáo và 10 vùng có sai số lớn nhất](experiments/a2/weekly-shape-adjusted-h1.json)
+
+- **Lượt 21.1.** Giảm 0,027 điểm ở giờ thứ hai. Cả sáu tháng đều cải thiện.
+  [Báo cáo](experiments/a2/rounded-dense-h2.json)
+- **Lượt 21.2.** Giảm 0,029 điểm ở giờ thứ ba. Nhóm ít khách vẫn dự báo thiếu tổng số chuyến.
+  [Báo cáo](experiments/a2/rounded-dense-h3.json)
+- **Lượt 22.** Phối hợp 25% giảm 0,043 điểm và giảm sai số ở cả sáu tháng. Riêng mạng nơ-ron có MAE cao hơn mô hình lượt 17.1 trong nhóm đông khách.
+  [Báo cáo](experiments/a2/dense-panel-h1.json)
+- **Lượt 23.1.** Dùng dự báo của lượt 21.1 để đối chiếu trên đúng các cặp khu vực–giờ. WAPE giảm ở tất cả các tháng.
+  [Báo cáo](experiments/a2/weekly-shape-h2.json)
+- **Lượt 23.2.** Dùng dự báo của lượt 21.2 để đối chiếu trên đúng các cặp khu vực–giờ. Tháng 12 tăng sai số nhiều nhất.
+  [Báo cáo](experiments/a2/weekly-shape-h3.json)
 
 Thời điểm ghi nhận chuyến trong lượt 5 được ước lượng từ giờ trả khách
 và độ trễ công bố mô phỏng trên dữ liệu TLC lịch sử. Kết quả đo hiệu quả
