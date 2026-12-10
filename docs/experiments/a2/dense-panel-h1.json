@@ -1,0 +1,149 @@
+{
+  "change": "Dense correction model with shared citywide panel of observed demand for all 42 busy zones",
+  "horizon": 1,
+  "reference": "weekly-shape-adjusted-h1",
+  "torch": "2.10.0+cpu",
+  "best_epoch": 21,
+  "blend_share": 0.25,
+  "comparison_global": {
+    "wape": 0.13172667459696658,
+    "mae": 2.187454735784299,
+    "rows": 1144050
+  },
+  "score": {
+    "wape": 0.13129280785884728,
+    "mae": 2.1802499395355355,
+    "rows": 1144050
+  },
+  "candidates": {
+    "0.0": {
+      "wape": 0.13172667459696658,
+      "mae": 2.187454735784299,
+      "rows": 1144050
+    },
+    "0.25": {
+      "wape": 0.13129280785884728,
+      "mae": 2.1802499395355355,
+      "rows": 1144050
+    },
+    "0.5": {
+      "wape": 0.1319946470360599,
+      "mae": 2.191904689316853,
+      "rows": 1144050
+    },
+    "0.75": {
+      "wape": 0.13378370967294506,
+      "mae": 2.221613884888995,
+      "rows": 1144050
+    },
+    "1.0": {
+      "wape": 0.1365710568785206,
+      "mae": 2.267900605963269,
+      "rows": 1144050
+    }
+  },
+  "slices": {
+    "month": {
+      "1": {
+        "wape": 0.141965,
+        "delta_points": -0.0444,
+        "error_share": 0.169415,
+        "bias_pct": -3.0123
+      },
+      "2": {
+        "wape": 0.130491,
+        "delta_points": -0.0283,
+        "error_share": 0.14826,
+        "bias_pct": 0.4706
+      },
+      "3": {
+        "wape": 0.127068,
+        "delta_points": -0.0205,
+        "error_share": 0.168356,
+        "bias_pct": -0.1096
+      },
+      "4": {
+        "wape": 0.129148,
+        "delta_points": -0.0635,
+        "error_share": 0.16493,
+        "bias_pct": -1.8769
+      },
+      "5": {
+        "wape": 0.12585,
+        "delta_points": -0.0326,
+        "error_share": 0.17237,
+        "bias_pct": -2.1113
+      },
+      "12": {
+        "wape": 0.134309,
+        "delta_points": -0.0703,
+        "error_share": 0.176669,
+        "bias_pct": -2.6261
+      }
+    },
+    "hour_group": {
+      "0": {
+        "wape": 0.194524,
+        "delta_points": -0.099,
+        "error_share": 0.082572,
+        "bias_pct": -2.2915
+      },
+      "3": {
+        "wape": 0.286337,
+        "delta_points": 0.0552,
+        "error_share": 0.040806,
+        "bias_pct": -4.9205
+      },
+      "6": {
+        "wape": 0.158781,
+        "delta_points": -0.0179,
+        "error_share": 0.096318,
+        "bias_pct": -1.9031
+      },
+      "9": {
+        "wape": 0.121803,
+        "delta_points": -0.0261,
+        "error_share": 0.131579,
+        "bias_pct": -1.1036
+      },
+      "12": {
+        "wape": 0.110849,
+        "delta_points": -0.0421,
+        "error_share": 0.146897,
+        "bias_pct": -1.2435
+      },
+      "15": {
+        "wape": 0.110471,
+        "delta_points": -0.0384,
+        "error_share": 0.161996,
+        "bias_pct": -1.3552
+      },
+      "18": {
+        "wape": 0.118239,
+        "delta_points": -0.0618,
+        "error_share": 0.171114,
+        "bias_pct": -1.275
+      },
+      "21": {
+        "wape": 0.150117,
+        "delta_points": -0.0495,
+        "error_share": 0.168719,
+        "bias_pct": -2.1777
+      }
+    },
+    "volume_group": {
+      "busy": {
+        "wape": 0.11373,
+        "delta_points": -0.0465,
+        "error_share": 0.808885,
+        "bias_pct": -0.7909
+      },
+      "other": {
+        "wape": 0.379018,
+        "delta_points": 0.0,
+        "error_share": 0.191115,
+        "bias_pct": -12.5395
+      }
+    }
+  }
+}
