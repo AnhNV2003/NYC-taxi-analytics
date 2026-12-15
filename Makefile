@@ -8,7 +8,7 @@ SPARK_CLUSTER_ENV ?= .env.spark
 SPARK_COMPOSE ?= docker compose --env-file $(SPARK_CLUSTER_ENV) -f docker/compose.spark.yaml
 export PYTHONPATH := src
 
-.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train train-gbt forecast handoff api fixtures
+.PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train train-gbt forecast handoff api fixtures sample demo health check-lambda
 
 .PHONY: silver gold publish batch query recompute analytics policy earnings dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke spark-airflow
 
@@ -18,6 +18,23 @@ help:
 up: ## Bật Silo, Kafka, Elasticsearch, Kibana (+ tạo bucket, topic)
 	$(COMPOSE) up -d --wait silo kafka elasticsearch kibana
 	$(COMPOSE) up silo-init kafka-init
+
+demo: ## D1: dựng toàn bộ Lambda trên 1 máy theo thứ tự (xem docs/README.md)
+	$(MAKE) up-all
+	$(PY) src/download_reference_data.py
+	$(PY) src/install_dataset.py
+	$(MAKE) external
+	$(MAKE) bronze
+	$(MAKE) silver
+	$(MAKE) gold
+	$(MAKE) publish SINCE=all
+	$(MAKE) handoff
+	$(MAKE) features
+	$(MAKE) train
+	$(MAKE) sim-build
+	$(MAKE) sim crawl stream api forecast alerts-live
+	$(MAKE) dashboards
+	$(MAKE) health
 
 up-all: up ## Như `up` + Airflow
 	$(COMPOSE) --profile orchestration up -d --build --wait airflow
@@ -73,6 +90,9 @@ handoff: ## O4: đổi alias hợp nhất zone-demand tại batch_cutoff mới n
 api: ## O5: query API hợp nhất ở http://localhost:8001/docs
 	$(COMPOSE) --profile pipeline up -d --build api
 
+sample: ## R5: dữ liệu mẫu dataset/sample/ (3 tháng lịch sử, 1 tuần giả lập, 1 file mỗi schema)
+	$(PY) -m taxi.make_sample
+
 fixtures: ## Sinh payload mẫu của các nguồn cho test adapter
 	$(PY) scripts/make_source_fixtures.py
 
@@ -123,8 +143,14 @@ alerts-live: ## Bật S3 theo giờ ảo
 dashboards: ## Import các dashboard và data view Kibana
 	$(PY) scripts/kibana_sync.py import
 
-test-lambda: ## Kiểm tra API và alias có khớp qua batch_cutoff
+check-lambda: ## Kiểm tra alias và API quanh batch_cutoff của stack đang chạy
 	$(PY) scripts/verify_lambda.py
+
+test-lambda: ## O7: test end-to-end Lambda trên stack riêng (~35 phút, ARGS=--keep để giữ lại)
+	$(PY) scripts/test_lambda.py $(ARGS)
+
+health: ## D1: kiểm tra từng thành phần (ES, Kafka, Silo, Airflow, simulator, crawler, stream, ML)
+	$(PY) scripts/healthcheck.py $(ARGS)
 
 lint: ## ruff check + format
 	venv/bin/ruff check . && venv/bin/ruff format --check .
