@@ -80,16 +80,11 @@ def evaluate(batch_id, cutoff, enabled=False):
     if str(enabled).lower() != "true":
         return
     from taxi.ml import models
-    from taxi.ml.data import gold_hourly
-    from taxi.ml.features import HISTORY_HOURS, build_features, complete_grid
+    from taxi.ml.data import training_features
 
     end = datetime.fromisoformat(cutoff).astimezone(esu.NY).replace(tzinfo=None)
-    start = end - timedelta(hours=HISTORY_HOURS + 24)
-    series = gold_hourly(start, end)
-    grid = complete_grid(series, start, end, zones=[z for z in esu.zones() if z < 264])
     model, meta = models.current()
-    features = build_features(grid)
-    metrics = models.evaluate(model, features[features.hour >= end - timedelta(days=1)])
+    metrics = models.evaluate(model, training_features(end - timedelta(days=1), end))
     esu.client().index(
         index="ml-eval",
         id=batch_id,
@@ -119,7 +114,7 @@ def retrain():
 
     state = esu.client().get(index="lambda-state", id="zone-demand")["_source"]
     end = datetime.fromisoformat(state["batch_cutoff"]).astimezone(esu.NY).replace(tzinfo=None)
-    run(os.getenv("ML_MODEL", "baseline"), end, 12, 2, False)
+    run(os.getenv("ML_MODEL", "lightgbm"), end)
 
 
 def handoff(batch_id, cutoff):

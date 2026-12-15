@@ -56,8 +56,8 @@ external: ## X1 + X2: thời tiết, ngày lễ, taxi zone (GeoJSON, tâm zone, 
 	$(PY) -m taxi.jobs.x1_external
 	$(PY) -m taxi.jobs.x2_zones
 
-train: ## Train + đánh giá model dự báo (MODEL=baseline|module:Class, UNTIL=2023-09-01)
-	$(PY) -m taxi.jobs.ml_train --model $(or $(MODEL),baseline) --until $(or $(UNTIL),2023-09-01)
+train: ## Train A2, lưu registry, promote nếu hơn baseline (MODEL=lightgbm|baseline|module:Class, UNTIL=2023-09-01)
+	$(PY) -m taxi.jobs.ml_train --model $(or $(MODEL),lightgbm) --until $(or $(UNTIL),2023-09-01)
 
 train-gbt: ## Train thử A2 từ DC7, so với baseline (OUTPUT=<thư mục mới>, START=YYYY-MM-DD)
 	$(if $(OUTPUT),,$(error Cần đặt OUTPUT thành đường dẫn thư mục mới))
