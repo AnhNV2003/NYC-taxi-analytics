@@ -31,3 +31,6 @@ dataset/
 .env
 .env.*
 !.env.example
+
+# khoá SSH riêng của web quản lý cụm
+docker/cluster/ssh/
