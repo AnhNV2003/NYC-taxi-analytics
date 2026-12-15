@@ -28,6 +28,7 @@ ZONE_TIME = {
     "avg_fare": {"type": "double"},
     "avg_distance": {"type": "double"},
     "avg_duration_min": {"type": "double"},
+    "event_time": {"type": "date"},
     "processed_at": {"type": "date"},
 }
 

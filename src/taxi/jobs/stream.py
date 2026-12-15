@@ -1,11 +1,18 @@
 """Speed layer: S2 (Kafka raw.* -> adapter -> làm sạch -> ES) và S4 (archive raw vào bronze/crawl).
 
-Mỗi micro-batch:
-1. Adapter S1 tách chuyến / bản ghi lỗi / số liệu portal.
-2. Chuyến đã làm sạch upsert vào ES `realtime-trips` với external version = `record_version`
-   -> ES tự khử trùng và giữ phiên bản mới nhất (bản sửa, bản huỷ, bản lặp đều đúng).
-3. Tính lại chính xác các cửa sổ (zone x 5 phút, zone x 1 giờ) bị ảnh hưởng từ `realtime-trips`
-   rồi upsert vào `realtime-zone-demand`: dữ liệu đến muộn cũng được cập nhật vào đúng cửa sổ.
+S2 gồm hai streaming query đọc cùng các topic raw:
+
+- `s2_speed` (chuyến): adapter S1 -> R1 -> làm sạch -> watermark theo event time -> khử trùng
+  `(trip_uid, record_version)` trong watermark (`dropDuplicatesWithinWatermark`). Chuyến có event
+  time cũ hơn watermark bị Spark bỏ (đếm trong `stream-metrics.late_dropped`): batch B1 xử lý.
+  Mỗi micro-batch upsert chuyến vào ES `realtime-trips` (external version = `record_version`, giữ
+  phiên bản mới nhất, bản huỷ thay bản cũ) rồi tính lại chính xác các cửa sổ bị ảnh hưởng (5 phút
+  tumbling, 1 giờ tumbling, 1 giờ trượt 15 phút) từ `realtime-trips` và upsert vào
+  `realtime-zone-demand` theo `grain + zone + window_start` (update mode).
+- `s2_side`: bản ghi lỗi -> `raw.dlq` + `dlq-records`, số liệu portal -> `portal-hourly`.
+
+Event time = `pickup_datetime`, kẹp bởi `updated_at` (mốc nguồn ghi bản ghi): một chuyến không thể
+xảy ra sau lúc được công bố, nên timestamp rác ở tương lai không đẩy watermark đi quá giờ ảo.
 
 Chạy: `python -m taxi.jobs.stream` (Spark local[*] hoặc spark://...).
 """
@@ -16,10 +23,12 @@ import argparse
 import logging
 import time
 from datetime import UTC, datetime, timedelta
+from typing import override
 
 from elasticsearch import helpers
 from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
+from pyspark.sql.streaming import StreamingQueryListener
 
 from project_config import DEFAULT_KAFKA_BOOTSTRAP
 from spark_session import build_spark_session
@@ -31,16 +40,26 @@ from taxi.storage import BRONZE_CRAWL, CHECKPOINTS, s3a
 
 log = logging.getLogger("stream")
 
-RAW_TOPICS = "raw.curb.api,raw.cmt.files,raw.mh.push,raw.portal.html"
 TOPIC_SOURCE = {
     "raw.curb.api": "curb",
     "raw.cmt.files": "cmt",
     "raw.mh.push": "mh",
     "raw.portal.html": "portal",
 }
+DLQ_TOPIC = "raw.dlq"
 TRIPS_INDEX = "realtime-trips"
 DEMAND_INDEX = "realtime-zone-demand"
-GRAINS = {"5m": timedelta(minutes=5), "1h": timedelta(hours=1)}
+METRICS_INDEX = "stream-metrics"
+DLQ_INDEX = "dlq-records"
+PORTAL_INDEX = "portal-hourly"
+# grain -> (độ dài cửa sổ, bước trượt); mọi cửa sổ ghép từ ô 5 phút
+GRAINS = {
+    "5m": (timedelta(minutes=5), timedelta(minutes=5)),
+    "1h": (timedelta(hours=1), timedelta(hours=1)),
+    "1h_slide15m": (timedelta(hours=1), timedelta(minutes=15)),
+}
+BUCKET = timedelta(minutes=5)
+DEFAULT_WATERMARK = "6 hours"
 TRIP_FIELDS = [
     "trip_uid",
     "source",
@@ -65,11 +84,34 @@ TRIP_FIELDS = [
 ]
 
 
+class Names:
+    """Tên topic, index ES, checkpoint; `prefix` để chạy bản thử không đụng hệ thống đang chạy."""
+
+    def __init__(self, prefix: str = ""):
+        self.prefix = prefix
+        self.topic_source = {prefix + t: s for t, s in TOPIC_SOURCE.items()}
+        self.dlq_topic = prefix + DLQ_TOPIC
+        self.trips = prefix + TRIPS_INDEX
+        self.demand = prefix + DEMAND_INDEX
+        self.metrics = prefix + METRICS_INDEX
+        self.dlq = prefix + DLQ_INDEX
+        self.portal = prefix + PORTAL_INDEX
+
+    def checkpoint(self, query: str) -> str:
+        return s3a(CHECKPOINTS, self.prefix + query)
+
+
 def floor_window(ts: datetime, size: timedelta) -> datetime:
     """Đầu cửa sổ tumbling chứa `ts` (giờ New York naive)."""
     base = datetime(ts.year, ts.month, ts.day)
     step = int((ts - base) / size)
     return base + step * size
+
+
+def window_starts(ts: datetime, size: timedelta, slide: timedelta) -> list[datetime]:
+    """Đầu mọi cửa sổ (dài `size`, trượt `slide`) chứa `ts`."""
+    first = floor_window(ts, slide)
+    return [first - k * slide for k in range(size // slide)]
 
 
 def trip_doc(row: dict, now: str) -> dict:
@@ -81,19 +123,22 @@ def trip_doc(row: dict, now: str) -> dict:
 
 
 def affected_windows(rows: list[dict]) -> dict[str, set[tuple[int, datetime]]]:
-    """(zone, đầu cửa sổ) bị ảnh hưởng theo đón và theo trả, cho từng độ mịn."""
+    """(zone, đầu cửa sổ) bị ảnh hưởng theo đón và theo trả, cho từng grain."""
     out: dict[str, set] = {g: set() for g in GRAINS}
     for r in rows:
-        for grain, size in GRAINS.items():
-            if r["pickup_datetime"] and r["pu_location_id"]:
-                out[grain].add((r["pu_location_id"], floor_window(r["pickup_datetime"], size)))
-            if r["dropoff_datetime"] and r["do_location_id"]:
-                out[grain].add((r["do_location_id"], floor_window(r["dropoff_datetime"], size)))
+        for time_field, zone_field in (
+            ("pickup_datetime", "pu_location_id"),
+            ("dropoff_datetime", "do_location_id"),
+        ):
+            if r[time_field] and r[zone_field]:
+                for grain, (size, slide) in GRAINS.items():
+                    for ws in window_starts(r[time_field], size, slide):
+                        out[grain].add((r[zone_field], ws))
     return out
 
 
-def _composite(es, time_field: str, zone_field: str, start, end, interval: str, metrics: bool):
-    """Đếm chuyến hợp lệ theo (zone, cửa sổ) trong [start, end) từ realtime-trips."""
+def _composite(es, index: str, time_field: str, zone_field: str, start, end, metrics: bool):
+    """Ô (zone, 5 phút) trong [start, end) từ `realtime-trips`: số chuyến và tổng để cộng dồn."""
     query = {
         "bool": {
             "filter": [
@@ -102,33 +147,37 @@ def _composite(es, time_field: str, zone_field: str, start, end, interval: str, 
             ]
         }
     }
-    sub = {"demand_ok": {"filter": {"term": {"is_valid_demand": True}}}}
+    sub = {
+        "demand_ok": {
+            "filter": {"term": {"is_valid_demand": True}},
+            "aggs": {"latest": {"max": {"field": time_field}}},
+        }
+    }
     if metrics:
-        sub.update(
-            {
-                "fare_ok": {
-                    "filter": {"term": {"is_valid_fare": True}},
-                    "aggs": {
-                        "revenue": {"sum": {"field": "total_amount"}},
-                        "avg_fare": {"avg": {"field": "fare_amount"}},
-                    },
-                },
-                "dur_ok": {
-                    "filter": {"term": {"is_valid_duration": True}},
-                    "aggs": {
-                        "avg_duration": {"avg": {"field": "trip_duration_min"}},
-                        "avg_distance": {"avg": {"field": "trip_distance"}},
-                    },
-                },
-            }
-        )
+        sub["fare_ok"] = {
+            "filter": {"term": {"is_valid_fare": True}},
+            "aggs": {
+                "revenue": {"sum": {"field": "total_amount"}},
+                "fare_sum": {"sum": {"field": "fare_amount"}},
+                "fare_n": {"value_count": {"field": "fare_amount"}},
+            },
+        }
+        sub["dur_ok"] = {
+            "filter": {"term": {"is_valid_duration": True}},
+            "aggs": {
+                "dist_sum": {"sum": {"field": "trip_distance"}},
+                "dist_n": {"value_count": {"field": "trip_distance"}},
+                "dur_sum": {"sum": {"field": "trip_duration_min"}},
+                "dur_n": {"value_count": {"field": "trip_duration_min"}},
+            },
+        }
     sources = [
         {"zone": {"terms": {"field": zone_field}}},
         {
             "w": {
                 "date_histogram": {
                     "field": time_field,
-                    "fixed_interval": interval,
+                    "fixed_interval": "5m",
                     "time_zone": "America/New_York",
                 }
             }
@@ -140,69 +189,153 @@ def _composite(es, time_field: str, zone_field: str, start, end, interval: str, 
         if after:
             comp["after"] = after
         res = es.search(
-            index=TRIPS_INDEX,
-            size=0,
-            query=query,
-            aggs={"c": {"composite": comp, "aggs": sub}},
+            index=index, size=0, query=query, aggs={"c": {"composite": comp, "aggs": sub}}
         )
         agg = res["aggregations"]["c"]
         for b in agg["buckets"]:
             ws = datetime.fromtimestamp(b["key"]["w"] / 1000, esu.NY).replace(tzinfo=None)
-            yield (b["key"]["zone"], ws), b
+            yield (b["key"]["zone"], ws), bucket_stats(b)
         after = agg.get("after_key")
         if not after or not agg["buckets"]:
             break
 
 
-def demand_docs(es, windows: dict[str, set], now: str, zones: dict) -> list[dict]:
+def bucket_stats(bucket: dict) -> dict:
+    """Bucket composite -> số chuyến, tổng và số giá trị (cộng được giữa các ô)."""
+    out = {
+        "n": bucket["demand_ok"]["doc_count"],
+        "latest": bucket["demand_ok"]["latest"]["value"],
+    }
+    for group in ("fare_ok", "dur_ok"):
+        for name, agg in bucket.get(group, {}).items():
+            if isinstance(agg, dict):
+                out[name] = agg["value"] or 0
+    return out
+
+
+def window_stats(cells: dict, zone: int, start: datetime, size: timedelta) -> dict:
+    """Cộng các ô 5 phút của zone trong [start, start + size)."""
+    out: dict = {"n": 0, "latest": None}
+    t = start
+    while t < start + size:
+        for name, value in cells.get((zone, t), {}).items():
+            if name == "latest":
+                if value is not None and (out["latest"] is None or value > out["latest"]):
+                    out["latest"] = value
+            else:
+                out[name] = out.get(name, 0) + value
+        t += BUCKET
+    return out
+
+
+def _avg(stats: dict, total: str, count: str, digits: int) -> float | None:
+    n = stats.get(count, 0)
+    return round(stats[total] / n, digits) if n else None
+
+
+def demand_doc(grain: str, zone: int, ws: datetime, pick: dict, drop: dict, now: str, zones: dict):
+    size = GRAINS[grain][0]
+    borough, name = zones.get(zone, ("Unknown", "Unknown"))
+    latest = [v for v in (pick["latest"], drop["latest"]) if v is not None]
+    event_time = datetime.fromtimestamp(max(latest) / 1000, UTC) if latest else None
+    return {
+        "_id": f"{grain}-{zone}-{ws:%Y%m%d%H%M}",
+        "zone_id": zone,
+        "borough": borough,
+        "zone_name": name,
+        "window_start": esu.iso_ny(ws),
+        "window_end": esu.iso_ny(ws + size),
+        "grain": grain,
+        "layer": "realtime",
+        "pickups": pick["n"],
+        "dropoffs": drop["n"],
+        "revenue": round(pick.get("revenue", 0.0), 2),
+        "avg_fare": _avg(pick, "fare_sum", "fare_n", 2),
+        "avg_distance": _avg(pick, "dist_sum", "dist_n", 3),
+        "avg_duration_min": _avg(pick, "dur_sum", "dur_n", 2),
+        "event_time": event_time.isoformat() if event_time else None,
+        "processed_at": now,
+    }
+
+
+def demand_docs(es, names: Names, windows: dict[str, set], now: str, zones: dict) -> list[dict]:
+    """Tính lại các cửa sổ bị ảnh hưởng từ ô 5 phút (2 truy vấn cho mọi grain)."""
+    spans = [(ws, ws + GRAINS[g][0]) for g, pairs in windows.items() for _, ws in pairs]
+    if not spans:
+        return []
+    start, end = min(s for s, _ in spans), max(e for _, e in spans)
+    trips = names.trips
+    pick = dict(_composite(es, trips, "pickup_datetime", "pu_location_id", start, end, True))
+    drop = dict(_composite(es, trips, "dropoff_datetime", "do_location_id", start, end, False))
     docs = []
     for grain, pairs in windows.items():
-        if not pairs:
-            continue
-        size = GRAINS[grain]
-        start = min(w for _, w in pairs)
-        end = max(w for _, w in pairs) + size
-        pick = dict(_composite(es, "pickup_datetime", "pu_location_id", start, end, grain, True))
-        drop = dict(_composite(es, "dropoff_datetime", "do_location_id", start, end, grain, False))
+        size = GRAINS[grain][0]
         for zone, ws in pairs:
-            p = pick.get((zone, ws))
-            borough, name = zones.get(zone, ("Unknown", "Unknown"))
-            fare = p["fare_ok"] if p else {}
-            duration = p["dur_ok"] if p else {}
-            d = drop.get((zone, ws))
-            docs.append(
-                {
-                    "_index": DEMAND_INDEX,
-                    "_id": f"{grain}-{zone}-{ws:%Y%m%d%H%M}",
-                    "zone_id": zone,
-                    "borough": borough,
-                    "zone_name": name,
-                    "window_start": esu.iso_ny(ws),
-                    "window_end": esu.iso_ny(ws + size),
-                    "grain": grain,
-                    "layer": "realtime",
-                    "pickups": p["demand_ok"]["doc_count"] if p else 0,
-                    "dropoffs": d["demand_ok"]["doc_count"] if d else 0,
-                    "revenue": round(fare.get("revenue", {}).get("value") or 0.0, 2),
-                    "avg_fare": fare.get("avg_fare", {}).get("value"),
-                    "avg_distance": duration.get("avg_distance", {}).get("value"),
-                    "avg_duration_min": duration.get("avg_duration", {}).get("value"),
-                    "processed_at": now,
-                }
-            )
+            p, d = window_stats(pick, zone, ws, size), window_stats(drop, zone, ws, size)
+            docs.append({"_index": names.demand, **demand_doc(grain, zone, ws, p, d, now, zones)})
     return docs
 
 
-def make_batch_handler(rules):
+def trip_stream(raw: DataFrame, rules, watermark: str) -> DataFrame:
+    """Chuyến đã làm sạch (bỏ dòng quarantine), có watermark và khử trùng trong watermark."""
+    trips = clean_trips(add_derived(trips_of(parse_values(raw))), rules)
+    return (
+        trips.where(F.col("quarantine_reason").isNull())
+        .withColumn("event_time", F.least("pickup_datetime", "updated_at"))
+        .withWatermark("event_time", watermark)
+        .dropDuplicatesWithinWatermark(["trip_uid", "record_version"])
+    )
+
+
+def make_trip_handler(names: Names):
     es = esu.client()
     zone_map = esu.zones()
 
     def handle(batch: DataFrame, batch_id: int) -> None:
         t0 = time.time()
         now = datetime.now(UTC).isoformat()
+        rows = [r.asDict() for r in batch.select(*TRIP_FIELDS).collect()]
+        if rows:
+            actions = (
+                {
+                    "_index": names.trips,
+                    "_id": r["trip_uid"],
+                    "version": r["record_version"],
+                    "version_type": "external_gte",
+                    "_source": trip_doc(r, now),
+                }
+                for r in rows
+            )
+            helpers.bulk(es, actions, chunk_size=2000, ignore_status=(409,))
+            es.indices.refresh(index=names.trips)
+            docs = demand_docs(es, names, affected_windows(rows), now, zone_map)
+            helpers.bulk(es, docs, chunk_size=2000)
+        lag = None
+        ingested = [r["ingested_at"] for r in rows if r["ingested_at"]]
+        if ingested:
+            newest = max(ingested).replace(tzinfo=esu.NY)
+            lag = (datetime.now(UTC) - newest).total_seconds()
+        metric = {
+            "@timestamp": now,
+            "query": "s2_speed",
+            "batch_id": batch_id,
+            "trips": len(rows),
+            "duration_s": round(time.time() - t0, 2),
+            "lag_s": lag,
+        }
+        es.update(index=names.metrics, id=f"s2_speed-{batch_id}", doc=metric, doc_as_upsert=True)
+        log.info("batch %s: %d trips, %.1fs", batch_id, len(rows), time.time() - t0)
+
+    return handle
+
+
+def make_side_handler(rules, names: Names):
+    es = esu.client()
+
+    def handle(batch: DataFrame, batch_id: int) -> None:
+        now = datetime.now(UTC).isoformat()
         parsed = parse_values(batch.selectExpr("CAST(value AS STRING) AS value")).persist()
         trips = clean_trips(add_derived(trips_of(parsed)), rules)
-        rows = [r.asDict() for r in trips.where("quarantine_reason IS NULL").collect()]
         rejected = trips.where("quarantine_reason IS NOT NULL").select(
             "source", F.col("quarantine_reason").alias("reason"), "trip_uid"
         )
@@ -214,15 +347,15 @@ def make_batch_handler(rules):
             )
             out.write.format("kafka").option(
                 "kafka.bootstrap.servers", DEFAULT_KAFKA_BOOTSTRAP
-            ).option("topic", "raw.dlq").save()
+            ).option("topic", names.dlq_topic).save()
             dlq_docs = [
-                {"_index": "dlq-records", **r.asDict(), "processed_at": now}
+                {"_index": names.dlq, **r.asDict(), "processed_at": now}
                 for r in dlq.select("source", "reason", "detail", "crawled_at").collect()
             ]
             helpers.bulk(es, dlq_docs, raise_on_error=False)
         portal = [
             {
-                "_index": "portal-hourly",
+                "_index": names.portal,
                 "_id": f"{r['hour']:%Y%m%d%H}-{r['zone']}",
                 **{k: r[k] for k in ("zone", "trips", "revenue", "avg_fare", "avg_tip", "layout")},
                 "hour": esu.iso_ny(r["hour"]),
@@ -233,49 +366,70 @@ def make_batch_handler(rules):
         if portal:
             helpers.bulk(es, portal)
         parsed.unpersist()
-
-        if rows:
-            actions = (
-                {
-                    "_index": TRIPS_INDEX,
-                    "_id": r["trip_uid"],
-                    "version": r["record_version"],
-                    "version_type": "external_gte",
-                    "_source": trip_doc(r, now),
-                }
-                for r in rows
-            )
-            helpers.bulk(es, actions, chunk_size=2000, ignore_status=(409,))
-            es.indices.refresh(index=TRIPS_INDEX)
-            docs = demand_docs(es, affected_windows(rows), now, zone_map)
-            helpers.bulk(es, docs, chunk_size=2000)
-        lag = None
-        ingested = [r["ingested_at"] for r in rows if r["ingested_at"]]
-        if ingested:
-            newest = max(ingested).replace(tzinfo=esu.NY)
-            lag = (datetime.now(UTC) - newest).total_seconds()
-        es.index(
-            index="stream-metrics",
-            document={
-                "@timestamp": now,
-                "batch_id": batch_id,
-                "trips": len(rows),
-                "dlq": bad,
-                "portal_rows": len(portal),
-                "duration_s": round(time.time() - t0, 2),
-                "lag_s": lag,
-            },
-        )
-        log.info("batch %s: %d trips, %d dlq, %.1fs", batch_id, len(rows), bad, time.time() - t0)
+        metric = {"@timestamp": now, "query": "s2_side", "dlq": bad, "portal_rows": len(portal)}
+        es.index(index=names.metrics, id=f"s2_side-{batch_id}", document=metric)
+        log.info("side %s: %d dlq, %d portal", batch_id, bad, len(portal))
 
     return handle
 
 
-def kafka_stream(spark, max_offsets: int) -> DataFrame:
+class WatermarkMetrics(StreamingQueryListener):
+    """Ghi watermark và số chuyến bị bỏ vì đến muộn của mỗi micro-batch `s2_speed`."""
+
+    def __init__(self, names: Names):
+        self.names = names
+
+    @override
+    def onQueryStarted(self, event) -> None:
+        pass
+
+    @override
+    def onQueryProgress(self, event) -> None:
+        progress = event.progress
+        if progress.name != "s2_speed":
+            return
+        state = progress.stateOperators[0] if progress.stateOperators else None
+        doc = {
+            "batch_id": progress.batchId,
+            "watermark": progress.eventTime.get("watermark"),
+            "max_event_time": progress.eventTime.get("max"),
+            "input_rows": progress.numInputRows,
+            "late_dropped": state.numRowsDroppedByWatermark if state else 0,
+            "dedupe_state_rows": state.numRowsTotal if state else 0,
+        }
+        esu.client().update(
+            index=self.names.metrics,
+            id=f"s2_speed-{progress.batchId}",
+            doc={k: v for k, v in doc.items() if v is not None},
+            doc_as_upsert=True,
+        )
+
+    @override
+    def onQueryIdle(self, event) -> None:
+        pass
+
+    @override
+    def onQueryTerminated(self, event) -> None:
+        pass
+
+
+def ensure_indices(es, names: Names) -> None:
+    """Template cho tên mặc định; bản thử có prefix thì tạo index với cùng mapping."""
+    esu.ensure_templates(es)
+    for base, index in ((TRIPS_INDEX, names.trips), (DEMAND_INDEX, names.demand)):
+        if index != base and not es.indices.exists(index=index):
+            es.indices.create(
+                index=index,
+                settings={"number_of_shards": 1, "number_of_replicas": 0},
+                mappings={"properties": esu.TEMPLATES[base]["properties"]},
+            )
+
+
+def kafka_stream(spark, names: Names, max_offsets: int) -> DataFrame:
     return (
         spark.readStream.format("kafka")
         .option("kafka.bootstrap.servers", DEFAULT_KAFKA_BOOTSTRAP)
-        .option("subscribe", RAW_TOPICS)
+        .option("subscribe", ",".join(names.topic_source))
         .option("startingOffsets", "earliest")
         .option("maxOffsetsPerTrigger", max_offsets)
         .option("failOnDataLoss", "false")
@@ -283,10 +437,10 @@ def kafka_stream(spark, max_offsets: int) -> DataFrame:
     )
 
 
-def start_archive(spark, trigger: str):
+def start_archive(spark, names: Names, trigger: str):
     """S4: envelope nguyên bản -> bronze/crawl/source=<nguồn>/ingest_date=<ngày>/ (chỉ ghi thêm)."""
-    mapping = F.create_map(*[F.lit(x) for kv in TOPIC_SOURCE.items() for x in kv])
-    raw = kafka_stream(spark, 5000).select(
+    mapping = F.create_map(*[F.lit(x) for kv in names.topic_source.items() for x in kv])
+    raw = kafka_stream(spark, names, 5000).select(
         mapping[F.col("topic")].alias("source"),
         F.to_date("timestamp").alias("ingest_date"),
         "topic",
@@ -299,7 +453,7 @@ def start_archive(spark, trigger: str):
     return (
         raw.writeStream.format("parquet")
         .option("path", s3a(BRONZE_CRAWL))
-        .option("checkpointLocation", s3a(CHECKPOINTS, "s4_archive"))
+        .option("checkpointLocation", names.checkpoint("s4_archive"))
         .partitionBy("source", "ingest_date")
         .trigger(processingTime=trigger)
         .queryName("s4_archive")
@@ -312,25 +466,38 @@ def main() -> None:
     parser.add_argument("--trigger", default="10 seconds")
     parser.add_argument("--archive-trigger", default="1 minute")
     parser.add_argument("--max-offsets", type=int, default=300)
+    parser.add_argument("--watermark", default=DEFAULT_WATERMARK, help="độ trễ tối đa (event time)")
+    parser.add_argument("--prefix", default="", help="tiền tố topic/index/checkpoint (bản thử)")
     parser.add_argument("--no-archive", action="store_true")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("elastic_transport").setLevel(logging.WARNING)
 
-    esu.ensure_templates()
+    names = Names(args.prefix)
+    ensure_indices(esu.client(), names)
     spark = build_spark_session("speed-layer", extra_configs={"spark.sql.shuffle.partitions": "8"})
     spark.sparkContext.setLogLevel("WARN")
-    handler = make_batch_handler(load_rules())
+    spark.streams.addListener(WatermarkMetrics(names))
+    rules = load_rules()
     speed = (
-        kafka_stream(spark, args.max_offsets)
-        .writeStream.foreachBatch(handler)
-        .option("checkpointLocation", s3a(CHECKPOINTS, "s2_speed"))
+        trip_stream(kafka_stream(spark, names, args.max_offsets), rules, args.watermark)
+        .writeStream.foreachBatch(make_trip_handler(names))
+        .outputMode("append")
+        .option("checkpointLocation", names.checkpoint("s2_speed_wm"))
         .trigger(processingTime=args.trigger)
         .queryName("s2_speed")
         .start()
     )
+    (
+        kafka_stream(spark, names, args.max_offsets)
+        .writeStream.foreachBatch(make_side_handler(rules, names))
+        .option("checkpointLocation", names.checkpoint("s2_side"))
+        .trigger(processingTime=args.trigger)
+        .queryName("s2_side")
+        .start()
+    )
     if not args.no_archive:
-        start_archive(spark, args.archive_trigger)
+        start_archive(spark, names, args.archive_trigger)
     speed.awaitTermination()
 
 
