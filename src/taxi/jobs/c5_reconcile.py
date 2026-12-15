@@ -8,7 +8,9 @@ adapter S1, khử trùng theo `trip_uid` (giữ version mới nhất) rồi so v
   `cutoff = until - lag` để không tính dữ liệu đang trên đường là "mất".
 - Portal: so từng (giờ, zone) đã cào với đáp án, trong các giờ crawler đã cào tới.
 - Kết quả: in tóm tắt, ghi ES `crawler-reconcile` (id = giờ-nguồn, chạy lại thì ghi đè).
-  Exit code 1 nếu còn bản ghi mất trong giờ đã trọn trong cửa sổ (trừ khi `--no-fail`).
+- Bản ghi mất nằm trong khoảng crawler đã báo (`crawler-gaps`, vd quá hạn lưu ở nguồn) tính vào
+  `missing_in_gap`: mất có chủ đích, đã được báo. `missing` chỉ còn phần mất không giải thích được.
+  Exit code 1 nếu còn `missing` trong giờ đã trọn trong cửa sổ (trừ khi `--no-fail`).
 
 Chạy: `python -m taxi.jobs.c5_reconcile [--until 2023-09-01T20:00] [--from kafka|bronze]`.
 """
@@ -36,17 +38,20 @@ SIM_URL = os.environ.get("SIM_URL", "http://localhost:8000")
 SIM_STORE = PROJECT_ROOT / "dataset" / "sim_store"
 TOPICS = ["raw.curb.api", "raw.cmt.files", "raw.mh.push", "raw.portal.html"]
 INDEX = "crawler-reconcile"
+GAPS_INDEX = "crawler-gaps"
+GAP_SCHEMA = "source string, gap_start timestamp, gap_end timestamp"
 UID_RE = r"(\d{6}-\d{9})"  # trip_uid trong đoạn trích của bản ghi hỏng
 TRIP_METRICS = [
     "expected",
     "crawled",
     "missing",
+    "missing_in_gap",
     "extra",
     "duplicates",
     "wrong_final_version",
     "corrupt_in_dlq",
 ]
-PORTAL_METRICS = ["expected", "crawled", "missing", "extra", "mismatch"]
+PORTAL_METRICS = ["expected", "crawled", "missing", "missing_in_gap", "extra", "mismatch"]
 ES_PROPERTIES = {
     "hour": {"type": "date"},
     "source": {"type": "keyword"},
@@ -96,6 +101,50 @@ def read_truth(spark: SparkSession, name: str) -> DataFrame:
     return df
 
 
+def read_gaps(spark: SparkSession) -> DataFrame:
+    """Khoảng mất crawler đã báo (giờ ảo New York), từ ES `crawler-gaps`."""
+    from elasticsearch import helpers
+
+    from taxi.es import client
+
+    es = client()
+    rows = []
+    if es.indices.exists(index=GAPS_INDEX):
+        for hit in helpers.scan(es, index=GAPS_INDEX, query={"query": {"match_all": {}}}):
+            doc = hit["_source"]
+            rows.append(
+                (
+                    doc["source"],
+                    datetime.fromisoformat(doc["gap_start"]),
+                    datetime.fromisoformat(doc["gap_end"]),
+                )
+            )
+    return spark.createDataFrame(rows, GAP_SCHEMA)
+
+
+def _in_gap(df: DataFrame, gaps: DataFrame | None, time_col: str) -> DataFrame:
+    """Thêm cột `in_gap`: thời điểm `time_col` nằm trong một khoảng đã báo của cùng nguồn."""
+    if gaps is None:
+        return df.withColumn("in_gap", F.lit(False))
+    g = gaps.select(
+        F.col("source").alias("g_source"), F.col("gap_start"), F.col("gap_end")
+    ).distinct()
+    cond = (
+        (F.col("source") == F.col("g_source"))
+        & (F.col(time_col) >= F.col("gap_start"))
+        & (F.col(time_col) < F.col("gap_end"))
+    )
+    hit = (
+        df.select("source", time_col)
+        .distinct()
+        .join(F.broadcast(g), cond)
+        .select("source", time_col)
+        .distinct()
+        .withColumn("in_gap", F.lit(True))
+    )
+    return df.join(hit, ["source", time_col], "left").fillna(False, subset=["in_gap"])
+
+
 # ---------------------------------------------------------------- đối soát
 def _ts(value: datetime) -> Column:
     return F.expr(f"TIMESTAMP'{value:%Y-%m-%d %H:%M:%S}'")
@@ -106,7 +155,11 @@ def _count(cond: Column) -> Column:
 
 
 def trip_report(
-    parsed: DataFrame, truth: DataFrame, cutoff: datetime, since: datetime | None = None
+    parsed: DataFrame,
+    truth: DataFrame,
+    cutoff: datetime,
+    since: datetime | None = None,
+    gaps: DataFrame | None = None,
 ) -> DataFrame:
     """Một dòng mỗi (hour, source) với các chỉ số TRIP_METRICS."""
     trips = trips_of(parsed)
@@ -134,7 +187,8 @@ def trip_report(
     if since is not None:
         due = due.where(F.col("first_available_at") >= _ts(since))
     joined = (
-        due.join(latest, "trip_uid", "left")
+        _in_gap(due, gaps, "first_available_at")
+        .join(latest, "trip_uid", "left")
         .join(dlq, "trip_uid", "left")
         .join(dups, "trip_uid", "left")
     )
@@ -142,12 +196,14 @@ def trip_report(
     final_due = (F.col("final_available_at") <= _ts(cutoff)) & ~F.col("any_corrupt")
     status_ok = (F.col("final_status") == "voided") == (F.col("record_status") == "voided")
     wrong = crawled & final_due & ((F.col("record_version") != F.col("final_version")) | ~status_ok)
+    lost = ~crawled & F.col("in_dlq").isNull()
     expected = joined.groupBy(
         F.date_trunc("hour", "first_available_at").alias("hour"), "source"
     ).agg(
         F.count("*").alias("expected"),
         _count(crawled).alias("crawled"),
-        _count(~crawled & F.col("in_dlq").isNull()).alias("missing"),
+        _count(lost & ~F.col("in_gap")).alias("missing"),
+        _count(lost & F.col("in_gap")).alias("missing_in_gap"),
         F.sum(F.coalesce("dup_rows", F.lit(0))).alias("duplicates"),
         _count(wrong).alias("wrong_final_version"),
         _count(F.col("in_dlq").isNotNull()).alias("corrupt_in_dlq"),
@@ -164,7 +220,9 @@ def trip_report(
     return expected.join(extra, ["hour", "source"], "full").fillna(0, subset=TRIP_METRICS)
 
 
-def portal_report(parsed: DataFrame, truth: DataFrame, cutoff: datetime) -> DataFrame:
+def portal_report(
+    parsed: DataFrame, truth: DataFrame, cutoff: datetime, gaps: DataFrame | None = None
+) -> DataFrame:
     """Một dòng mỗi giờ (source = portal) với các chỉ số PORTAL_METRICS."""
     crawled = (
         portal_of(parsed)
@@ -180,6 +238,7 @@ def portal_report(parsed: DataFrame, truth: DataFrame, cutoff: datetime) -> Data
         )
     due = truth.where((F.col("hour") >= _ts(first_hour)) & (F.col("hour") <= last_hour))
     j = due.join(crawled.where(F.col("hour") <= last_hour), ["hour", "zone"], "full")
+    j = _in_gap(j.withColumn("source", F.lit("portal")), gaps, "hour")
     t = F.col("trips")
     # trang hiển thị `1.2k`: chấp nhận sai số làm tròn
     trips_ok = F.when(t >= 1000, F.abs(F.col("c_trips") - t) <= 50).otherwise(F.col("c_trips") == t)
@@ -189,11 +248,12 @@ def portal_report(parsed: DataFrame, truth: DataFrame, cutoff: datetime) -> Data
         & (F.abs(F.col("c_tip") - F.col("avg_tip")) <= 0.01)
     )
     both = t.isNotNull() & F.col("c_trips").isNotNull()
-    return j.groupBy("hour").agg(
-        F.lit("portal").alias("source"),
+    lost = t.isNotNull() & F.col("c_trips").isNull()
+    return j.groupBy("hour", "source").agg(
         _count(t.isNotNull()).alias("expected"),
         _count(F.col("c_trips").isNotNull()).alias("crawled"),
-        _count(t.isNotNull() & F.col("c_trips").isNull()).alias("missing"),
+        _count(lost & ~F.col("in_gap")).alias("missing"),
+        _count(lost & F.col("in_gap")).alias("missing_in_gap"),
         _count(t.isNull()).alias("extra"),
         _count(both & ~(trips_ok & money_ok)).alias("mismatch"),
     )
@@ -220,7 +280,7 @@ def to_docs(rows: list[dict], cutoff: datetime, until: datetime) -> list[dict]:
 
 
 def failing(docs: list[dict]) -> list[dict]:
-    """Giờ đã trọn trong cửa sổ mà vẫn còn bản ghi mất."""
+    """Giờ đã trọn trong cửa sổ mà vẫn còn bản ghi mất không nằm trong khoảng đã báo."""
     return [d for d in docs if d["complete"] and d["missing"] > 0]
 
 
@@ -257,8 +317,9 @@ def main(argv: list[str] | None = None) -> int:
     cutoff = until - timedelta(minutes=args.lag_minutes)
     spark = build_spark_session("c5_reconcile")
     parsed = parse_values(read_raw(spark, args.origin)).cache()
-    trips = trip_report(parsed, read_truth(spark, "truth"), cutoff, args.since)
-    portal = portal_report(parsed, read_truth(spark, "portal"), cutoff)
+    gaps = read_gaps(spark)
+    trips = trip_report(parsed, read_truth(spark, "truth"), cutoff, args.since, gaps)
+    portal = portal_report(parsed, read_truth(spark, "portal"), cutoff, gaps)
     rows = [r.asDict() for r in trips.unionByName(portal, allowMissingColumns=True).collect()]
     parsed.unpersist()
     spark.stop()
