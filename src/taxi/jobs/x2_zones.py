@@ -231,7 +231,7 @@ def write_outputs(geojson: dict, centroids: list[dict]) -> tuple[Path, Path]:
 
 
 def index_centroids(centroids: list[dict]) -> int:
-    from taxi.esindex import index_docs
+    from taxi.es import index_docs
 
     docs = [
         {

@@ -267,7 +267,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"C5 until={until:%Y-%m-%d %H:%M} cutoff={cutoff:%Y-%m-%d %H:%M}")
     print(summary(docs))
     if not args.no_es and docs:
-        from taxi.esindex import index_docs
+        from taxi.es import index_docs
 
         n = index_docs(INDEX, docs, "id", ES_PROPERTIES)
         print(f"ES {INDEX}: {n} document")
