@@ -483,6 +483,9 @@ def main() -> int:
     try:
         stack.up()
         run(stack, "bronze", [PY, "-m", "taxi.jobs.upload_bronze", "--start", args.history])
+        # B5 cần thời tiết, ngày lễ, tâm zone trên Silo (dùng cache local, không gọi mạng)
+        run(stack, "x1-reference", [PY, "-m", "taxi.jobs.x1_external"])
+        run(stack, "x2-zones", [PY, "-m", "taxi.jobs.x2_zones"])
         uvicorn = [PY, "-m", "uvicorn", "--host", "127.0.0.1", "--port"]
         stack.start("simulator", [*uvicorn, str(PORTS["sim"]), "simulator.app:app"])
         stack.start("api", [*uvicorn, str(PORTS["api"]), "serving.api:app"])
