@@ -146,7 +146,7 @@ dashboards: ## Import các dashboard và data view Kibana
 check-lambda: ## Kiểm tra alias và API quanh batch_cutoff của stack đang chạy
 	$(PY) scripts/verify_lambda.py
 
-test-lambda: ## O7: test end-to-end Lambda trên stack riêng (~35 phút, ARGS=--keep để giữ lại)
+test-lambda: ## O7: test end-to-end Lambda trên stack riêng (~20 phút, ARGS=--keep để giữ lại)
 	$(PY) scripts/test_lambda.py $(ARGS)
 
 health: ## D1: kiểm tra từng thành phần (ES, Kafka, Silo, Airflow, simulator, crawler, stream, ML)
