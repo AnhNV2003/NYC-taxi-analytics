@@ -185,7 +185,15 @@ def evaluate(profiles: dict[tuple[str, str], dict], rules: dict) -> list[dict]:
     exempt = {e["period"]: e["reason"] for e in rules.get("psi_exempt", [])}
     window = rules["psi"]["baseline_months"]
 
+    min_rows = rules.get("min_rows", 0)
+    overrides = rules.get("source_flag_rates", {})
+
     def add(period, source, check, value, limit, note=""):
+        level = _level(value, limit)
+        rows = profiles[(period, source)]["rows"]
+        if level == "error" and check != "rows" and rows < min_rows:
+            # quá ít dòng thì tỉ lệ nhiễu, chỉ cảnh báo
+            level, note = "warn", f"{rows} dòng < min_rows {min_rows}"
         checks.append(
             {
                 "period": period,
@@ -194,7 +202,7 @@ def evaluate(profiles: dict[tuple[str, str], dict], rules: dict) -> list[dict]:
                 "value": round(float(value), 6),
                 "warn": limit.get("warn"),
                 "error": limit.get("error"),
-                "level": _level(value, limit),
+                "level": level,
                 "note": note,
             }
         )
@@ -207,7 +215,7 @@ def evaluate(profiles: dict[tuple[str, str], dict], rules: dict) -> list[dict]:
         add(period, source, "rows", 0 if rows > 0 else 1, {"error": 0}, f"{rows} dòng")
         if not rows:
             continue
-        for flag, limit in rules["flag_rates"].items():
+        for flag, limit in {**rules["flag_rates"], **overrides.get(source, {})}.items():
             add(period, source, f"flag:{flag}", prof["flags"].get(flag, 0) / rows, limit)
         for col, count in prof["nulls"].items():
             add(period, source, f"null:{col}", count / rows, rules["null_rate"])

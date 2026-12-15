@@ -1,7 +1,7 @@
 # DC6: ngưỡng cổng chất lượng silver theo tháng x nguồn.
 # Ngưỡng lấy từ profile 92 tháng lịch sử (2016-01 -> 2023-08, rule 1.1.0): warn ~2x, error ~5x
 # mức cao nhất đã quan sát. Vượt error thì DAG dừng, view cũ vẫn phục vụ.
-version: 1.0.0
+version: 1.1.0
 required_columns:
   [pickup_datetime, pu_location_id, do_location_id, fare_amount, total_amount, trip_distance]
 null_rate: {warn: 0.001, error: 0.01}  # quan sát: 0 ở mọi tháng
@@ -19,6 +19,17 @@ flag_rates:  # quan sát lớn nhất (tháng)
   negative_amount: {warn: 0.005, error: 0.02}  # 0.15% (2023-08)
   out_of_period: {warn: 0.005, error: 0.02}  # 0.06% (2020-04)
   unknown_zone: {warn: 0.05, error: 0.10}  # 2.4% (2019-01)
+# Nguồn mh chỉ chở vendor 6 (Myle) / 7 (Helix): dữ liệu gốc của TLC luôn thiếu meter, zone đón 265,
+# phút = 09 (silver 2023-02..08: missing_meter_data 100%, unknown_zone 100%, bad_duration 40%,
+# implausible_speed 19%). Ngưỡng chung lấy từ cả yellow nên không áp được cho nguồn này.
+source_flag_rates:
+  mh:
+    bad_duration: {warn: 0.6, error: 0.8}
+    implausible_speed: {warn: 0.3, error: 0.5}
+    missing_meter_data: {warn: null, error: null}
+    unknown_zone: {warn: null, error: null}
+# Kỳ x nguồn ít hơn số dòng này thì error hạ xuống warn (tỉ lệ quá nhiễu).
+min_rows: 1000
 histograms:
   trip_distance: [0.5, 1, 2, 3, 5, 10, 20]
   fare_amount: [5, 10, 15, 20, 30, 50, 80]

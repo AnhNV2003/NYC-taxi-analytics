@@ -70,3 +70,17 @@ def test_empty_partition_is_error():
 def test_repo_rules_load():
     rules = load_rules()
     assert {"required_columns", "flag_rates", "histograms", "psi"} <= set(rules)
+
+
+def test_source_overrides_and_min_rows():
+    rules = {
+        **RULES,
+        "min_rows": 500,
+        "source_flag_rates": {"mh": {"bad_amount": {"warn": None, "error": None}}},
+    }
+    profiles = {
+        ("2023-09", "mh"): prof(bad=1000),
+        ("2023-09", "tlc"): prof(rows=100, bad=50),
+    }
+    checks = evaluate(profiles, rules)
+    assert levels(checks, "2023-09", "flag:bad_amount") == ["ok", "warn"]
