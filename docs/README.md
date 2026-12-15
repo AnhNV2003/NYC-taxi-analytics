@@ -61,7 +61,17 @@ Nạp phần lịch sử (trước `SIM_START`, mặc định 2016-01 → 2023-0
 
 ```bash
 make bronze              # chạy lại an toàn: file đã có thì bỏ qua, bronze không bao giờ bị ghi đè
-make bronze START=2023-06   # dữ liệu mẫu cho máy yếu (R5): chỉ 3 tháng cuối
+```
+
+Dữ liệu mẫu cho máy yếu (R5), khoảng 160 MB: `make sample` tạo `dataset/sample/` gồm
+`parquet/` (lịch sử 2023-06 → 2023-08 và tuần giả lập 2023-09-01 → 2023-09-07, cùng layout với
+`dataset/parquet/`), `schema/` (mỗi phiên bản schema TLC một file 20.000 dòng, hiện có 9 phiên bản)
+và `manifest.json`. Dùng mẫu thay dữ liệu đầy đủ bằng cách đặt biến môi trường:
+
+```bash
+make sample
+export DATASET_DIR=dataset/sample/parquet HISTORICAL_START=2023-06-01
+make bronze sim-build    # sim-build từ mẫu cho đúng kho giả lập của tuần dev
 ```
 
 Phần giả lập (`SIM_START` → `SIM_END`) **không** nạp vào bronze; simulator đọc trực tiếp từ
@@ -207,20 +217,29 @@ make test   # pytest
 
 ## Điều phối và demo trên một máy
 
-Sau khi các service và bucket đã sẵn sàng, làm lần lượt:
+Từ checkout mới (đã có `venv` và `.env`, mục 1), `make demo` chạy lần lượt (xem `make -n demo`):
 
 ```bash
-make bronze
-make silver
-make gold CUTOFF=2023-09-01
+make up-all                                   # Silo, Kafka, ES, Kibana, Airflow + bucket, topic
+venv/bin/python src/download_reference_data.py
+venv/bin/python src/install_dataset.py        # bỏ qua file đã tải
+make external                                 # X1 thời tiết, ngày lễ; X2 zone
+make bronze silver gold
 make publish SINCE=all
 make handoff
+make features train                           # DC7 rồi A2 (cần lịch sử từ 2021-12)
 make sim-build
-make sim crawl stream api
-make train
-make up-all
+make sim crawl stream api forecast alerts-live
 make dashboards
+make health
 ```
+
+Mỗi bước chạy lại an toàn, lỗi ở bước nào thì sửa rồi chạy tiếp từ bước đó. `make health` in
+OK/FAIL cho từng thành phần: Elasticsearch, Kibana, Kafka (đủ topic `raw.*`), Silo (bucket),
+Airflow (health + đủ 4 DAG, báo DAG đang tạm dừng), đồng hồ simulator, crawler (metrics trong 5
+phút thật), speed layer (`realtime-zone-demand` trễ ≤ 2 giờ ảo), alias `zone-demand` khớp
+`lambda-state` + API, dự báo (trễ ≤ 3 giờ ảo); exit code 1 nếu có FAIL. Khi simulator đã chạy
+hết, độ trễ tính tới `SIM_END`.
 
 Airflow trên localhost:8080 có các DAG `lambda_recompute`, `ml_forecast`, `ml_retrain`
 và `maintenance`. Các DAG tạm dừng khi mới cài. Batch chỉ đánh giá model khi bật
@@ -274,9 +293,31 @@ lần). Ô có dưới 30 chuyến hoặc dưới 5 ngày bị đánh dấu `rel
 - Giới hạn: chưa tính thời gian chờ khách hay xếp hàng sân bay, nên sân bay bị đánh giá cao; tip chỉ
   ghi nhận khi trả thẻ.
 
-Khi cả hai phía cutoff đã có dữ liệu, `make test-lambda` so sánh alias `zone-demand` và API
-`/demand` với từng index cụ thể quanh cutoff. Dùng `make reconcile` để đối chiếu số chuyến
-crawler với ground truth của simulator theo nguồn và giờ.
+Khi cả hai phía cutoff đã có dữ liệu, `make check-lambda` so sánh alias `zone-demand` và API
+`/demand` với từng index cụ thể quanh cutoff của stack đang chạy. Dùng `make reconcile` để đối
+chiếu số chuyến crawler với ground truth của simulator theo nguồn và giờ.
+
+### Test end-to-end Lambda (O7, `make test-lambda`)
+
+Chạy trên một stack riêng nên không đụng stack dev: compose project `nyc-taxi-o7` (Silo, Kafka,
+ES ở cổng 9400/9492/9420, volume riêng), simulator ở cổng 8420 với đồng hồ riêng (dùng chung
+`dataset/sim_store`), crawler, S2/S4 và API (cổng 8421) chạy từ venv. Script nạp tháng 2023-08 từ
+`dataset/sample/` (`make sample`) vào bronze, chạy 12 giờ ảo, gọi đúng các bước của DAG
+`lambda_recompute` (cutoff 06:00), rồi kiểm tra:
+
+- (a) alias và API khớp từng index quanh cutoff, phía batch khớp số đếm từ silver theo đúng định
+  nghĩa B3;
+- (b) silver mang đúng `final_version`/`final_status` của ground truth với mọi chuyến đã chốt
+  trước lúc recompute (có bản sửa và bản huỷ đến muộn), không thiếu, không thừa chuyến;
+- (c) handoff xoá real-time cũ hơn `cutoff - 7 ngày`, giữ phần trong hạn nhưng alias không phục
+  vụ phần trước cutoff;
+- (d) recompute thứ hai (cutoff 09:00) bị làm hỏng ở B4/O3 sau khi đã ghi một phần index: alias,
+  `lambda-state` và kết quả API không đổi; chạy lại bước hỏng thì đổi sang cutoff mới, (a) và (b)
+  vẫn đạt.
+
+Cần khoảng 8 GB RAM trống (mỗi job Spark giới hạn 4 GB, chờ đủ 4.5 GB trống mới chạy). Log và kết
+quả (`result.json`) nằm trong `/tmp/o7-e2e-*`; stack test được dọn khi xong, `ARGS=--keep` để giữ
+lại (dọn tay: `docker compose -p nyc-taxi-o7 down -v`). Exit code 1 nếu có phần FAIL.
 
 `make eda START=2023-08 END=2023-08` chạy profiling PySpark và ghi kết quả xuống `gold/eda/`.
 `make features START=2023-08-28 END=2023-09-01` ghi một phiên bản dataset zone × giờ ở
