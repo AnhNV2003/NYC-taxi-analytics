@@ -102,7 +102,9 @@ def forecast(issue):
 
     es = esu.client()
     esu.ensure_templates(es)
-    step(es, datetime.fromisoformat(issue), 3)
+    # True khi O6 xin retrain: DAG dùng để kích hoạt `ml_retrain`
+    watch = step(es, datetime.fromisoformat(issue), 3)["drift"]
+    return bool(watch and watch["retrain"])
 
 
 def forecast_hour():
