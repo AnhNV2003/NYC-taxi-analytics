@@ -71,6 +71,7 @@ _ES_TYPES = {
     T.LongType: "long",
     T.DoubleType: "double",
     T.StringType: "keyword",
+    T.BooleanType: "boolean",
     T.TimestampType: "date",
     T.DateType: "date",
 }

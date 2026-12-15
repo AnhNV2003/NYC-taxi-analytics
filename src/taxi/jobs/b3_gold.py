@@ -3,6 +3,8 @@
 Mỗi view là một hàm nhận DataFrame silver, dùng lại được trong test và ML. Chỉ dùng dòng có
 pickup < `cutoff` (mặc định SIM_START). Các view hồ sơ (baseline, net flow, earnings, profile) tính
 trên lưới zone × giờ đầy đủ (kể cả giờ 0 chuyến) của `weeks` tuần ngay trước cutoff.
+B5 (`taxi.jobs.b5_enrich`) gắn thuộc tính zone, thời tiết, ngày lễ vào `zone_hourly_demand` và
+`daily_kpi`.
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ from pyspark.sql import functions as F
 
 from project_config import DEFAULT_ZONE_LOOKUP_PATH, SIM_START
 from spark_session import build_spark_session
+from taxi.jobs.b5_enrich import Reference, enrich_daily, enrich_hourly, load_reference
 from taxi.jobs.common import JOB_CONFIGS, default_run_id
 from taxi.storage import GOLD, SILVER_QUARANTINE, SILVER_TRIPS, key, object_store, s3a
 
@@ -391,10 +394,12 @@ def build_views(
     cutoff: datetime,
     weeks: int = DEFAULT_WEEKS,
     quarantine: DataFrame | None = None,
+    ref: Reference | None = None,
 ) -> dict[str, Callable[[], DataFrame]]:
     """{tên view: hàm sinh DataFrame}; chỉ dùng pickup < cutoff.
 
-    dq_monthly lọc theo tháng nguồn < cutoff để tổng mỗi tháng khớp bronze."""
+    dq_monthly lọc theo tháng nguồn < cutoff để tổng mỗi tháng khớp bronze. Có `ref` thì làm giàu
+    (B5) `zone_hourly_demand` và `daily_kpi`."""
     before = silver.where(F.col("pickup_datetime") < ts(cutoff))
     start = cutoff - timedelta(weeks=weeks)
     # lùi 6 giờ để đếm cả dropoff trong cửa sổ của chuyến đón trước cửa sổ
@@ -405,11 +410,14 @@ def build_views(
     def month_before(df: DataFrame) -> DataFrame:
         return df.where(F.make_date("year", "month", F.lit(1)) < ts(cutoff).cast("date"))
 
+    def enrich(df: DataFrame, how: Callable[[DataFrame, Reference], DataFrame]) -> DataFrame:
+        return how(df, ref) if ref is not None else df
+
     dq_quarantine = month_before(quarantine) if quarantine is not None else None
     return {
-        "zone_hourly_demand": lambda: zone_hourly_demand(before, zones),
+        "zone_hourly_demand": lambda: enrich(zone_hourly_demand(before, zones), enrich_hourly),
         "od_daily": lambda: od_daily(before, zones),
-        "daily_kpi": lambda: daily_kpi(sums),
+        "daily_kpi": lambda: enrich(daily_kpi(sums), enrich_daily),
         "monthly_trend": lambda: monthly_trend(sums),
         "dq_monthly": lambda: dq_monthly(month_before(silver), dq_quarantine),
         "zone_hour_baseline": lambda: zone_hour_baseline(grid, zones, start, cutoff),
@@ -450,7 +458,7 @@ def run(spark: SparkSession, run_id: str, cutoff: datetime, weeks: int) -> dict:
     silver = spark.read.parquet(s3a(SILVER_TRIPS))
     quarantine = spark.read.parquet(s3a(SILVER_QUARANTINE))
     zones = zone_lookup(spark).cache()
-    views = build_views(silver, zones, cutoff, weeks, quarantine)
+    views = build_views(silver, zones, cutoff, weeks, quarantine, load_reference(spark))
     manifest = {
         "run_id": run_id,
         "batch_cutoff": iso_ny(cutoff),
