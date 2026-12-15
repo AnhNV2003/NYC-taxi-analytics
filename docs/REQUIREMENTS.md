@@ -687,9 +687,9 @@ cách đánh giá, và có số liệu nền từ EDA v1 (`docs/DATA_INSIGHTS.md
 | A4 | **Khuyến nghị điều xe** (feedback loop) | Điều phối viên → điều xe trống đến zone nào | Chênh lệch cầu dự báo − cung sắp có, xếp hạng Top 10, đo độ chính xác | O8, S2, O5 | M | ✅* |
 | A5 | Phát hiện ngày/giờ bất thường & sự kiện | Điều phối, quản lý → hiểu nguyên nhân biến động | z-score theo cùng khung giờ, đối chiếu thời tiết/ngày lễ | B3, B5 | S | |
 | A6 | Phân cụm zone theo nhịp hoạt động (tuỳ chọn) | Quản lý, ML → nhóm khu vực có hành vi giống nhau | KMeans trên profile 168 giờ đã chuẩn hoá | B3, E5 | S | |
-| A7 | Đánh giá tác động chính sách giá | Phân tích chính sách → phí có làm giảm chuyến không | Difference-in-differences (phí congestion 2019, phí CBD 2025) | B3 | M | |
+| A7 | Đánh giá tác động chính sách giá | Phân tích chính sách → phí có làm giảm chuyến không | Difference-in-differences (phí congestion 2019, phí CBD 2025) | B3 | M | ✅* |
 | A8 | Hành vi tip (tuỳ chọn) | Tài xế, quản lý → yếu tố nào quyết định tip | Logistic regression / GBT trên `ml/trip_tip` | DC7, E3 | M | |
-| A9 | Thu nhập tài xế theo zone × giờ | Tài xế → nên chạy giờ nào, ở đâu | $/phút có khách + khoảng tin cậy (bootstrap) | B3 | S | |
+| A9 | Thu nhập tài xế theo zone × giờ | Tài xế → nên chạy giờ nào, ở đâu | $/phút có khách + khoảng tin cậy (bootstrap) | B3 | S | ✅ |
 
 \* thuộc critical path của **phần ML**, chạy song song với chuỗi streaming (mục 5).
 
