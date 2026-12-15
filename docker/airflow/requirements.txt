@@ -8,3 +8,4 @@ apache-airflow-providers-apache-spark==6.3.5
 pandas
 httpx
 lxml
+lightgbm>=4.6,<5
