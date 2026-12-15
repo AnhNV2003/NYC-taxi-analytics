@@ -8,6 +8,8 @@ from pyarrow import fs
 from taxi import es as esu
 from taxi.storage import STATE, key, object_store
 
+TRIPS = "realtime-trips"
+
 
 def check_bronze():
     store = object_store()
@@ -53,4 +55,13 @@ def prune():
             index=realtime,
             conflicts="proceed",
             query={"range": {"window_start": {"lt": before.isoformat()}}},
+        )
+    # Chuyến realtime trước cutoff đã có ở batch, chỉ giữ thêm 7 ngày.
+    if es.exists(index="lambda-state", id="zone-demand") and es.indices.exists(index=TRIPS):
+        state = es.get(index="lambda-state", id="zone-demand")["_source"]
+        before = datetime.fromisoformat(state["batch_cutoff"]) - timedelta(days=7)
+        es.delete_by_query(
+            index=TRIPS,
+            conflicts="proceed",
+            query={"range": {"pickup_datetime": {"lt": before.isoformat()}}},
         )
