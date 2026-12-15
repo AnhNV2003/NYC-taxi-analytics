@@ -488,3 +488,56 @@ Mở `report.json` để xem MAE, WAPE và trọng số GBT đã chọn. Cả ha
 nằm trước mốc bắt đầu replay và lưu kết quả riêng. Xem
 [nhật ký thực nghiệm A2](A2_EXPERIMENTS.md) để đối chiếu thay đổi và điểm
 của mỗi lượt.
+
+## Dashboard Kibana (K0–K8)
+
+Dashboard được viết dưới dạng code trong `scripts/kibana_sync.py`. Script sinh
+`kibana/taxi.ndjson` gồm data view, visualization Vega/markdown, saved search và
+dashboard, rồi import qua saved objects API (ghi đè các object `nyc-taxi-*`).
+
+```bash
+venv/bin/python scripts/kibana_sync.py generate   # sinh kibana/taxi.ndjson
+make dashboards                                   # import vào Kibana
+# chụp ảnh cho báo cáo; cần venv riêng có playwright + pillow
+python3 -m venv .venv && .venv/bin/pip install playwright pillow requests
+.venv/bin/python -m playwright install chromium
+.venv/bin/python scripts/kibana_sync.py screenshot   # ghi docs/figures/dashboards/k*.png
+```
+
+Lệnh `screenshot` mở từng dashboard với khoảng thời gian từ 2016 tới nay. Lệnh
+trả exit code 1 nếu có panel báo lỗi.
+
+| Dashboard | Nội dung chính | Ảnh |
+|---|---|---|
+| K0 Dữ liệu & 3V | Chuyến theo tháng tách batch/real-time, bản ghi theo nguồn, throughput micro-batch, heatmap cờ DQ × tháng, cờ DQ theo nguồn, tỷ lệ null | [k0](figures/dashboards/k0.png) |
+| K1 Thị trường & chính sách | Chuyến, doanh thu, giá TB theo tháng có vạch sự kiện; heatmap giờ × thứ; mùa vụ; thị phần hãng; bản đồ zone; đường Lorenz; tỷ trọng borough theo năm; kết quả DiD A7 | [k1](figures/dashboards/k1.png) |
+| K2 Real-time | Bản đồ lượt đón 5 phút, top zone đón/trả, cảnh báo S3, độ trễ pipeline; tự làm mới 10 s | [k2](figures/dashboards/k2.png) |
+| K3 Điều phối & dự báo | Bản đồ thiếu xe giờ tới, Top 10 zone kèm lý do, dự báo so với thực tế, precision@10, WAPE, drift O6 | [k3](figures/dashboards/k3.png) |
+| K4 Crawler & nguồn | Throughput, lỗi 429/5xx/mạng, độ trễ crawl, backlog catch-up, DLQ, sửa/huỷ C7, đối soát C5, khoảng mất | [k4](figures/dashboards/k4.png) |
+| K5 Lambda & pipeline | Các lần chạy batch, `batch_cutoff` và index đang phục vụ, chuyến quanh cutoff theo tầng, cổng DQ DC6 | [k5](figures/dashboards/k5.png) |
+| K6 Tài xế & tip | $/phút borough × giờ, sân bay so với nơi khác, top ô thu nhập chắc chắn, tốc độ và tip % theo giờ, tỷ lệ không tip theo borough | [k6](figures/dashboards/k6.png) |
+| K7 Gian lận & bất thường | Chuyến nghi vấn theo số luật vi phạm, phân bố theo nguồn/zone/giờ, lịch ngày bất thường A5, cảnh báo S3 | [k7](figures/dashboards/k7.png) |
+| K8 Nền tảng | Quy ước chung, bảng mốc sự kiện, nhãn nguyên nhân trong `events`, Discover chuyến bị gắn cờ | [k8](figures/dashboards/k8.png) |
+
+Quy ước:
+
+- Index batch lọc theo event time. Index real-time lọc theo `processed_at`
+  (giờ thật). Riêng `realtime-alerts` chỉ có `window_start`.
+- Mỗi nguồn và hãng có màu cố định. Tiêu đề panel ghi đơn vị. Phần mô tả panel
+  ghi câu hỏi và index.
+- Bản đồ vẽ điểm tại tâm zone lấy từ index `zones` (X2). Kibana không tải được
+  bản đồ nền khi offline. Vega-Lite `lookup` cũng lỗi trong Kibana, nên các
+  panel cần ghép với `zones` viết bằng Vega.
+- Vạch sự kiện (phí congestion 2019-02, COVID 2020-03, tăng cước 2022-12-19,
+  mốc 80/20, phí CBD 2025-01-05) được khai báo trong `EVENTS`. Index `events`
+  hiện chỉ chứa ngày bất thường của A5.
+
+Phần chưa có dữ liệu:
+
+- Dung lượng theo tháng, timeline phiên bản schema và phân phối
+  `gold/eda/distributions` chưa được ghi vào ES.
+- So sánh batch với stream (N4), điểm gian lận A3 (`ml-fraud-scores`) và
+  index `trips-sample` chưa có job sinh ra. K8 dùng `realtime-trips` để
+  drill-down.
+- Lý do điều xe được suy ra từ các trường của A4. Index chưa có cờ thời tiết
+  hay ngày bất thường.
