@@ -118,8 +118,10 @@ query: ## Thử truy vấn Spark SQL trên gold
 recompute: ## Kích hoạt DAG lambda_recompute
 	$(COMPOSE) --profile orchestration exec -T airflow airflow dags trigger lambda_recompute $(if $(CUTOFF),--conf '{"cutoff":"$(CUTOFF)"}')
 
-eda: ## Profiling cột TLC và phân phối (START/END=YYYY-MM)
-	$(PY) -m taxi.eda.profile $(if $(START),--start $(START)) $(if $(END),--end $(END)) --publish
+eda: ## EDA E1-E6 vào gold/eda/* + ES (START/END=YYYY-MM, FORCE=1 để quét lại)
+	$(PY) -m taxi.eda.profile --start $(or $(START),2016-01) --end $(or $(END),2026-09) --publish
+	$(PY) -m taxi.eda.scan --start $(or $(START),2016-01) --end $(or $(END),2026-09) $(if $(FORCE),--force)
+	$(PY) -m taxi.eda.summarize --publish
 
 features: ## Ghi dataset dự báo có version lên Silo (START/END là ngày New York)
 	$(PY) -m taxi.jobs.dc7_demand $(if $(START),--start $(START)) $(if $(END),--end $(END))

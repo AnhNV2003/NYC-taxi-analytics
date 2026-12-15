@@ -135,7 +135,12 @@ def distributions(df: DataFrame) -> DataFrame:
         long.withColumn("sign", sign)
         .withColumn("bin", F.when(~missing, bucket))
         .groupBy("measure", "sign", "bin")
-        .agg(F.count("*").alias("n_all"), F.count_if("valid").alias("n_valid"))
+        .agg(
+            F.count("*").alias("n_all"),
+            F.count_if("valid").alias("n_valid"),
+            F.min("value").alias("min"),
+            F.max("value").alias("max"),
+        )
     )
     lower = F.pow(F.lit(10.0), F.col("bin") / BINS_PER_DECADE)
     upper = F.pow(F.lit(10.0), (F.col("bin") + 1) / BINS_PER_DECADE)
