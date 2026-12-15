@@ -196,14 +196,76 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
 **Lệch 80/20**: chưa đo (cần PSI/KS ở E6). Có thể đoán trước vài điểm lệch: giá sau 12/2022, tỷ lệ
 `payment_type = 0`, tỷ trọng ngoại ô 2025. Phải kiểm tra trước khi chốt cách chia tập ML (DC7).
 
-## 7. Việc còn lại cho nhóm E
+## 7. Tổng hợp EDA v2 (E7)
 
-- E1: profile đủ mọi cột × tháng (bản này mới có các cột chính).
-- E2: histogram có chia bin, tốc độ, các thành phần phụ phí (`extra`, `mta_tax`, `improvement_surcharge`).
-- E3: ma trận tương quan; kiểm tra tổng tiền khớp các thành phần; mô hình giá theo `RatecodeID` và giai đoạn cước.
-- E4: autocorrelation; đối chiếu ngày bất thường với thời tiết (X1).
-- E5: Lorenz/Gini, ma trận OD, phân cụm zone, hồi phục theo zone.
-- E6: PSI/KS giữa 80% và 20%; `request_source` (2026).
+Chạy lại bằng PySpark trên đủ 689,093,408 dòng 2016-01 → 2026-09, mỗi file qua đúng bước làm sạch của
+B1 (`make eda` = `taxi.eda.scan` + `taxi.eda.summarize --publish`). Kết quả lưu ở `gold/eda/<view>` và
+alias ES `eda`. Mỗi dòng: **phát hiện → số liệu → dùng ở đâu**.
+
+### 7.1 Ngưỡng làm sạch (E2 → DC)
+
+| Đo | p99 | p99.9 | Quy tắc | Tỉ lệ bị cờ | Nếu dùng IQR |
+|---|---|---|---|---|---|
+| trip_distance (dặm) | 19.3 | 27.8 | `bad_distance`: 0–100 | 1.21% | 11.6% |
+| trip_duration_min | 64.4 | 1,413 | `bad_duration`: 1–240 | 1.17% | 5.5% |
+| avg_speed_mph | 34.9 | 54.3 | `implausible_speed`: > 80 | 0.08% | 5.8% |
+| fare_amount ($) | 70 | 111.6 | `bad_amount`: 0–1,000 | 0.76% | 8.8% |
+| passenger_count | 6 | 6 | `bad_passenger_count`: 0 hoặc > 6 | 0.90% | 7.8% |
+
+Ngưỡng nghiệp vụ chỉ gắn cờ khoảng 1% mỗi đo, còn IQR sẽ loại 5–12% dữ liệu (đuôi phải dài nhưng thật:
+chuyến sân bay, chuyến dài). Đây là lý do `conf/cleaning_rules.yaml` dùng ngưỡng cố định thay vì IQR.
+
+### 7.2 Mô hình giá (E3 → DC, A9)
+
+- Ratecode 1 (giá thường): fare ≈ $2.40 + $2.61/dặm + $0.50/phút sau tăng cước 2022-12, R² = 0.989
+  (trước đó $2.11 + $1.88/dặm + $0.36/phút, R² = 0.991). Chỉ dùng quãng đường thì R² còn 0.91.
+- Ratecode 2 (JFK) là giá khoán: $52 → $70, không phụ thuộc quãng đường.
+- Phần dư > 3σ chỉ 0.36% (vendor 1) và 0.64% (vendor 2) → cờ `fare_residual_outlier` dùng hệ số này.
+
+### 7.3 Thời gian (E4 → ML A2, K2)
+
+- Autocorrelation theo giờ: lag 1h = 0.93, lag 24h = 0.88, lag 168h = 0.92 (toàn thành phố); trung bình
+  zone thấp hơn (0.84 / 0.75 / 0.82). Chu kỳ tuần mạnh hơn chu kỳ ngày → feature lag 168h và trung bình
+  4 tuần cùng giờ.
+- Baseline WAPE zone×giờ trên tập validation A2 (2023-06 → 2023-08, 263 zone): lag 24h 28.0%, lag 168h
+  22.1%, trung bình 4 tuần cùng giờ **18.6%**. LightGBM A2 đạt 13.96% (h+1), tức giảm 25% so với baseline
+  tốt nhất. Năm 2020 trung bình 4 tuần tệ nhất (36.7%) vì nhu cầu đổi quá nhanh.
+- 274 ngày bất thường (|z| ≥ 3 so với cùng thứ của 8 tuần trước), đối chiếu với lễ và thời tiết X1:
+  47 ngày lễ, 35 ngày mưa ≥ 20 mm hoặc có tuyết, 192 ngày chưa giải thích → feature ngày lễ, mưa/tuyết
+  của B5 và chú thích sự kiện trên K4.
+
+### 7.4 Gãy cấu trúc (E4 → A7, ML)
+
+| Sự kiện | Ngày | Thay đổi đã trừ mùa (so với cùng kỳ năm trước) |
+|---|---|---|
+| Phụ phí tắc nghẽn | 2019-02-01 | total +18.1%, chuyến/ngày −4.3% |
+| COVID | 2020-03-22 | chuyến/ngày −95.0%, tốc độ +51.9% |
+| Tăng cước | 2022-12-19 | fare +33.4%, total +32.7% |
+| Phí CBD | 2025-01-05 | chuyến/ngày +9.6%, tốc độ +4.7% |
+
+Hệ quả: ML chỉ học từ sau 2022-12 (cùng chế độ giá), A7 đo tác động bằng DiD thay vì so trước/sau.
+
+### 7.5 Không gian (E5 → K5, A4)
+
+- Tập trung cao: Gini 0.82–0.86; 10% zone đầu chiếm 33–39% số chuyến; 50% zone đầu chiếm khoảng 90–97%.
+  Từ 2025 nhu cầu dàn đều hơn (Gini 0.86 → 0.82).
+- Manhattan chiếm khoảng 90% lượt đón nhưng chỉ 80% doanh thu; sân bay chiếm 5–8% lượt đón nhưng 15–20% doanh thu
+  (khoảng $50/chuyến so với $14–17).
+- Phân cụm 231 zone đủ chuyến theo profile 168 giờ ra 5 cụm (50/66/27/16/72 zone), dùng trên bản đồ K5.
+
+### 7.6 Lệch giữa 80% lịch sử và 20% mô phỏng (E6 → DC7, O6)
+
+PSI cao ở các cột tiền: `improvement_surcharge` 9.75, `cbd_congestion_fee` 5.91, `extra` 3.27,
+`congestion_surcharge` 1.82, `total_amount` 1.22, `fare_amount` 0.66. Cột hành vi gần như không lệch:
+`trip_distance` 0.05, `trip_duration_min` 0.07, `avg_speed_mph` 0.06. Hệ quả: model nhu cầu (dựa trên
+số chuyến) chuyển được sang 20%, còn mọi model dùng tiền phải chia theo giai đoạn giá; O6 theo dõi WAPE
+thay vì phân phối tiền.
+
+### 7.7 Chất lượng theo năm (E6)
+
+- `payment_type = 0` (thiếu dữ liệu đồng hồ) tăng từ 0.5% (2019) lên 24.6% (2025) và 26.6% (2026).
+  Ngưỡng `missing_meter_data` trong DC6 vì thế là warn 30% / error 40%.
+- Vendor 6 (Myle) luôn thiếu meter, zone đón 265, phút = 09. DC6 đặt ngưỡng riêng cho nguồn `mh`.
 
 ## Kiểm chứng pipeline trên host
 
