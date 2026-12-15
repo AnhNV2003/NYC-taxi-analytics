@@ -260,6 +260,37 @@ DASHBOARDS[4][1].append(
     )
 )
 
+DASHBOARDS[1][1].append(
+    (
+        "Tác động phụ phí congestion 2019 (DiD, %)",
+        "Phí có làm giảm chuyến nội Manhattan không?",
+        "analytics-policy",
+        None,
+        "metric",
+        "effect_pct",
+    )
+)
+DASHBOARDS[3][1].append(
+    (
+        "WAPE trượt 24 giờ khi vượt ngưỡng (O6)",
+        "Model dự báo có đang xuống cấp?",
+        "ml-drift-alerts",
+        "window_start",
+        None,
+        "wape_24h",
+    )
+)
+DASHBOARDS[6][1].append(
+    (
+        "Thu nhập tối thiểu chắc chắn theo borough (A9, cận dưới 95%)",
+        "Khu nào trả tốt, chắc chắn tới đâu?",
+        "analytics-earnings",
+        None,
+        "borough",
+        "ci_low",
+    )
+)
+
 KEYWORD_FIELDS = {
     ("crawler-metrics", "source"): "source.keyword",
     ("eda-column-profile", "column"): "column.keyword",
@@ -267,6 +298,8 @@ KEYWORD_FIELDS = {
     ("batch-runs", "status"): "status",
     ("dq-checks", "status"): "status.keyword",
     ("analytics-trend", "vendor"): "vendor.keyword",
+    ("analytics-policy", "metric"): "metric.keyword",
+    ("analytics-earnings", "borough"): "borough.keyword",
 }
 
 
@@ -293,6 +326,9 @@ def visualization(number, position, panel):
             "avg_fare",
             "tip_pct",
             "null_rate",
+            "effect_pct",
+            "wape_24h",
+            "ci_low",
         }
         bucket["aggs"] = {"metric": {"avg" if average else "sum": {"field": metric}}}
     url = {"index": index, "body": {"size": 0, "aggs": {"chart": bucket}}}
@@ -309,6 +345,9 @@ def visualization(number, position, panel):
                 ],
             }
         }
+    elif index == "analytics-earnings":
+        # chỉ ô đủ chuyến để khoảng tin cậy có nghĩa
+        url["body"]["query"] = {"term": {"reliable": True}}
     elif time_field:
         url["%context%"] = True
         url["%timefield%"] = time_field
