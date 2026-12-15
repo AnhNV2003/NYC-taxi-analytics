@@ -63,6 +63,22 @@ def test_trip_report(spark):
     assert docs[-1]["hour"].endswith("-05:00")
 
 
+def test_missing_inside_reported_gap_is_explained(spark):
+    base = synthetic_records()[0]
+    a = base | {"trip_uid": "A", "rec_key": "A"}
+    parsed = parse_values(spark.createDataFrame([(_curb([a]),)], "value string"))
+    gaps = spark.createDataFrame(
+        [("curb", datetime(2023, 11, 20, 7), datetime(2023, 11, 20, 9)), ("mh", HOUR, CUTOFF)],
+        "source string, gap_start timestamp, gap_end timestamp",
+    )
+    rows = trip_report(parsed, _truth(spark), CUTOFF, gaps=gaps).collect()
+    got = {r["hour"]: r for r in rows if r["source"] == "curb"}[HOUR]
+    # B, C, D mất nhưng nằm trong khoảng curb đã báo; khoảng của nguồn khác không tính
+    assert (got["missing"], got["missing_in_gap"]) == (0, 3)
+    docs = to_docs([r.asDict() for r in rows], CUTOFF, CUTOFF)
+    assert failing(docs) == []
+
+
 def test_portal_report(spark):
     hour = datetime(2025, 3, 1, 14)  # giờ trong portal_html
     page = json.dumps(envelope("portal", portal_html(1), page=1))
