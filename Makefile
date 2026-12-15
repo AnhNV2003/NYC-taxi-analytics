@@ -10,7 +10,7 @@ export PYTHONPATH := src
 
 .PHONY: help up up-all down ps logs smoke lint test bronze sim-build sim crawl stream reconcile external train train-gbt forecast handoff api fixtures
 
-.PHONY: silver gold publish batch query recompute analytics dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke spark-airflow
+.PHONY: silver gold publish batch query recompute analytics policy earnings dashboards alerts alerts-live test-lambda eda features cluster-ui spark-up spark-worker spark-smoke spark-airflow
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -107,6 +107,12 @@ features: ## Ghi dataset dự báo có version lên Silo (START/END là ngày Ne
 analytics: ## Tạo A1/A5 và publish vào Elasticsearch (START/END là ngày New York)
 	$(PY) -m taxi.jobs.a1_trend --start $(START) --end $(END) --publish
 	$(PY) -m taxi.jobs.a5_anomalies --start $(START) --end $(END) --publish
+
+policy: ## A7: DiD phụ phí congestion 2019 và phí CBD 2025, publish analytics-policy
+	$(PY) -m taxi.jobs.a7_policy --publish
+
+earnings: ## A9: $/phút có khách + khoảng tin cậy bootstrap, publish analytics-earnings
+	$(PY) -m taxi.jobs.a9_earnings --publish
 
 alerts: ## Chạy phát hiện bất thường S3 (START/END là mốc giờ New York)
 	$(PY) -m taxi.jobs.s3_alerts --start $(START) --end $(END)

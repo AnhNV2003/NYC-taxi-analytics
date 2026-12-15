@@ -194,6 +194,43 @@ dữ liệu batch. A5 cần tám tuần lịch sử trước ngày bắt đầu 
 `make external`. Dùng `make alerts START=2023-09-01T00:00 END=2023-09-01T03:00` để chạy
 S3 trên một khoảng đã phát hoặc `make alerts-live` để bật service theo giờ ảo. Kibana ở localhost:5601 và API ở localhost:8001.
 
+### A7: tác động chính sách giá (`make policy`)
+
+Difference-in-differences trên silver, ±26 tuần quanh ngày hiệu lực, chỉ số theo tuần; OLS sai số
+chuẩn HC1, kiểm tra xu hướng song song bằng độ dốc chênh lệch giai đoạn trước. Kết quả:
+`gold/a7_policy_did`, `gold/a7_policy_weekly`, alias ES `analytics-policy`.
+
+| Chính sách | Nhóm xử lý / đối chứng | Chỉ số | DiD | 95% CI | p | Xu hướng song song (p) |
+|---|---|---|---|---|---|---|
+| Phụ phí congestion 2019-02-01 | nội Manhattan / không chạm Manhattan | số chuyến | -10.8% | [-16.2%, -4.9%] | 0.0004 | có (0.11) |
+| | | giá TB | -$1.02 | [-1.36, -0.67] | <0.001 | có (0.12) |
+| | | tốc độ TB | +0.38 mph | [-0.23, 0.99] | 0.22 | có (0.07) |
+| Phí CBD 2025-01-05 | đón/trả trong 38 zone CBD / còn lại | — | chưa đủ dữ liệu | | | |
+
+Đọc kết quả:
+- Phụ phí 2019 đi kèm giảm khoảng 11% chuyến nội Manhattan so với nhóm đối chứng; tốc độ không đổi
+  có ý nghĩa.
+- "Giá TB" là `fare_amount` (chưa gồm phụ phí). DiD âm chủ yếu do giá nhóm đối chứng tăng ($24.7 lên
+  $26.8, nhiều chuyến sân bay), giá nội Manhattan gần như đứng yên; không nên đọc là phụ phí làm giảm
+  giá.
+- Phí CBD cần dữ liệu 2024-07 → 2025-07 trong silver. Phần này thuộc 20% giả lập nên chỉ có khi
+  crawler đã chạy tới đó; job tự báo `insufficient_data` thay vì ước lượng thiếu.
+- Danh sách 38 zone CBD lấy từ dữ liệu: zone có trên 90% chuyến đón và trả bị thu
+  `cbd_congestion_fee` (TLC 2025-03). Các zone vắt ngang đường 60 (Central Park, Lincoln Square,
+  Upper East Side South) không tính.
+
+### A9: thu nhập tài xế (`make earnings`)
+
+(fare + tip) / phút có khách theo zone đón × giờ × loại ngày, cùng định nghĩa với gold
+`earnings_zone_hour`, 8 tuần trước mốc cắt. Khoảng tin cậy 95% bằng bootstrap theo khối ngày (500
+lần). Ô có dưới 30 chuyến hoặc dưới 5 ngày bị đánh dấu `reliable = false`. Kết quả:
+`gold/a9_earnings_ci`, alias ES `analytics-earnings`.
+
+- 2023-07-07 → 2023-09-01: 9,204 ô, 3,549 ô đáng tin; độ rộng khoảng tin cậy trung vị $0.115/phút.
+- Ngày thường: JFK $1.78/phút, LaGuardia $1.79/phút, Midtown Center $1.30/phút.
+- Giới hạn: chưa tính thời gian chờ khách hay xếp hàng sân bay, nên sân bay bị đánh giá cao; tip chỉ
+  ghi nhận khi trả thẻ.
+
 Khi cả hai phía cutoff đã có dữ liệu, `make test-lambda` so sánh alias `zone-demand` và API
 `/demand` với từng index cụ thể quanh cutoff. Dùng `make reconcile` để đối chiếu số chuyến
 crawler với ground truth của simulator theo nguồn và giờ.
