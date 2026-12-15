@@ -5,7 +5,8 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
-from airflow.providers.standard.operators.python import PythonOperator
+from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
 from airflow.sdk import DAG
 
 from project_config import (
@@ -102,7 +103,17 @@ with DAG(
 
 with DAG("ml_forecast", schedule=DAY / 24, **OPTIONS) as ml_forecast:
     hour = task("issue_hour", runtime.forecast_hour)
-    hour >> task("forecast_and_dispatch", runtime.forecast, hour.output)
+    run = task("forecast_and_dispatch", runtime.forecast, hour.output)
+    # O6: WAPE trượt 24h vượt ngưỡng -> tự train lại (model mới chỉ dùng nếu tốt hơn)
+    gate = ShortCircuitOperator(
+        task_id="o6_drift_gate", python_callable=lambda flag: bool(flag), op_args=[run.output]
+    )
+    (
+        hour
+        >> run
+        >> gate
+        >> TriggerDagRunOperator(task_id="o6_trigger_retrain", trigger_dag_id="ml_retrain")
+    )
 
 with DAG("ml_retrain", schedule=None, **OPTIONS) as ml_retrain:
     task("train_and_promote", runtime.retrain)

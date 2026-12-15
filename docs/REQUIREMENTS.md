@@ -607,7 +607,7 @@ bù phần sau mốc batch, truy vấn không trùng/không hụt, mô hình đ�
 | O3 | **Đổi batch view nguyên khối** (index theo phiên bản + đổi alias) | B4 | S | ✅ |
 | O4 | **Bàn giao batch/speed tại `batch_cutoff`** (alias có filter + dọn real-time cũ) | O2, O3, V1, S2 | M | ✅ |
 | O5 | **Query API hợp nhất** batch + real-time | O4 | M | ✅ |
-| O6 | Feedback loop ML: chấm điểm dự báo và khuyến nghị theo thực tế; retrain (trigger tay ở mức tối thiểu, tự động ở mức nên có) | O8, A4, S2 | M | |
+| O6 | Feedback loop ML: chấm điểm dự báo và khuyến nghị theo thực tế; retrain (trigger tay ở mức tối thiểu, tự động ở mức nên có) | O8, A4, S2 | M | ✅ |
 | O7 | Test end-to-end kiến trúc Lambda (`make test-lambda`) | O4, C7 | M | |
 | O8 | **Job dự báo liên tục**: mỗi giờ ảo sinh dự báo h+1…h+3 cho mọi zone (phục vụ A4, O6) | A2, O2, S2 | M | ✅* |
 
