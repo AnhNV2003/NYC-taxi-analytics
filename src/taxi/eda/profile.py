@@ -1,4 +1,4 @@
-"""E1–E3: xem schema, phân phối và tương quan từ từng file TLC."""
+"""E1: profiling từng cột × tháng và tần suất mã, đọc trực tiếp từng file TLC."""
 
 from __future__ import annotations
 
@@ -13,27 +13,11 @@ from project_config import DATASET_DIR
 from spark_session import build_spark_session
 from taxi import es as esu
 from taxi.jobs.b1_silver import bronze_periods
-from taxi.schema import add_derived, period_of, read_trip_file
+from taxi.schema import period_of, read_trip_file
 from taxi.storage import GOLD, object_store, s3a
 
 QUANTILES = (0.001, 0.01, 0.25, 0.5, 0.75, 0.99, 0.999)
-MEASURES = (
-    "trip_distance",
-    "fare_amount",
-    "tip_amount",
-    "tolls_amount",
-    "total_amount",
-    "trip_duration_min",
-    "avg_speed_mph",
-    "passenger_count",
-)
 CODES = ("vendor_id", "payment_type", "ratecode_id", "store_and_fwd_flag", "request_source")
-PAIRS = (
-    ("fare_amount", "trip_distance"),
-    ("fare_amount", "trip_duration_min"),
-    ("tip_amount", "fare_amount"),
-    ("total_amount", "fare_amount"),
-)
 
 
 def profile(spark, path):
@@ -83,39 +67,7 @@ def profile(spark, path):
     return rows
 
 
-def distributions(df, month):
-    long = df.select(
-        F.explode(
-            F.array(
-                *[
-                    F.struct(
-                        F.lit(name).alias("measure"), F.col(name).cast("double").alias("value")
-                    )
-                    for name in MEASURES
-                ]
-            )
-        ).alias("p")
-    ).select("p.*")
-    value = F.col("value")
-    labels = (
-        F.when(value.isNull() | F.isnan(value), "missing")
-        .when(value == 0, "zero")
-        .otherwise(
-            F.concat(
-                F.when(value < 0, F.lit("-")).otherwise(F.lit("+")),
-                F.floor(F.log2(F.abs(value))).cast("string"),
-            )
-        )
-    )
-    return (
-        long.withColumn("log2_bucket", labels)
-        .groupBy("measure", "log2_bucket")
-        .count()
-        .withColumn("month", F.lit(month))
-    )
-
-
-def breakdowns(df, period):
+def code_frequencies(df, period):
     counts = df.select(
         F.explode(
             F.array(
@@ -126,18 +78,11 @@ def breakdowns(df, period):
             )
         ).alias("codes")
     ).select("codes.*")
-    frequencies = counts.groupBy("column", "code").count().withColumn("month", F.lit(period))
-    work = df.where(
-        F.col("fare_amount").between(0, 1000) & F.col("trip_distance").between(0.1, 100)
-    )
-    pearson = work.agg(*[F.corr(a, b).alias(f"{a}__{b}") for a, b in PAIRS]).first().asDict()
-    correlations = [
-        {"month": period, "left": a, "right": b, "pearson": pearson[f"{a}__{b}"]} for a, b in PAIRS
-    ]
-    return frequencies, correlations
+    return counts.groupBy("column", "code").count().withColumn("month", F.lit(period))
 
 
-def run(spark, start, end, include_histograms, publish):
+def trip_files(start, end):
+    """Tháng -> đường dẫn file TLC: bronze trên Silo trước, thiếu thì lấy file local."""
     paths = {
         period: f"s3a://{p}" for period, p in bronze_periods(object_store(), start, end).items()
     }
@@ -147,6 +92,11 @@ def run(spark, start, end, include_histograms, publish):
             paths.setdefault(period, str(path))
     if not paths:
         raise RuntimeError("Không có file trong khoảng EDA")
+    return paths
+
+
+def run(spark, start, end, include_codes, publish):
+    paths = trip_files(start, end)
     client = esu.client() if publish else None
     for period, path in sorted(paths.items()):
         rows = profile(spark, path)
@@ -167,16 +117,11 @@ def run(spark, start, end, include_histograms, publish):
                     for r in rows
                 ),
             )
-        if include_histograms:
-            frame = add_derived(read_trip_file(spark, path))
-            distributions(frame, period).write.mode("overwrite").parquet(
-                f"{output}/distributions/period={period}"
+        if include_codes:
+            frame = read_trip_file(spark, path)
+            code_frequencies(frame, period).write.mode("overwrite").parquet(
+                f"{output}/codes/period={period}"
             )
-            frequencies, correlations = breakdowns(frame, period)
-            frequencies.write.mode("overwrite").parquet(f"{output}/codes/period={period}")
-            spark.createDataFrame(
-                correlations, "month string, left string, right string, pearson double"
-            ).write.mode("overwrite").parquet(f"{output}/correlations/period={period}")
         print(f"{period}: {rows[0]['rows']:,} dòng, {len(rows)} cột", flush=True)
 
 
