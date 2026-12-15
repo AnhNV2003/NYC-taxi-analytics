@@ -5,7 +5,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
-from healthcheck import CheckError, check_lag, parse_ts, run  # noqa: E402
+from healthcheck import CheckError, Status, check_lag, parse_ts, run  # noqa: E402
 
 END = parse_ts("2023-09-08T00:00:00")
 
@@ -34,5 +34,5 @@ def test_run_reports_each_component():
     def boom(ctx):
         raise CheckError("down")
 
-    results = run(None, [("a", lambda ctx: "ok"), ("b", boom)])
-    assert results == [("a", True, "ok"), ("b", False, "CheckError: down")]
+    results = run(None, [("a", lambda ctx: Status("warn", "yellow")), ("b", boom)])
+    assert results == [("a", "warn", "yellow"), ("b", "error", "CheckError: down")]

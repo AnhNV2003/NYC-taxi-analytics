@@ -4,14 +4,16 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import shlex
 import socket
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from hmac import compare_digest
 from threading import Timer
 from typing import Annotated
 
-from paramiko import AuthenticationException, SSHException, Transport
+from paramiko import AuthenticationException, PKey, SSHException, Transport
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 RESOURCE_COMMAND = """set -eu
@@ -93,24 +95,26 @@ class ResourceProfile(SSHProfile):
 
 
 @contextmanager
-def ssh_session(address: str, port: int):
+def ssh_session(address: str, port: int, deadline: float = 15):
     try:
         with (
             socket.create_connection((address, port), timeout=5) as raw,
             Transport(raw) as transport,
         ):
-            deadline = Timer(15, transport.close)
-            deadline.daemon = True
-            deadline.start()
+            timer = Timer(deadline, transport.close)
+            timer.daemon = True
+            timer.start()
             try:
                 transport.banner_timeout = 5
                 transport.auth_timeout = 5
                 transport.start_client(timeout=5)
                 yield transport
             finally:
-                deadline.cancel()
+                timer.cancel()
     except AuthenticationException as exc:
-        raise SSHProbeError(422, "SSH từ chối xác thực. Kiểm tra username và mật khẩu.") from exc
+        raise SSHProbeError(
+            422, "SSH từ chối xác thực. Kiểm tra username, mật khẩu hoặc khoá."
+        ) from exc
     except (OSError, EOFError, SSHException) as exc:
         raise SSHProbeError(502, "Không thể hoàn tất kết nối SSH tới máy phụ.") from exc
 
@@ -161,23 +165,18 @@ def parse_resources(output: str) -> ResourceSnapshot:
     )
 
 
-def read_resources(
-    address: str, port: int, username: str, password: SecretStr, fingerprint: str
-) -> ResourceSnapshot:
-    with ssh_session(address, port) as transport:
-        if not compare_digest(host_key(transport)[1], fingerprint):
-            raise SSHProbeError(409, "Fingerprint SSH đã đổi. Xác minh lại khoá của máy phụ.")
-        transport.auth_password(username, password.get_secret_value())
-        if not transport.is_authenticated():
-            raise SSHProbeError(422, "Máy phụ yêu cầu thêm một bước xác thực SSH.")
-        with transport.open_session(timeout=5) as channel:
-            channel.settimeout(5)
-            channel.set_combine_stderr(True)
-            channel.exec_command(RESOURCE_COMMAND)
-            with channel.makefile("rb") as stream:
-                output = stream.read(MAX_OUTPUT + 1)
-            if len(output) > MAX_OUTPUT or channel.recv_exit_status() != 0:
-                raise SSHProbeError(422, "Không đọc được tài nguyên Linux qua tài khoản SSH này.")
+def read_resources(address: str, creds: Credentials) -> ResourceSnapshot:
+    with (
+        open_shell(address, creds, deadline=15) as transport,
+        transport.open_session(timeout=5) as channel,
+    ):
+        channel.settimeout(5)
+        channel.set_combine_stderr(True)
+        channel.exec_command(RESOURCE_COMMAND)
+        with channel.makefile("rb") as stream:
+            output = stream.read(MAX_OUTPUT + 1)
+        if len(output) > MAX_OUTPUT or channel.recv_exit_status() != 0:
+            raise SSHProbeError(422, "Không đọc được tài nguyên Linux qua tài khoản SSH này.")
     try:
         return parse_resources(output.decode("utf-8"))
     except (ValueError, IndexError, KeyError) as exc:
@@ -194,3 +193,60 @@ def validate_budget(resources: ResourceSnapshot, budget: ResourceBudget) -> None
         return
     if disk is None or not budget.disk_gib or budget.disk_gib * 2**30 > disk.available_bytes:
         raise SSHProbeError(422, "Dung lượng đã chọn vượt dung lượng khả dụng trên điểm gắn đĩa.")
+
+
+class Credentials(BaseModel):
+    """Thông tin đăng nhập cho một lượt thao tác; mật khẩu chỉ nằm trong bộ nhớ."""
+
+    username: str
+    port: int
+    fingerprint: str
+    password: SecretStr | None = None
+    key_path: str | None = None
+
+
+@contextmanager
+def open_shell(address: str, creds: Credentials, deadline: float = 1800):
+    """Phiên SSH đã xác thực, giữ pin fingerprint; ưu tiên khoá, không có mới dùng mật khẩu."""
+    with ssh_session(address, creds.port, deadline) as transport:
+        if not compare_digest(host_key(transport)[1], creds.fingerprint):
+            raise SSHProbeError(409, "Fingerprint SSH đã đổi. Xác minh lại khoá của máy phụ.")
+        if not creds.key_path and not creds.password:
+            raise SSHProbeError(422, "Chưa có khoá SSH hay mật khẩu cho máy này.")
+        if creds.key_path:
+            try:
+                transport.auth_publickey(creds.username, PKey.from_path(creds.key_path))
+            except AuthenticationException:
+                # khoá chưa được cài trên máy mới: thử mật khẩu nếu có
+                if not creds.password:
+                    raise
+        if not transport.is_authenticated() and creds.password:
+            transport.auth_password(creds.username, creds.password.get_secret_value())
+        if not transport.is_authenticated():
+            raise SSHProbeError(422, "Máy phụ yêu cầu thêm một bước xác thực SSH.")
+        yield transport
+
+
+def run_command(
+    transport: Transport,
+    command: str,
+    on_line: Callable[[str], None],
+    stdin: bytes | None = None,
+    timeout: float = 1200,
+) -> int:
+    """Chạy lệnh, đẩy từng dòng output (gộp stderr) cho `on_line`, trả exit code."""
+    with transport.open_session(timeout=10) as channel:
+        channel.settimeout(timeout)
+        channel.set_combine_stderr(True)
+        channel.exec_command(command)
+        if stdin is not None:
+            channel.sendall(stdin)
+            channel.shutdown_write()
+        with channel.makefile("rb") as stream:
+            for raw in stream:
+                on_line(raw.decode("utf-8", "replace").rstrip())
+        return channel.recv_exit_status()
+
+
+def quote_all(words: list[str]) -> str:
+    return " ".join(shlex.quote(word) for word in words)

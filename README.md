@@ -65,6 +65,31 @@ scripts/deploy.sh down kafka elasticsearch spark   # tắt theo thứ tự ngư�
 Máy `spark`/`airflow` cần chung file `spark-defaults.conf` và thư mục jar (`SPARK_CLUSTER_CONF`,
 `SPARK_CLUSTER_JARS` trong `.env`, xem `scripts/spark_cluster.py --help`).
 
+### Web quản lý cụm (console)
+
+Chạy trên master, chỉ nghe `127.0.0.1:8010`:
+
+```bash
+make cluster-ui                                   # profile cluster của compose.dev
+ssh -N -L 8010:127.0.0.1:8010 <master>            # từ laptop, rồi mở http://127.0.0.1:8010
+```
+
+- **Tổng quan**: thẻ Kafka, Elasticsearch, Kibana, Silo, Spark, Airflow (lần chạy cuối của 4 DAG),
+  Pipeline (đồng hồ simulator, độ trễ crawler/stream/dự báo); tự làm mới 10 giây. Cùng logic với
+  `scripts/healthcheck.py` (`serving.cluster_health`).
+- **Máy**: thêm máy theo các bước IP + SSH → xác nhận fingerprint → tài nguyên → vai trò →
+  `check_add` → triển khai. Master chép code (tar qua SSH vào `~/nyc-taxi-analytics`), `.env`
+  (quyền 600), `.env.cluster` (render_env) rồi chạy `deploy.sh up`. Gỡ máy: `check_remove` → gõ
+  hostname → `drain` → `down` → chỉ xoá khỏi danh bạ khi thành công.
+- **Thao tác**: log từng thao tác, mỗi máy một thao tác một lúc; thao tác lỗi để máy ở trạng thái
+  `Lỗi` và có nút triển khai lại.
+- SSH: đặt khoá riêng vào `docker/cluster/ssh/id_ed25519` (mount chỉ đọc, `CLUSTER_SSH_KEY`). Không
+  có khoá thì nhập mật khẩu cho từng thao tác; mật khẩu chỉ nằm trong bộ nhớ, không lưu SQLite. Khi
+  vào máy mới bằng mật khẩu mà master có khoá, public key được cài để các lần sau tự động.
+- Khi tập máy đổi, `.env.cluster` của các máy khác được render lại; máy nào đổi thì được đẩy file và
+  `deploy.sh up` (cần khoá SSH, nếu không máy bị đánh dấu "Cần triển khai lại"). Master chỉ tham gia
+  kế hoạch khi đặt `CLUSTER_MASTER_ROLES` (ví dụ `airflow,silo`) và `CLUSTER_MASTER_ADDRESS`.
+
 ## Development
 
 - `make lint` and `make test` must pass (ruff with PEP 8 rules, pytest).
