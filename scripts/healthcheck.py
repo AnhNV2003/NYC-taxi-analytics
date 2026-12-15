@@ -4,6 +4,9 @@ Kiểm: Elasticsearch, Kibana, Kafka (topic raw.*), Silo (bucket), Airflow (heal
 (đồng hồ ảo), crawler (metrics mới), speed layer (độ trễ theo giờ ảo), alias Lambda + query API,
 dự báo ML (độ trễ theo giờ ảo). Exit code 1 nếu có FAIL.
 
+Cụm nhiều máy (M9): có file `.env.cluster` (hoặc CLUSTER_ENV=...) thì kiểm thêm Kafka đủ broker
+và không có partition thiếu replica, ES green đủ node, Spark đủ worker ALIVE, Silo sống.
+
 Chạy: `make health` (đổi ngưỡng bằng tham số, xem `--help`).
 """
 
@@ -14,10 +17,11 @@ import os
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import requests
 
-from project_config import DEFAULT_ES_URL, DEFAULT_KAFKA_BOOTSTRAP, SIM_END
+from project_config import DEFAULT_ES_URL, DEFAULT_KAFKA_BOOTSTRAP, PROJECT_ROOT, SIM_END
 from taxi import es as esu
 from taxi.storage import BUCKET, object_store
 
@@ -150,6 +154,83 @@ def check_forecast(ctx):
     return check_lag("dự báo", latest, ctx.require_clock(), ctx.sim_end, ctx.forecast_hours)
 
 
+def read_env_file(path: Path) -> dict[str, str]:
+    """Đọc file KEY=VALUE (bỏ dòng trống, comment)."""
+    env = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            env[key.strip()] = value.strip().strip("\"'")
+    return env
+
+
+def under_replicated(topics) -> list[str]:
+    """Partition có ISR ít hơn số replica (metadata của confluent_kafka)."""
+    return [
+        f"{name}/{pid}"
+        for name, meta in topics.items()
+        for pid, part in meta.partitions.items()
+        if len(part.isrs) < len(part.replicas)
+    ]
+
+
+def check_kafka_cluster(ctx):
+    from confluent_kafka.admin import AdminClient
+
+    env = ctx.cluster
+    meta = AdminClient({"bootstrap.servers": env["KAFKA_BOOTSTRAP"], "log_level": 0}).list_topics(
+        timeout=10
+    )
+    want = int(env.get("KAFKA_BROKERS", "1"))
+    bad = under_replicated(meta.topics)
+    if len(meta.brokers) < want or bad:
+        raise CheckError(f"{len(meta.brokers)}/{want} broker, thiếu replica: {bad[:5]}")
+    return f"{want} broker, 0 partition thiếu replica"
+
+
+def check_es_cluster(ctx):
+    health = requests.get(f"{ctx.cluster['ES_URL']}/_cluster/health", timeout=10).json()
+    want = int(ctx.cluster.get("ES_NODES", "1"))
+    detail = f"{health['status']}, {health['number_of_nodes']}/{want} node"
+    if health["status"] != "green" or health["number_of_nodes"] < want:
+        raise CheckError(detail)
+    return detail
+
+
+def check_spark_cluster(ctx):
+    from spark_cluster import spark_status
+
+    default = PROJECT_ROOT / ".spark/spark-defaults.conf"
+    conf = Path(
+        ctx.cluster.get("SPARK_CLUSTER_CONF") or os.environ.get("SPARK_CLUSTER_CONF", default)
+    )
+    master = spark_status(ctx.cluster["SPARK_MASTER_UI"], conf)
+    alive = [w for w in master["workers"] if w["state"] == "ALIVE"]
+    if not alive:
+        raise CheckError("không có worker ALIVE")
+    return f"{len(alive)} worker ALIVE"
+
+
+def check_silo_cluster(ctx):
+    url = f"{ctx.cluster['MINIO_ENDPOINT']}/minio/health/live"
+    requests.get(url, timeout=10).raise_for_status()
+    return "sống"
+
+
+# Kiểm cụm: chỉ chạy khi .env.cluster có biến tương ứng
+CLUSTER_CHECKS: list[tuple[str, str, Callable]] = [
+    ("kafka-cluster", "KAFKA_BOOTSTRAP", check_kafka_cluster),
+    ("es-cluster", "ES_URL", check_es_cluster),
+    ("spark-cluster", "SPARK_MASTER_UI", check_spark_cluster),
+    ("silo-cluster", "MINIO_ENDPOINT", check_silo_cluster),
+]
+
+
+def cluster_checks(env: dict[str, str]) -> list[tuple[str, Callable]]:
+    return [(name, check) for name, key, check in CLUSTER_CHECKS if env.get(key)]
+
+
 CHECKS: list[tuple[str, Callable]] = [
     ("elasticsearch", check_es),
     ("kibana", check_kibana),
@@ -168,6 +249,7 @@ class Context:
     def __init__(self, args):
         self.__dict__.update(vars(args))
         self.es = esu.client()
+        self.cluster: dict[str, str] = {}
         self.virtual_now: datetime | None = None
         # sau SIM_END không còn chuyến mới, nhưng chuyến trễ vẫn công bố tới hết giờ cuối
         self.sim_end = datetime.fromisoformat(SIM_END).replace(tzinfo=esu.NY)
@@ -204,9 +286,19 @@ def main() -> int:
     parser.add_argument("--stream-hours", type=float, default=2, help="giờ ảo")
     parser.add_argument("--forecast-hours", type=float, default=3, help="giờ ảo")
     parser.add_argument("--skip", default="", help="bỏ qua thành phần, cách nhau dấu phẩy")
+    parser.add_argument(
+        "--cluster-env",
+        type=Path,
+        default=Path(os.environ.get("CLUSTER_ENV", PROJECT_ROOT / ".env.cluster")),
+    )
     args = parser.parse_args()
     skip = set(filter(None, args.skip.split(",")))
-    results = run(Context(args), [c for c in CHECKS if c[0] not in skip])
+    ctx = Context(args)
+    checks = list(CHECKS)
+    if args.cluster_env.is_file():
+        ctx.cluster = read_env_file(args.cluster_env)
+        checks += cluster_checks(ctx.cluster)
+    results = run(ctx, [c for c in checks if c[0] not in skip])
     for name, ok, detail in results:
         print(f"{'OK  ' if ok else 'FAIL'}  {name:<13} {detail}")
     return 0 if all(ok for _, ok, _ in results) else 1
