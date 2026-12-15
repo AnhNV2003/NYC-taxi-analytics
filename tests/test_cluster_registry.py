@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from serving import cluster_plan as real_plan
 from serving import cluster_ssh
 from serving.cluster import app
 from serving.cluster_ssh import parse_resources
@@ -398,3 +399,98 @@ def test_legacy_registry_is_migrated_and_can_be_forgotten(env):
         assert client.delete(route, params={"confirm": "wrong"}).status_code == 422
         assert client.delete(route, params={"confirm": "legacy"}).status_code == 204
         assert len(client.get("/api/nodes").json()) == 1
+
+
+def kafka_ids(path):
+    with connect(path) as db:
+        return dict(db.execute("SELECT hostname, kafka_node_id FROM nodes"))
+
+
+def test_kafka_ids_are_stable_and_never_reused(env):
+    with TestClient(app, base_url="http://localhost") as client:
+        first, _ = add(client)
+        es = {"hostname": "es-01", "address": "100.64.0.13", "roles": ["elasticsearch"]}
+        add(client, es)
+        second = {"hostname": "kafka-02", "address": "100.64.0.14", "roles": ["kafka"]}
+        node, _ = add(client, second)
+        assert kafka_ids(env.path) == {"spark-01": 1, "es-01": None, "kafka-02": 2}
+        assert node_state(client, node["id"])["kafka_node_id"] == 2
+        op = client.post(
+            f"/api/nodes/{node['id']}/decommission",
+            json={"password": SECRET, "confirm": "kafka-02"},
+        ).json()
+        assert wait_op(client, op["operation"])["state"] == "succeeded"
+        third = {"hostname": "kafka-03", "address": "100.64.0.15", "roles": ["kafka"]}
+        add(client, third)
+        # id 2 đã dùng thì không cấp lại
+        assert kafka_ids(env.path) == {"spark-01": 1, "es-01": None, "kafka-03": 3}
+
+
+def test_legacy_kafka_ids_follow_old_hostname_order(env, monkeypatch):
+    monkeypatch.setenv("CLUSTER_MASTER_ADDRESS", "100.64.0.1")
+    monkeypatch.setenv("CLUSTER_MASTER_ROLES", "kafka,airflow")
+    with connect(env.path) as db:
+        db.execute(
+            "CREATE TABLE nodes (id TEXT PRIMARY KEY, hostname TEXT NOT NULL UNIQUE, "
+            "address TEXT NOT NULL UNIQUE, roles TEXT NOT NULL, registered_at TEXT NOT NULL, "
+            "health TEXT)"
+        )
+        for i, host in enumerate(("zeta", "alpha")):
+            db.execute(
+                "INSERT INTO nodes VALUES (?, ?, ?, ?, ?, NULL)",
+                (str(uuid4()), host, f"100.64.0.{20 + i}", '["kafka"]', f"2026-12-0{i + 1}"),
+            )
+    with TestClient(app, base_url="http://localhost"):
+        pass
+    # cách đánh số cũ: hostname sắp xếp alpha=1, host(master)=2, zeta=3
+    assert kafka_ids(env.path) == {"alpha": 1, "zeta": 3}
+    with connect(env.path) as db:
+        meta = dict(db.execute("SELECT key, value FROM cluster_meta"))
+    assert meta == {"kafka_node_id:master": 2, "kafka_node_id_max": 3}
+
+
+def test_kafka_grows_from_deployed_master_one_machine_at_a_time(env, monkeypatch):
+    """Master đã dựng Kafka; thêm worker-1 rồi worker-2 qua console, không bị chặn."""
+    monkeypatch.setitem(sys.modules, "serving.cluster_plan", real_plan)
+    monkeypatch.setenv("CLUSTER_MASTER_ADDRESS", "100.64.0.1")
+    monkeypatch.setenv("CLUSTER_MASTER_ROLES", "silo,kafka,airflow,kibana")
+    master_env = env.tmp / "master.env.cluster"
+    monkeypatch.setenv("CLUSTER_MASTER_ENV_PATH", str(master_env))
+    key = env.tmp / "id_ed25519"
+    key.write_text("fake")
+    monkeypatch.setenv("CLUSTER_SSH_KEY", str(key))
+
+    def pushed_env(address):
+        text = [s for a, c, s in env.ssh.calls if a == address and ".env.cluster" in c][-1]
+        return dict(
+            line.split("=", 1) for line in text.decode().splitlines() if not line.startswith("#")
+        )
+
+    workers = [
+        {"hostname": f"worker-{i}", "address": f"100.64.0.{i + 1}", "roles": ["kafka", "spark"]}
+        for i in (1, 2)
+    ]
+    with TestClient(app, base_url="http://localhost") as client:
+        for worker in workers:
+            assert client.post("/api/nodes/plan", json=worker).json() == {"blocking": []}
+        _, op = add(client, workers[0], password=None)
+        assert op["state"] == "succeeded", op
+        w1 = pushed_env("100.64.0.2")
+        assert (w1["KAFKA_NODE_ID"], w1["KAFKA_FORMAT"]) == ("2", "observer")
+        assert w1["KAFKA_REPLICATION"] == "2" and w1["KAFKA_MIN_ISR"] == "1"
+        assert env.ssh.commands("100.64.0.2")[-1].endswith("deploy.sh up kafka spark")
+
+        _, op = add(client, workers[1], password=None)
+        assert op["state"] == "succeeded", op
+        w2 = pushed_env("100.64.0.3")
+        assert (w2["KAFKA_NODE_ID"], w2["KAFKA_FORMAT"]) == ("3", "observer")
+        assert w2["KAFKA_REPLICATION"] == "3" and w2["KAFKA_MIN_ISR"] == "2"
+        # worker-1 được render lại: id giữ nguyên, bootstrap đủ 3 controller
+        w1 = pushed_env("100.64.0.2")
+        assert w1["KAFKA_NODE_ID"] == "2" and w1["KAFKA_REPLICATION"] == "3"
+        assert w1["KAFKA_CONTROLLERS"] == ("1@100.64.0.1:9093,2@100.64.0.2:9093,3@100.64.0.3:9093")
+        master = dict(
+            line.split("=", 1) for line in master_env.read_text().splitlines() if "=" in line
+        )
+        assert master["KAFKA_NODE_ID"] == "1"
+        assert master["KAFKA_BROKERS"] == "3"

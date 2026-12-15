@@ -386,6 +386,7 @@ def node_dict(row: sqlite3.Row) -> dict:
         "roles": json.loads(row["roles"]),
         "state": row["state"],
         "deployed": bool(row["deployed"]),
+        "kafka_node_id": row["kafka_node_id"],
         "env_digest": row["env_digest"],
         "budget": profile and profile["budget"],
         "ssh": profile and {k: profile[k] for k in ("username", "port", "fingerprint")},

@@ -35,7 +35,15 @@ set +a
 ENV_ARGS=()
 [[ -f .env ]] && ENV_ARGS+=(--env-file .env)
 ENV_ARGS+=(--env-file "$CLUSTER_ENV")
-compose() { docker compose "${ENV_ARGS[@]}" -f docker/cluster/compose.roles.yaml "$@"; }
+COMPOSE_FILES=(-f docker/cluster/compose.roles.yaml)
+# file override tuỳ chọn (test cụm cô lập), cách nhau dấu ':'
+if [[ -n "${CLUSTER_COMPOSE_OVERRIDE:-}" ]]; then
+  IFS=: read -ra extra <<<"$CLUSTER_COMPOSE_OVERRIDE"
+  for f in "${extra[@]}"; do COMPOSE_FILES+=(-f "$f"); done
+fi
+compose() { docker compose "${ENV_ARGS[@]}" "${COMPOSE_FILES[@]}" "$@"; }
+KAFKA_TOPICS="${KAFKA_TOPICS:-raw.curb.api raw.cmt.files raw.mh.push raw.portal.html raw.dlq}"
+DRAINED_FLAG="$ROOT/.kafka-drained-${KAFKA_NODE_ID:-0}"
 
 # Service chính của từng vai trò
 services() {
@@ -94,11 +102,9 @@ do_up() {
     case "$role" in
       silo) compose --profile silo up --no-deps silo-init || die "tạo bucket lỗi" ;;
       kafka)
-        if compose --profile kafka-init run --rm kafka-init; then
-          log "topic Kafka sẵn sàng (replication ${KAFKA_REPLICATION:-1})"
-        else
-          log "chưa tạo được topic: cần đủ ${KAFKA_REPLICATION:-1} broker, chạy lại up kafka sau"
-        fi
+        rm -f "$DRAINED_FLAG"
+        kafka_ops join || die "không vào được quorum KRaft"
+        kafka_ops rebalance || die "cân bằng partition Kafka lỗi"
         ;;
     esac
     log "$role OK"
@@ -114,6 +120,7 @@ do_down() {
     compose --profile "$role" stop $(services "$role")
     # shellcheck disable=SC2046
     compose --profile "$role" rm -f $(services "$role") >/dev/null
+    [[ "$role" == kafka ]] && kafka_forget
   done
   log "đã tắt: ${ROLES[*]}"
 }
@@ -169,29 +176,39 @@ drain_es() {
   wait_until "shard rời $ES_NODE_NAME" es_empty || die "hết giờ chờ chuyển shard"
 }
 
-kafka_exec() { compose --profile kafka exec -T kafka sh -c "$1"; }
+# kafka_ops <lệnh...>: chạy scripts/kafka_ops.sh trong container kafka
+kafka_ops() {
+  compose --profile kafka exec -T \
+    -e RF_TARGET="${KAFKA_RF_TARGET:-3}" -e MIN_ISR="${KAFKA_MIN_ISR_TARGET:-2}" \
+    -e TOPICS="$KAFKA_TOPICS" -e PARTITIONS="${KAFKA_PARTITIONS:-3}" -e TIMEOUT="$DRAIN_TIMEOUT" \
+    kafka bash -s -- "$@" <scripts/kafka_ops.sh
+}
 
 drain_kafka() {
-  local others
   [[ -n "${KAFKA_NODE_ID:-}" ]] || die "thiếu KAFKA_NODE_ID"
-  others="$(tr ',' '\n' <<<"$KAFKA_CONTROLLER_QUORUM" | cut -d@ -f1 | grep -vx "$KAFKA_NODE_ID" | paste -sd, -)"
-  [[ -n "$others" ]] || die "không còn broker khác để nhận partition"
-  log "chuyển partition từ broker $KAFKA_NODE_ID sang $others"
-  kafka_exec "
-    set -e
-    B=/opt/kafka/bin; S=localhost:9092; cd /tmp
-    T=\$(\$B/kafka-topics.sh --bootstrap-server \$S --list | sed 's/.*/{\"topic\":\"&\"}/' | paste -sd, -)
-    echo \"{\\\"version\\\":1,\\\"topics\\\":[\$T]}\" > drain-topics.json
-    \$B/kafka-reassign-partitions.sh --bootstrap-server \$S --topics-to-move-json-file drain-topics.json \
-      --broker-list $others --generate | sed -n '/Proposed/{n;p}' > drain-plan.json
-    test -s drain-plan.json
-    \$B/kafka-reassign-partitions.sh --bootstrap-server \$S --reassignment-json-file drain-plan.json --execute
-  " || die "không tạo được kế hoạch chuyển partition (đủ broker cho replication chưa?)"
-  kafka_done() {
-    ! kafka_exec "/opt/kafka/bin/kafka-reassign-partitions.sh --bootstrap-server localhost:9092 \
-      --reassignment-json-file /tmp/drain-plan.json --verify" | grep -q 'in progress'
-  }
-  wait_until "chuyển partition Kafka" kafka_done || die "hết giờ chờ chuyển partition"
+  log "rút broker $KAFKA_NODE_ID: chuyển partition sang broker khác"
+  kafka_ops rebalance "$KAFKA_NODE_ID" || die "không chuyển được partition khỏi broker $KAFKA_NODE_ID"
+  kafka_ops leave "$KAFKA_NODE_ID" "$KAFKA_CONTROLLERS" || die "không rút được khỏi quorum KRaft"
+  echo "$KAFKA_NODE_ID" >"$DRAINED_FLAG"
+  log "broker $KAFKA_NODE_ID đã rỗng, có thể down kafka"
+}
+
+# Sau down: broker đã drain thì huỷ đăng ký và xoá volume (id cũ không dùng lại)
+kafka_forget() {
+  local others project volume
+  [[ -f "$DRAINED_FLAG" ]] || return 0
+  others="$(tr ',' '\n' <<<"$KAFKA_BOOTSTRAP" | grep -vx "${NODE_ADDRESS}:9092" | grep -vx "\[${NODE_ADDRESS}\]:9092" | paste -sd, -)"
+  if [[ -n "$others" ]]; then
+    compose --profile kafka run --rm --no-deps -T --entrypoint /opt/kafka/bin/kafka-cluster.sh \
+      -e KAFKA_HEAP_OPTS=-Xmx128m kafka unregister --bootstrap-server "$others" --id "$KAFKA_NODE_ID" \
+      && log "đã huỷ đăng ký broker $KAFKA_NODE_ID" \
+      || log "CẢNH BÁO: chưa huỷ đăng ký được broker $KAFKA_NODE_ID (vô hại, broker ở trạng thái fenced)"
+  fi
+  project="$(compose config 2>/dev/null | sed -n '1s/^name: //p')"
+  volume="$(docker volume ls -q --filter "label=com.docker.compose.project=$project" \
+    --filter label=com.docker.compose.volume=kafka-data)"
+  [[ -n "$volume" ]] && docker volume rm "$volume" >/dev/null && log "đã xoá volume $volume"
+  rm -f "$DRAINED_FLAG"
 }
 
 drain_spark() {

@@ -179,6 +179,7 @@ class Node(Registration):
     heartbeat_at: datetime | None = None
     health: NodeHealth | None = None
     resource_profile: ResourceProfile | None = None
+    kafka_node_id: int | None = None
 
 
 class MasterNode(BaseModel):
@@ -243,7 +244,56 @@ NODE_COLUMNS = {
     "heartbeat_at": "TEXT",
     "env_digest": "TEXT",
     "deployed": "INTEGER NOT NULL DEFAULT 0",
+    "kafka_node_id": "INTEGER",
 }
+KAFKA_MAX_KEY = "kafka_node_id_max"
+KAFKA_MASTER_KEY = "kafka_node_id:master"
+
+
+def meta_get(db: sqlite3.Connection, key: str) -> int | None:
+    row = db.execute("SELECT value FROM cluster_meta WHERE key = ?", (key,)).fetchone()
+    return None if row is None else int(row["value"])
+
+
+def meta_set(db: sqlite3.Connection, key: str, value: int) -> None:
+    db.execute(
+        "INSERT INTO cluster_meta VALUES (?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, value),
+    )
+
+
+def assign_kafka_ids(db: sqlite3.Connection, master: MasterNode) -> None:
+    """Cấp node id Kafka cho máy kafka chưa có: max từng dùng + 1, id cũ giữ nguyên, không tái dùng.
+
+    Registry cũ (chưa cấp id nào) giữ cách đánh số cũ: thứ tự hostname, 1..n, để không đổi node id
+    của broker đã dựng.
+    """
+    head = master_dict(master)
+    holders = []  # (khoá, hostname, id hiện có)
+    if head and "kafka" in head["roles"]:
+        holders.append(("master", head["hostname"], meta_get(db, KAFKA_MASTER_KEY)))
+    rows = db.execute(
+        "SELECT id, hostname, roles, kafka_node_id FROM nodes ORDER BY registered_at, hostname"
+    )
+    holders += [
+        (row["id"], row["hostname"], row["kafka_node_id"])
+        for row in rows
+        if "kafka" in json.loads(row["roles"])
+    ]
+    used = meta_get(db, KAFKA_MAX_KEY)
+    if used is None and all(current is None for _, _, current in holders):
+        holders.sort(key=lambda h: h[1])
+    used = max([used or 0, *(current or 0 for _, _, current in holders)])
+    for key, _hostname, current in holders:
+        if current is not None:
+            continue
+        used += 1
+        if key == "master":
+            meta_set(db, KAFKA_MASTER_KEY, used)
+        else:
+            db.execute("UPDATE nodes SET kafka_node_id = ? WHERE id = ?", (used, key))
+    meta_set(db, KAFKA_MAX_KEY, used)
 
 
 @asynccontextmanager
@@ -269,6 +319,9 @@ async def lifespan(application: FastAPI):
             if name not in columns:
                 db.execute(f"ALTER TABLE nodes ADD COLUMN {name} {kind}")
         db.execute(
+            "CREATE TABLE IF NOT EXISTS cluster_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)"
+        )
+        db.execute(
             """
             CREATE TABLE IF NOT EXISTS ssh_probes (
                 id TEXT PRIMARY KEY,
@@ -285,6 +338,9 @@ async def lifespan(application: FastAPI):
         hostname=os.getenv("CLUSTER_MASTER_HOSTNAME", "host"),
         address=os.getenv("CLUSTER_MASTER_ADDRESS") or None,
     )
+    with database(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        assign_kafka_ids(db, application.state.master)
     application.state.targets = Targets.from_env()
     yield
 
@@ -428,9 +484,16 @@ def master_dict(master: MasterNode) -> dict | None:
     }
 
 
+def master_plan(db: sqlite3.Connection, master: MasterNode) -> dict | None:
+    head = master_dict(master)
+    if head and "kafka" in head["roles"]:
+        head["kafka_node_id"] = meta_get(db, KAFKA_MASTER_KEY)
+    return head
+
+
 def plan_nodes(db: sqlite3.Connection, master: MasterNode) -> list[dict]:
     rows = db.execute("SELECT * FROM nodes ORDER BY registered_at").fetchall()
-    head = master_dict(master)
+    head = master_plan(db, master)
     return [*([head] if head else []), *(ops.node_dict(row) for row in rows)]
 
 
@@ -468,7 +531,8 @@ def plan_add(form: Registration, request: Request) -> dict[str, list[str]]:
 
 
 def start_operation(request: Request, op_id: str, password) -> None:
-    master = master_dict(request.app.state.master)
+    with database(request.app.state.registry_path) as db:
+        master = master_plan(db, request.app.state.master)
     ops.start(request.app.state.registry_path, op_id, password, master)
 
 
@@ -511,6 +575,7 @@ def add_node(form: AddNode, request: Request) -> dict:
                     node.state,
                 ),
             )
+            assign_kafka_ids(db, request.app.state.master)
             op_id = ops.create(db, str(node.id), node.hostname, "add")
     except sqlite3.IntegrityError as exc:
         raise identity_conflict(exc) from exc
