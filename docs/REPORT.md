@@ -188,8 +188,8 @@ trên toàn bộ dữ liệu.
 
 - WAPE A2 ~14% chưa đạt mục tiêu 10%; dùng LightGBM thay Spark MLlib GBT.
 - Silo chạy 1 node (singleton), là điểm lỗi đơn; Airflow, Kibana, serving cũng singleton.
-- Kafka KRaft quorum cố định sau lần dựng đầu; console chưa hỗ trợ đăng ký nhiều máy Kafka rồi mới
-  triển khai.
+- Kafka quorum động: thêm/gỡ broker qua console, nhưng mỗi lần đổi tập máy các broker còn lại bị tạo lại
+  container một lượt (rolling, có lúc 2 voter chỉ còn 1 trong vài giây).
 - A7 chưa có kết quả cho phí CBD 2025; A3 (gian lận) tuỳ chọn chưa làm.
 - Crawler chạy cả 4 nguồn trong 1 container; G3 chỉ replay 1 giờ ảo nên crawler chết > 1 phút thật ở
   60× sẽ mất dữ liệu.

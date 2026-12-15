@@ -35,8 +35,10 @@ make up-all              # + Airflow
 Mỗi máy nhận một số vai trò: `silo`, `kafka`, `elasticsearch`, `kibana`, `spark` (worker), `airflow`
 (kèm Spark master), `simulator`, `crawler`, `stream`, `alerts`, `forecast`, `serving`. Đúng một máy có
 `airflow`; `silo`, `kibana`, `simulator`, `serving` chỉ ở một máy (Silo chạy 1 node, không phân tán).
-Kafka chạy KRaft (broker + controller) trên mọi máy `kafka`; quorum cố định sau lần dựng đầu, nên đăng
-ký đủ máy Kafka (mặc định replication 3, min ISR 2; 1 máy vẫn chạy được với replication 1).
+Kafka chạy KRaft (broker + controller) trên mọi máy `kafka` với quorum động (KIP-853): thêm/gỡ máy
+Kafka lúc nào cũng được. `up kafka` tự vào quorum (tối đa 3 voter), nâng replication lên min(3, số broker)
+và chia lại partition; `drain kafka` chuyển partition đi rồi rút khỏi quorum. Node id cấp một lần khi
+đăng ký, không tái dùng. Kiểm thử cô lập: `scripts/test_kafka_dynamic.sh`.
 
 Cổng cần mở giữa các máy (Tailscale/LAN):
 

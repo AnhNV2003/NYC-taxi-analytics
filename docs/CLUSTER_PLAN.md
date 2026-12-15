@@ -16,11 +16,11 @@ Phân vai trò cho đúng 3 máy: 1 master + 2 worker. Quy tắc lấy từ `src
 | Ràng buộc | Hệ quả cho cụm 3 máy |
 |---|---|
 | `SINGLETON_ROLES = airflow, kibana, simulator, serving, silo` | Mỗi vai trò này đúng 1 máy |
-| Kafka KRaft: mọi máy `kafka` là broker + controller, quorum tĩnh, node id theo thứ tự hostname | **Đăng ký đủ 3 máy Kafka trước lần `up` đầu tiên**. Sau đó không thêm/bớt broker được nếu không dựng lại Kafka (`deploy.sh down kafka` mọi máy, xoá volume `kafka-data`, `up` lại) |
-| `kafka_settings(3)` | replication 3, `min.insync.replicas` 2: chịu được tắt 1 broker |
+| Kafka KRaft quorum động (KIP-853): mọi máy `kafka` là broker + controller, node id cấp một lần lúc đăng ký (không tái dùng) | Thêm/gỡ máy Kafka lúc nào cũng được qua console. Máy đầu format `--standalone`; máy sau vào làm observer, `deploy.sh up kafka` tự `add-controller` tới min(3, số broker) voter rồi nâng replication và chia lại partition |
+| `kafka_settings(n)` | replication = min(3, n), `min.insync.replicas` = replication − 1 (tối thiểu 1): 3 broker chịu được tắt 1 |
 | `ES_REPLICAS = min(1, số node − 1)` | 3 node ES → 1 replica mỗi index; tắt 1 node vẫn đủ dữ liệu (cụm `yellow` rồi về `green`) |
 | `spark` cần máy `airflow` đăng ký trước | Master (chạy `airflow` + Spark master) phải có trước khi thêm worker có `spark` |
-| `check_remove` | Không gỡ được máy duy nhất giữ vai trò singleton; gỡ broker đã dựng thì phải dựng lại Kafka |
+| `check_remove` | Không gỡ được máy duy nhất giữ vai trò singleton hoặc broker Kafka cuối cùng; gỡ broker khác thì `drain` tự chuyển partition (hạ replication nếu thiếu broker) và rút khỏi quorum |
 
 ## 3. Phân vai trò
 
@@ -82,42 +82,22 @@ Cổng mở giữa 3 máy (chỉ trong Tailscale/LAN, không mở ra Internet):
 
 ## 5. Thứ tự dựng
 
-**Lưu ý quan trọng (đã đọc code console):** master được coi là `deployed` ngay khi đặt
-`CLUSTER_MASTER_ROLES`, và mỗi lần "Thêm máy" trên console triển khai ngay (`deploy.sh up`). Vì vậy
-`check_add` sẽ **chặn** máy thứ 2/3 có vai trò `kafka` ("Quorum KRaft đã cố định"). Console hiện chưa có
-bước "đăng ký mà chưa triển khai", nên không dựng được quorum 3 broker hoàn toàn qua console. Chọn một
-trong hai cách:
+Thêm từng máy qua console (Kafka tự mở rộng quorum và replication sau mỗi máy):
 
-**Cách A (khuyến nghị, dùng code hiện có):** dựng Kafka + ES bằng tay, console chỉ để xem tổng quan.
-
-1. Trên master: sinh `.env.cluster` cho cả 3 máy từ cùng một danh sách node:
-
-   ```bash
-   venv/bin/python - <<'PY'
-   from serving.cluster_plan import render_env
-   nodes = [
-       {"hostname": "<master>", "address": "<ip-master>",
-        "roles": ["silo", "kafka", "elasticsearch", "kibana", "airflow", "serving"]},
-       {"hostname": "<worker-1>", "address": "<ip-w1>",
-        "roles": ["kafka", "elasticsearch", "spark", "simulator", "stream", "alerts"]},
-       {"hostname": "<worker-2>", "address": "<ip-w2>",
-        "roles": ["kafka", "elasticsearch", "spark", "crawler", "forecast"]},
-   ]
-   for n in nodes:
-       open(f".env.cluster.{n['hostname']}", "w").write(render_env(nodes, n))
-   PY
-   ```
-
-2. Chép repo, `.env` (chung mật khẩu, quyền 600) và `.env.cluster.<host>` → `.env.cluster` sang từng máy.
-3. Trên **cả 3 máy, gần như cùng lúc**: `scripts/deploy.sh up kafka elasticsearch` (Kafka chờ đủ quorum).
-4. Master: `scripts/deploy.sh up silo kibana airflow`; worker: `scripts/deploy.sh up spark`.
-5. Worker-1: `scripts/deploy.sh up simulator stream alerts`; worker-2: `scripts/deploy.sh up crawler forecast`.
-6. Master: `scripts/deploy.sh up serving`, rồi
+1. Master: đặt `CLUSTER_MASTER_ROLES=silo,kafka,elasticsearch,kibana,airflow,serving` và
+   `CLUSTER_MASTER_ADDRESS`, chạy `scripts/deploy.sh up silo kafka elasticsearch kibana airflow` (Kafka
+   master là node 1, format `--standalone`), rồi `make cluster-ui`.
+2. Console → thêm worker-1 (IP + SSH → fingerprint → tài nguyên → vai trò → `check_add` → triển khai).
+   Kafka worker-1 vào làm observer, được `add-controller` (2 voter), topic lên replication 2; console
+   render lại `.env.cluster` cho máy khác (cần `CLUSTER_SSH_KEY`; master ghi ra `CLUSTER_MASTER_ENV_PATH`,
+   chép thành `.env.cluster` rồi chạy lại `deploy.sh up kafka` trên master).
+3. Console → thêm worker-2: 3 voter, replication 3, min ISR 2.
+4. Master: `scripts/deploy.sh up serving`, rồi
    `venv/bin/python scripts/healthcheck.py` (lần đầu thêm `--skip crawler,stream,lambda,forecast`).
 
-**Cách B (nếu kịp sửa console):** thêm chế độ đăng ký cả 3 máy rồi mới triển khai Kafka một lượt; khi đó
-thứ tự trên console là: master (đặt `CLUSTER_MASTER_ROLES`) → worker-1 → worker-2, mỗi máy theo các bước
-IP + SSH → fingerprint → tài nguyên → vai trò → `check_add` → triển khai.
+Gỡ máy: console → gỡ → `deploy.sh drain` (chuyển partition đi, `remove-controller`, bù observer nếu thiếu
+voter) → `down` (huỷ đăng ký broker, xoá volume `kafka-data`) → xoá khỏi danh bạ. Mỗi lần thêm/gỡ, Kafka
+trên các máy còn lại được tạo lại container một lượt vì `.env.cluster` đổi.
 
 Thứ tự bật vai trò trong một máy luôn theo `ROLE_ORDER`:
 `silo → kafka → elasticsearch → kibana → spark → airflow → simulator → crawler → stream → alerts →
