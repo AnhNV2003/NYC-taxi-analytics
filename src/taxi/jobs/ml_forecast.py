@@ -1,5 +1,6 @@
 """Vòng phản hồi ML theo giờ ảo:
 - O8: dự báo pickups 1-3 giờ tới cho mọi zone bằng model đang phục vụ -> ES `ml-demand-forecast`.
+  Feature dựng bằng cùng `taxi.ml.features` như lúc train; model lỗi thì dùng baseline.
 - A4: top-10 zone nên điều xe tới trong giờ tới -> ES `dispatch-recommendations`.
 - O6: khi số thực tế của một giờ đã ổn định (sau `--settle-hours`), chấm điểm dự báo của giờ đó
   -> cập nhật `actual` trong `ml-demand-forecast` và ghi MAE/WAPE vào `ml-forecast-error`.
@@ -23,8 +24,8 @@ from elasticsearch import helpers
 
 from taxi import es as esu
 from taxi.ml import models
-from taxi.ml.data import serving_hourly
-from taxi.ml.features import HISTORY_HOURS, HORIZONS, build_features, complete_grid
+from taxi.ml.data import ZONE_IDS, serving_context, serving_hourly
+from taxi.ml.features import A2_HISTORY_HOURS, HORIZONS, Context, build_features, complete_grid
 
 log = logging.getLogger("ml_forecast")
 
@@ -34,18 +35,25 @@ DISPATCH_INDEX = "dispatch-recommendations"
 TOP_N = 10
 
 
-def zone_ids() -> list[int]:
-    return [z for z in esu.zones() if z < 264]
+def predict(model, meta: dict, row: pd.DataFrame) -> tuple[np.ndarray, dict]:
+    """Dự báo bằng model đang phục vụ; lỗi (thiếu feature, thiếu thư viện) thì dùng baseline."""
+    try:
+        return np.clip(model.predict(row), 0, None), meta
+    except (KeyError, ValueError, ImportError, AttributeError) as exc:
+        log.warning("model %s lỗi, dùng baseline: %s", meta.get("version"), exc)
+        return np.clip(models.SameHourBaseline().predict(row), 0, None), dict(models.FALLBACK)
 
 
-def forecast(series: pd.DataFrame, issue: datetime, model, meta: dict, now: str) -> list[dict]:
-    """Dự báo cho các giờ issue, issue+1h, issue+2h từ dữ liệu tới hết giờ issue-1h."""
+def forecast(
+    series: pd.DataFrame, issue: datetime, model, meta: dict, now: str, ctx: Context
+) -> list[dict]:
+    """Dự báo cho các giờ issue, issue+1h, issue+2h từ dữ liệu có tới mốc issue."""
     last = issue - timedelta(hours=1)
-    start = last - timedelta(hours=HISTORY_HOURS)
-    grid = complete_grid(series, start, issue, zones=zone_ids())
-    feats = build_features(grid)
+    start = last - timedelta(hours=A2_HISTORY_HOURS)
+    grid = complete_grid(series, start, issue, zones=ZONE_IDS)
+    feats = build_features(grid, ctx)
     row = feats[feats["hour"] == last].reset_index(drop=True)
-    pred = np.clip(model.predict(row), 0, None)
+    pred, meta = predict(model, meta, row)
     zone_map = esu.zones()
     docs = []
     for i, k in enumerate(HORIZONS):
@@ -129,7 +137,7 @@ def dispatch(docs: list[dict], supply: dict[int, int]) -> list[dict]:
 
 def score(es, series: pd.DataFrame, target: datetime, now: str) -> dict | None:
     """O6: so dự báo cho giờ `target` với số thực tế, theo từng horizon."""
-    actual = complete_grid(series, target, target + timedelta(hours=1), zones=zone_ids())
+    actual = complete_grid(series, target, target + timedelta(hours=1), zones=ZONE_IDS)
     actual = dict(zip(actual["zone_id"], actual["pickups"], strict=True))
     hits = list(
         helpers.scan(
@@ -238,9 +246,9 @@ def step(es, issue: datetime, settle_hours: int) -> dict:
     now = datetime.now(UTC).isoformat()
     model, meta = models.current()
     target = issue - timedelta(hours=1 + settle_hours)
-    start = min(issue - timedelta(hours=1 + HISTORY_HOURS), target)
+    start = min(issue - timedelta(hours=1 + A2_HISTORY_HOURS), target)
     series = serving_hourly(es, start, issue)
-    docs = forecast(series, issue, model, meta, now)
+    docs = forecast(series, issue, model, meta, now, serving_context(es, issue))
     supply = recent_supply(es, issue)
     for doc in docs:
         if doc["horizon"] == 1:
@@ -249,7 +257,8 @@ def step(es, issue: datetime, settle_hours: int) -> dict:
     helpers.bulk(es, dispatch(docs, supply))
     es.indices.refresh(index=FORECAST_INDEX)
     scored = score(es, series, target, now)
-    return {"issue": issue, "forecasts": len(docs), "model": meta["version"], "scored": scored}
+    version = docs[0]["model_version"] if docs else meta["version"]
+    return {"issue": issue, "forecasts": len(docs), "model": version, "scored": scored}
 
 
 def virtual_now() -> datetime:
