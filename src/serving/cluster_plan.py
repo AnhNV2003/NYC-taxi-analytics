@@ -3,11 +3,13 @@
 Mỗi node là dict: `id`, `hostname`, `address`, `roles` (tên Role trong serving.cluster),
 tuỳ chọn `deployed: bool` (đã chạy `deploy.sh up` ít nhất một lần).
 
-Chính sách Kafka (KRaft): mọi máy có vai trò kafka là broker + controller, quorum tĩnh gồm
-tất cả máy kafka, node id = thứ tự hostname (1, 2, ...). Quorum cố định sau lần dựng đầu:
-khi đã có máy kafka `deployed`, không thêm/bớt vai trò kafka được (phải dựng lại Kafka:
-`deploy.sh down kafka` trên mọi máy, xoá volume kafka-data, rồi `up` lại). Vì vậy hãy đăng ký
-đủ máy kafka trước lần `up` đầu tiên.
+Chính sách Kafka (KRaft, quorum động KIP-853): mọi máy kafka là broker + controller.
+- Node id ổn định: registry cấp `kafka_node_id` (max từng dùng + 1, không tái dùng) khi đăng ký.
+- Máy kafka đầu tiên format `--standalone`; máy sau format `--no-initial-controllers`, vào làm
+  observer rồi `deploy.sh up kafka` tự add-controller tới khi đủ min(3, số broker) voter, sau đó
+  nâng replication và chia lại partition.
+- Gỡ máy: `deploy.sh drain kafka` chuyển partition đi, remove-controller (bù observer nếu thiếu
+  voter), rồi mới `down`. Nên thêm/bớt máy kafka lúc nào cũng được, trừ gỡ máy kafka cuối cùng.
 """
 
 from __future__ import annotations
@@ -84,16 +86,27 @@ def render_env(
     }
     if kafka:
         env["KAFKA_BOOTSTRAP"] = ",".join(f"{_host(n['address'])}:{KAFKA_PORT}" for n in kafka)
-        env["KAFKA_CONTROLLER_QUORUM"] = ",".join(
-            f"{i}@{_host(n['address'])}:{KAFKA_CONTROLLER_PORT}" for i, n in enumerate(kafka, 1)
+        missing = [n["hostname"] for n in kafka if not n.get("kafka_node_id")]
+        if missing:
+            raise ValueError(f"máy kafka chưa có kafka_node_id: {', '.join(missing)}")
+        env["KAFKA_CONTROLLER_BOOTSTRAP"] = ",".join(
+            f"{_host(n['address'])}:{KAFKA_CONTROLLER_PORT}" for n in kafka
+        )
+        # id@host:port: script drain dùng để nâng observer lên voter
+        env["KAFKA_CONTROLLERS"] = ",".join(
+            f"{n['kafka_node_id']}@{_host(n['address'])}:{KAFKA_CONTROLLER_PORT}" for n in kafka
         )
         env["KAFKA_CLUSTER_ID"] = KAFKA_CLUSTER_ID.decode()
         env["KAFKA_BROKERS"] = str(len(kafka))
         env["KAFKA_REPLICATION"] = str(replication)
         env["KAFKA_MIN_ISR"] = str(isr)
-        ids = [i for i, n in enumerate(kafka, 1) if n["hostname"] == node["hostname"]]
-        if ids:
-            env["KAFKA_NODE_ID"] = str(ids[0])
+        env["KAFKA_RF_TARGET"] = str(rf)
+        env["KAFKA_MIN_ISR_TARGET"] = str(min_isr)
+        if "kafka" in node["roles"]:
+            env["KAFKA_NODE_ID"] = str(node["kafka_node_id"])
+            # standalone chỉ khi chưa máy kafka nào khác đã dựng (không thì vào làm observer)
+            alive = [n for n in kafka if n["hostname"] != node["hostname"] and n.get("deployed")]
+            env["KAFKA_FORMAT"] = "observer" if alive else "standalone"
     if es:
         env["ES_URL"] = f"http://{_host(es[0]['address'])}:{ES_PORT}"
         env["ES_HOSTS"] = ",".join(f"http://{_host(n['address'])}:{ES_PORT}" for n in es)
@@ -120,7 +133,6 @@ def render_env(
 def check_add(nodes: list[dict], new_node: dict) -> list[str]:
     """Lý do chặn khi thêm `new_node` (hoặc cập nhật node cùng hostname); rỗng = được."""
     others = [n for n in nodes if n["hostname"] != new_node["hostname"]]
-    old = next((n for n in nodes if n["hostname"] == new_node["hostname"]), None)
     reasons = []
     unknown = sorted(set(new_node["roles"]) - set(ROLE_ORDER))
     if unknown:
@@ -129,37 +141,21 @@ def check_add(nodes: list[dict], new_node: dict) -> list[str]:
         holder = _holders(others, role)
         if role in new_node["roles"] and holder:
             reasons.append(f"Vai trò {role} chỉ có một máy, đang ở {holder[0]['hostname']}.")
-    had_kafka = bool(old and "kafka" in old["roles"])
-    if "kafka" in new_node["roles"] and not had_kafka:
-        deployed = [n["hostname"] for n in _holders(others, "kafka") if n.get("deployed")]
-        if deployed:
-            reasons.append(
-                "Quorum KRaft đã cố định khi dựng Kafka trên "
-                f"{', '.join(deployed)}; muốn thêm broker phải dựng lại Kafka trên mọi máy."
-            )
     if "spark" in new_node["roles"] and not _holders(others + [new_node], "airflow"):
         reasons.append("Spark worker cần máy airflow (chạy Spark master) đăng ký trước.")
     return reasons
 
 
-def check_remove(
-    nodes: list[dict], node: dict, rf: int = DEFAULT_RF, es_replicas: int | None = None
-) -> list[str]:
+def check_remove(nodes: list[dict], node: dict, es_replicas: int | None = None) -> list[str]:
     """Lý do chặn khi gỡ `node` khỏi cụm; rỗng = được (vẫn phải `deploy.sh drain` trước)."""
     rest = [n for n in nodes if n["hostname"] != node["hostname"]]
     reasons = []
     for role in SINGLETON_ROLES:
         if role in node["roles"] and not _holders(rest, role):
             reasons.append(f"{node['hostname']} là máy duy nhất có vai trò {role}.")
-    if "kafka" in node["roles"]:
-        left = len(_holders(rest, "kafka"))
-        if left < rf:
-            reasons.append(f"Còn {left} broker Kafka, ít hơn replication factor {rf}.")
-        if node.get("deployed"):
-            reasons.append(
-                "Quorum KRaft cố định: gỡ broker đã dựng sẽ đổi node id và danh sách controller;"
-                " phải dựng lại Kafka trên mọi máy."
-            )
+    if "kafka" in node["roles"] and not _holders(rest, "kafka"):
+        # drain tự hạ replication khi còn >= 1 broker; máy cuối thì mất toàn bộ topic
+        reasons.append(f"{node['hostname']} là broker Kafka cuối cùng; gỡ sẽ mất toàn bộ topic.")
     if "elasticsearch" in node["roles"]:
         before = len(_holders(nodes, "elasticsearch"))
         left = before - 1

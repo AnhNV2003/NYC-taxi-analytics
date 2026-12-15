@@ -79,19 +79,21 @@ services:
         for b in $$BUCKETS; do mcli mb --ignore-existing "c/$$b"; done
     restart: "no"
 
-  # ---- kafka: KRaft broker + controller, quorum tĩnh từ .env.cluster
+  # ---- kafka: KRaft broker + controller, quorum động (KIP-853), node id ổn định từ registry
   kafka:
     <<: *restart
     profiles: ["kafka"]
     image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
+    # format volume lần đầu (standalone hoặc observer) rồi chạy entrypoint gốc của image
+    entrypoint: ["/bin/bash", "/opt/taxi/kafka_start.sh"]
     environment:
       CLUSTER_ID: ${KAFKA_CLUSTER_ID:-VMxmCWpP9p-Fv7y4qu27Rw}
       KAFKA_NODE_ID: ${KAFKA_NODE_ID:-1}
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_CONTROLLER_QUORUM_VOTERS: ${KAFKA_CONTROLLER_QUORUM:-1@127.0.0.1:9093}
+      KAFKA_CONTROLLER_QUORUM_BOOTSTRAP_SERVERS: ${KAFKA_CONTROLLER_BOOTSTRAP:-127.0.0.1:9093}
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${NODE_ADDRESS:-127.0.0.1}:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${NODE_ADDRESS:-127.0.0.1}:9092,CONTROLLER://${NODE_ADDRESS:-127.0.0.1}:9093
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_DEFAULT_REPLICATION_FACTOR: ${KAFKA_REPLICATION:-1}
@@ -104,35 +106,18 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_LOG_RETENTION_HOURS: ${KAFKA_RETENTION_HOURS:-72}
+      TAXI_KAFKA_FORMAT: ${KAFKA_FORMAT:-observer}
     ports:
       - "${BIND_HOST:-127.0.0.1}:9092:9092"
       - "${BIND_HOST:-127.0.0.1}:9093:9093"
     volumes:
       - kafka-data:/var/lib/kafka/data
+      - ../../scripts/kafka_start.sh:/opt/taxi/kafka_start.sh:ro
     healthcheck:
-      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
       timeout: 10s
       retries: 30
-
-  # Tạo topic khi đủ broker; deploy.sh chạy sau khi kafka healthy
-  kafka-init:
-    profiles: ["kafka-init"]
-    image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
-    environment:
-      BOOTSTRAP: ${KAFKA_BOOTSTRAP:-127.0.0.1:9092}
-      TOPICS: ${KAFKA_TOPICS:-raw.curb.api raw.cmt.files raw.mh.push raw.portal.html raw.dlq}
-      PARTITIONS: ${KAFKA_PARTITIONS:-3}
-      REPLICATION: ${KAFKA_REPLICATION:-1}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -e
-        for t in $$TOPICS; do
-          /opt/kafka/bin/kafka-topics.sh --bootstrap-server "$$BOOTSTRAP" --create --if-not-exists \
-            --topic "$$t" --partitions "$$PARTITIONS" --replication-factor "$$REPLICATION"
-        done
-    restart: "no"
 
   # ---- elasticsearch: discovery nhiều node, bảo mật giống dev
   elasticsearch:

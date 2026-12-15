@@ -34,3 +34,6 @@ dataset/
 
 # khoá SSH riêng của web quản lý cụm
 docker/cluster/ssh/
+
+# cờ drain Kafka của deploy.sh
+.kafka-drained-*
