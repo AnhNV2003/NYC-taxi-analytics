@@ -59,7 +59,8 @@ GRAINS = {
     "1h_slide15m": (timedelta(hours=1), timedelta(minutes=15)),
 }
 BUCKET = timedelta(minutes=5)
-DEFAULT_WATERMARK = "6 hours"
+# = chu kỳ batch recompute (1 ngày ảo): phần speed bỏ qua thì batch kế tiếp tính lại
+DEFAULT_WATERMARK = "24 hours"
 TRIP_FIELDS = [
     "trip_uid",
     "source",
@@ -414,10 +415,12 @@ class WatermarkMetrics(StreamingQueryListener):
 
 
 def ensure_indices(es, names: Names) -> None:
-    """Template cho tên mặc định; bản thử có prefix thì tạo index với cùng mapping."""
-    esu.ensure_templates(es)
+    """Tên mặc định: cập nhật template. Bản thử (prefix): tạo index cùng mapping, giữ template."""
+    if not names.prefix:
+        esu.ensure_templates(es)
+        return
     for base, index in ((TRIPS_INDEX, names.trips), (DEMAND_INDEX, names.demand)):
-        if index != base and not es.indices.exists(index=index):
+        if not es.indices.exists(index=index):
             es.indices.create(
                 index=index,
                 settings={"number_of_shards": 1, "number_of_replicas": 0},
@@ -472,6 +475,7 @@ def main() -> None:
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     logging.getLogger("elastic_transport").setLevel(logging.WARNING)
+    logging.getLogger("py4j").setLevel(logging.WARNING)
 
     names = Names(args.prefix)
     ensure_indices(esu.client(), names)

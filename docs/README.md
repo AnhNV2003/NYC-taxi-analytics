@@ -89,12 +89,33 @@ make crawl       # C1-C4: kéo liên tục từ simulator, ghi envelope vào Kaf
 make stream   # S2: Kafka raw.* -> adapter S1 -> làm sạch -> ES; S4: raw -> bronze/crawl
 ```
 
+- Hai query S2: `s2_speed` (chuyến) và `s2_side` (bản ghi lỗi, portal); S4 `s4_archive`.
+- **Watermark** (`--watermark`, mặc định 24 giờ ảo = chu kỳ batch recompute): event time =
+  `pickup_datetime` kẹp bởi `updated_at` (chuyến không thể xảy ra sau lúc nguồn ghi nhận; dữ liệu
+  giả lập có pickup rác ở tương lai, tới 2026 trong file 2024-06, không kẹp thì watermark nhảy vọt và
+  bỏ hết dữ liệu sau đó). Spark khử trùng `(trip_uid, record_version)` trong watermark
+  (`dropDuplicatesWithinWatermark`) và bỏ chuyến có event time cũ hơn watermark của micro-batch
+  trước: bản sửa/chuyến đến quá muộn do batch (B1) xử lý. Số bị bỏ, watermark, số key trong state:
+  `stream-metrics` (`late_dropped`, `watermark`,
+  `dedupe_state_rows`).
 - `realtime-trips`: mỗi chuyến một document (id = `trip_uid`, external version = `record_version`),
   nên bản lặp bị bỏ, bản sửa/huỷ thay bản cũ.
-- `realtime-zone-demand`: zone × cửa sổ 5 phút và 1 giờ (`grain`), tính lại chính xác các cửa sổ bị
-  ảnh hưởng ở mỗi micro-batch (kể cả dữ liệu đến muộn); có `processed_at` (giờ thật) cho Kibana.
+- `realtime-zone-demand` (update mode, id `grain-zone-window_start`): `grain` = `5m` (tumbling),
+  `1h` (tumbling, khớp `batch-zone_hourly_demand`) và `1h_slide15m` (1 giờ trượt 15 phút). Mỗi
+  micro-batch tính lại chính xác các cửa sổ bị ảnh hưởng từ `realtime-trips` (ô 5 phút cộng dồn), nên
+  bản sửa và bản huỷ trong watermark làm giảm/đổi số đúng (aggregate stateful của Spark chỉ cộng thêm,
+  không rút lại được). Document có `event_time` (sự kiện mới nhất trong cửa sổ) và `processed_at`.
+  Truy vấn phải lọc `grain` (API, Kibana, ML đã lọc `1h`/`5m`).
 - Bản ghi lỗi: Kafka `raw.dlq` + ES `dlq-records`; độ trễ mỗi batch: ES `stream-metrics`.
-- Checkpoint: `s3a://taxi-data/checkpoints/s2_speed`, `s4_archive`.
+- Checkpoint: `s3a://taxi-data/checkpoints/s2_speed_wm`, `s2_side`, `s4_archive` (query có state
+  nên không dùng lại checkpoint cũ `s2_speed`; lần đầu đọc lại Kafka từ đầu, upsert idempotent).
+- Chạy bản thử không đụng hệ thống: `--prefix t- --no-archive` (topic `t-raw.*`, index `t-*`,
+  checkpoint `t-*`).
+- Đo 2026-12-15: phát lại 2,833 envelope thật từ `bronze/crawl` (365,430 chuyến, 10 ngày ảo, nén
+  40 lần, có đợt catch-up sau khi crawler dừng) vào bản thử, so với `realtime-zone-demand` đang chạy:
+  watermark 24 giờ: thiếu 104 chuyến (0.03%), 2,265 bản ghi bị bỏ vì muộn (chủ yếu bản sửa/huỷ),
+  1h_slide15m ở phút :00 khớp 1h 25,266/25,266, state tối đa 232,796 key, batch TB 8.2 s (tối đa
+  20.8 s); watermark 6 giờ: thiếu 906 chuyến, bỏ 6,509 bản ghi. Phần bị bỏ do B1 xử lý lại.
 ### Đối soát crawl (C5)
 
 ```bash
@@ -146,6 +167,13 @@ make publish                            # B4: gold -> Elasticsearch, đổi alia
   `daily_kpi`, `monthly_trend`, `dq_monthly`, và các view hồ sơ tính trên lưới zone × giờ đầy đủ của 8
   tuần trước cutoff (`--weeks`): `zone_hour_baseline`, `zone_profile_168h`, `zone_net_flow`,
   `earnings_zone_hour`. Ghi kèm `gold/_manifest.json` (`run_id`, `batch_cutoff`, số dòng).
+- **B5** (`taxi.jobs.b5_enrich`, gọi trong B3): làm giàu từ `reference/` (X1, X2) và zone lookup.
+  `zone_hourly_demand` thêm `service_zone`, `zone_lat`/`zone_lon` (tâm zone X2), thời tiết giờ đó
+  (`temperature_2m`, `precipitation`, `rain`, `snowfall`, `wind_speed_10m`, `weather_code`, khớp theo
+  giờ đồng hồ New York) và `holiday`/`is_holiday` (kể cả ngày nghỉ bù); `daily_kpi` thêm
+  `temperature_mean`, `precipitation_sum`, `snowfall_sum`, `wind_speed_max`, `holiday`, `is_holiday`.
+  Cột cũ giữ nguyên tên và thứ tự, số dòng không đổi. Feature ML (DC7/A2/O8) vẫn đọc cùng các bảng
+  `reference/` qua `taxi.ml.data.reference` để train và chấm điểm real-time dùng chung một code.
 - **B4** (`taxi.jobs.b4_publish`): ghi vào index mới `batch-<view>-r<run_id>`, kiểm số document = số
   dòng gold rồi mới đổi alias `batch-<view>` trong một lệnh `_aliases`; giữ 2 phiên bản, xoá bản cũ
   hơn; ghi `batch-runs`. View lớn (`zone_hourly_demand`, `od_daily`) mặc định chỉ đẩy 12 tháng trước
