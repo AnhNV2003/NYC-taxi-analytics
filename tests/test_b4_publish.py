@@ -97,3 +97,11 @@ def test_mapping_is_strict_and_typed(spark):
 
 def test_non_zone_views_have_no_grain():
     assert "grain" not in doc_meta(VIEWS["monthly_trend"], "r1", CUTOFF)
+
+
+def test_enriched_columns_are_mapped(spark):
+    df = spark.createDataFrame(
+        [(1, True, None, 3)], "zone_id int, is_holiday boolean, holiday string, weather_code int"
+    )
+    props = es_mapping(df.schema)["properties"]
+    assert props["is_holiday"] == {"type": "boolean"} and props["holiday"] == {"type": "keyword"}
