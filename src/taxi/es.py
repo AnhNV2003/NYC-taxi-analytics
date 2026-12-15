@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Iterable
 from datetime import datetime
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from elasticsearch import Elasticsearch
+from elasticsearch import Elasticsearch, helpers
 
 from project_config import DEFAULT_ES_URL, DEFAULT_ZONE_LOOKUP_PATH
 
@@ -141,6 +142,26 @@ def ensure_templates(es: Elasticsearch | None = None, replicas: int = 0) -> None
             },
             priority=100,
         )
+
+
+def index_docs(
+    index: str,
+    docs: Iterable[dict],
+    id_field: str,
+    properties: dict | None = None,
+    es: Elasticsearch | None = None,
+) -> int:
+    """Tạo index (kèm mapping) nếu chưa có rồi bulk theo `_id`: chạy lại thì ghi đè."""
+    es = es or client()
+    if not es.indices.exists(index=index):
+        es.indices.create(
+            index=index,
+            settings={"number_of_shards": 1, "number_of_replicas": 0},
+            mappings={"properties": properties or {}},
+        )
+    actions = ({"_index": index, "_id": str(d[id_field]), "_source": d} for d in docs)
+    ok, _ = helpers.bulk(es, actions, refresh="wait_for")
+    return ok
 
 
 def iso_ny(ts: datetime | None) -> str | None:
