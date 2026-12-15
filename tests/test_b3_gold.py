@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 import pytest
 from pyspark.sql import functions as F
@@ -9,6 +9,7 @@ from test_cleaning import trip
 from taxi.cleaning import load_rules
 from taxi.jobs.b1_silver import process_frame, with_period
 from taxi.jobs.b3_gold import avg_fare_if, build_views, hourly_grid, iso_ny, parse_cutoff
+from taxi.jobs.b5_enrich import WEATHER, Reference
 from taxi.schema import BASE_SCHEMA
 
 CUTOFF = datetime(2023, 9, 1)
@@ -39,6 +40,52 @@ def silver(spark):
 @pytest.fixture(scope="module")
 def views(silver, zones):
     return {name: build() for name, build in build_views(silver, zones, CUTOFF, weeks=1).items()}
+
+
+@pytest.fixture(scope="module")
+def ref(spark):
+    weather = spark.createDataFrame(
+        [
+            (datetime(2023, 8, 28, 8), 22.5, 1.5, 1.5, 0.0, 10.0, 61),
+            (datetime(2023, 8, 28, 9), 25.5, 0.5, 0.5, 0.0, 30.0, 3),
+        ],
+        "time timestamp_ntz, " + ", ".join(f"{c} {'int' if c == 'weather_code' else 'double'}"
+                                           for c in WEATHER),
+    )  # fmt: skip
+    holidays = spark.createDataFrame(
+        [(date(2023, 8, 28), "Test Day", False), (date(2023, 8, 28), "Other Day", True)],
+        "date date, holiday string, is_observed boolean",
+    )
+    zone_attrs = spark.createDataFrame(
+        [(161, "Yellow Zone", 40.758, -73.977)],
+        "zone_id int, service_zone string, zone_lat double, zone_lon double",
+    )
+    return Reference(weather=weather, holidays=holidays, zones=zone_attrs)
+
+
+@pytest.fixture(scope="module")
+def enriched(silver, zones, ref):
+    built = build_views(silver, zones, CUTOFF, weeks=1, ref=ref)
+    return {name: built[name]() for name in ("zone_hourly_demand", "daily_kpi")}
+
+
+def test_enrichment_keeps_rows_and_adds_context(views, enriched):
+    for name in enriched:
+        assert enriched[name].count() == views[name].count()
+        assert enriched[name].columns[: len(views[name].columns)] == views[name].columns
+    rows = {(r.zone_id, r.window_start): r for r in enriched["zone_hourly_demand"].collect()}
+    hit = rows[(161, datetime(2023, 8, 28, 8))]
+    assert (hit.service_zone, hit.zone_lat) == ("Yellow Zone", 40.758)
+    assert (hit.temperature_2m, hit.precipitation, hit.weather_code) == (22.5, 1.5, 61)
+    assert (hit.holiday, hit.is_holiday) == ("Other Day, Test Day", True)
+    miss = rows[(237, datetime(2023, 8, 28, 8))]  # zone không có thuộc tính: vẫn giữ dòng
+    assert miss.service_zone is None and miss.temperature_2m == 22.5
+    jul = next(r for (z, w), r in rows.items() if w.month == 7)
+    assert jul.is_holiday is False and jul.holiday is None and jul.temperature_2m is None
+    day = {r.date: r for r in enriched["daily_kpi"].collect()}[date(2023, 8, 28)]
+    assert day.trips == 4 and day.is_holiday
+    assert day.temperature_mean == 24.0 and day.precipitation_sum == 2.0
+    assert day.wind_speed_max == 30.0
 
 
 def test_zone_hourly_demand(views):
