@@ -42,6 +42,7 @@ PORTS = {"silo": 9400, "silo_console": 9401, "kafka": 9492, "es": 9420, "sim": 8
 SIM_LINKS = ("curb", "cmt", "mh", "portal", "truth", "manifest.json")
 RETENTION_DAYS = 7
 NY = ZoneInfo("America/New_York")
+STEP_FREE_GB = 4.5
 
 
 def isolated_env(args, store: Path) -> dict[str, str]:
@@ -132,7 +133,9 @@ class Stack:
 
 
 def run(stack: Stack, name: str, cmd: list[str], check: bool = True, **extra) -> int:
-    """Chạy job Spark/Python tới khi xong, RAM tối đa 4 GB."""
+    """Chạy job Spark/Python tới khi xong, RAM tối đa 4 GB; chờ máy đủ RAM trống trước khi chạy."""
+    enough = lambda: available_gb() >= STEP_FREE_GB  # noqa: E731
+    wait_for(f"{STEP_FREE_GB} GB RAM trống", enough, stack, 1800, 10)
     with (stack.logs / f"{name}.log").open("w") as log:
         code = subprocess.run(
             [*capped("4G"), *cmd],
