@@ -283,3 +283,54 @@ chỉnh trước khi thêm tín hiệu theo thời gian.
   Lượt đầu ráp luồng công bố còn dùng trạng thái `active` của Elasticsearch
   cho file simulator có trạng thái `completed`. Lưu log của các lần chạy
   lỗi, kiểm tra đầu vào có sự kiện hợp lệ rồi chấm lại với nguyên cấu hình.
+
+## Cấu hình đang phục vụ
+
+Model `lightgbm` phiên bản `20261215T113052` được promote. Code nằm ở
+`src/taxi/ml/lgbm.py`, feature ở `src/taxi/ml/features.py`, train bằng
+`make train MODEL=lightgbm UNTIL=2023-09-01`. Phiên bản DC7 ghi trong
+metadata là `20261206T154358-f0636a95`.
+
+Mỗi horizon có một LightGBM chung cho 263 vùng, phối với trung vị 8 tuần
+theo tỷ lệ chọn trên phần chọn cấu hình. Model riêng cho 42 vùng có trung
+bình từ 30 chuyến/giờ trên train được phối theo tỷ lệ chọn cùng cách. Tham
+số theo lượt 5 và 8. Số cây tối đa 1.200 theo lượt 11, dừng sớm trên phần
+chọn cấu hình. Feature gồm mùa vụ, lịch, nhu cầu ngày trước (lượt 2–4), số
+chuyến đã công bố tại giờ phát (lượt 5), chia 15 phút (lượt 9), vùng lân
+cận (lượt 7) và thời tiết.
+
+| Horizon | Chọn cấu hình: đã khóa | Chọn cấu hình: phục vụ | Holdout 06–08/2023 | MAE holdout | Trung bình 4 tuần |
+|---|---:|---:|---:|---:|---:|
+| Giờ thứ nhất | 13,41% | 13,58% | **13,96%** | 2,111 | 18,59% · 2,812 |
+| Giờ thứ hai | 14,16% | 14,17% | **14,32%** | 2,166 | 18,59% · 2,813 |
+| Giờ thứ ba | 14,50% | 14,50% | **14,49%** | 2,194 | 18,58% · 2,813 |
+
+Phần chọn cấu hình có 1.148.258 dòng, holdout có 579.915 dòng. Trung bình
+4 tuần đạt 19,38% trên phần chọn cấu hình. Holdout không dùng để chọn
+cấu hình. Tỷ lệ chọn được: trung vị 8 tuần 0%, model vùng đông khách 100%,
+75% và 100% theo ba horizon.
+
+Khác với cấu hình đã khóa:
+
+- Số chuyến đã công bố tính từ giờ trả khách cộng độ trễ tối đa của nguồn
+  trong `conf/simulator.yaml`. Train và phục vụ dùng cùng luật này nên
+  replay cho cùng kết quả. Bản đã khóa giả lập độ trễ ngẫu nhiên, gồm 2%
+  chuyến trễ 1–6 giờ. Khi chạy trực tiếp, chuyến trễ chưa có trong ES nên
+  số đã công bố có thể thấp hơn lúc train tối đa khoảng 2%.
+- Thời tiết lấy từ Open-Meteo trong `reference/weather_hourly` ở giờ trước
+  giờ phát, thay cho METAR của ba trạm. Hệ thống không có METAR.
+- Bỏ tín hiệu tương quan 4 vùng của lượt 13 và chuỗi phối 5 model. Giờ thứ
+  nhất kém bản khóa 0,17 điểm trên phần chọn cấu hình. Hai horizon còn lại
+  ngang bản khóa.
+- Không dùng ước lượng giờ ra đời của chuyến từ lượt 29, mạng nơ-ron (lượt
+  17–22) hay mô hình đếm (lượt 25–28).
+
+Spark MLlib GBT (`make train-gbt`, lượt 1) đạt 18,27% so với 18,59% của
+trung bình 4 tuần trên cùng khoảng 06–08/2023. LightGBM phục vụ vì sai số thấp hơn
+khoảng 4,3 điểm và train trong khoảng 15 phút trên một máy. Đây là khác
+biệt so với GBTRegressor trong đặc tả.
+
+O8 chạy `--at 2023-09-02T10:00` trên ES dev ghi 789 dự báo với phiên bản
+`20261215T113052`. Tổng dự báo ba giờ tới là 3.392, 3.935 và 4.565 chuyến.
+Crawler ghi nhận 3.292, 3.922 và 4.260 chuyến.
+
