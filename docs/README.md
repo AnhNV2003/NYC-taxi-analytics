@@ -315,6 +315,11 @@ ES ở cổng 9400/9492/9420, volume riêng), simulator ở cổng 8420 với đ
   `lambda-state` và kết quả API không đổi; chạy lại bước hỏng thì đổi sang cutoff mới, (a) và (b)
   vẫn đạt.
 
+Kết quả trên dev (2026-12-15, khoảng 20 phút): 6/6 phần đạt; cutoff 06:00 khớp 478 ô zone-giờ
+(6,889 chuyến), 6,774 chuyến đã chốt đúng phiên bản cuối (31 có bản sửa, 4 bị huỷ đến muộn);
+publish lỗi sau 8/9 index mới mà alias, `lambda-state` và 368 dòng API không đổi; cutoff 09:00 khớp
+849 ô (13,373 chuyến), 13,124 chuyến đúng phiên bản cuối (70 bản sửa, 10 huỷ).
+
 Cần khoảng 8 GB RAM trống (mỗi job Spark giới hạn 4 GB, chờ đủ 4.5 GB trống mới chạy). Log và kết
 quả (`result.json`) nằm trong `/tmp/o7-e2e-*`; stack test được dọn khi xong, `ARGS=--keep` để giữ
 lại (dọn tay: `docker compose -p nyc-taxi-o7 down -v`). Exit code 1 nếu có phần FAIL.
