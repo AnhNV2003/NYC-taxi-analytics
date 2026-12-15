@@ -12,7 +12,7 @@ S2/S4 + API trong N giờ ảo, gọi recompute đúng các bước của DAG `l
 (d) recompute lỗi giữa chừng (B4/O3 hỏng sau khi đã ghi một phần index) không đổi alias,
     `lambda-state` hay kết quả API; chạy lại thì đổi sang cutoff mới và vẫn khớp (a), (b).
 
-Chạy: `make test-lambda` (khoảng 30-40 phút ở SIM_SPEEDUP=60). Exit code 1 nếu có phần FAIL.
+Chạy: `make test-lambda` (khoảng 20 phút ở SIM_SPEEDUP=60). Exit code 1 nếu có phần FAIL.
 Mặc định dọn sạch stack test khi xong (`--keep` để giữ lại xem log/dữ liệu).
 """
 
