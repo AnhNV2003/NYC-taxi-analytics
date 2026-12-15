@@ -424,6 +424,19 @@ thì O8 dùng baseline. Spark MLlib GBT (`make train-gbt`) vẫn dùng để th�
 nghiệm và không phục vụ. Số liệu và lý do ở
 [nhật ký thực nghiệm A2](A2_EXPERIMENTS.md#cấu-hình-đang-phục-vụ).
 
+### O6: theo dõi sai số và tự train lại
+
+Mỗi giờ ảo, sau khi chấm điểm, O8 tính WAPE h+1 gộp 24 giờ ảo gần nhất của model đang phục vụ
+(cần ít nhất 12 giờ đã chấm). Ngưỡng bằng `ML_DRIFT_FACTOR` (mặc định 1.5) nhân WAPE h+1 trên
+holdout lúc train; model hiện tại là 1.5 x 13.96% = 20.9%. Vượt ngưỡng thì:
+
+- ghi cảnh báo vào ES `ml-drift-alerts` (K3 đọc index này);
+- DAG `ml_forecast` kích hoạt `ml_retrain` qua `o6_drift_gate` và `o6_trigger_retrain`, tối đa
+  một lần mỗi 24 giờ ảo cho mỗi model version. Model mới chỉ được promote nếu tốt hơn baseline
+  trên cùng khoảng holdout.
+
+Service `forecast` chạy ngoài Airflow nên chỉ ghi cảnh báo, không tự train lại.
+
 ## Train thử GBT cho nhu cầu taxi
 
 Chạy `make features` nếu Silo chưa có bộ DC7. Lệnh dưới đây train trên 12 tháng.

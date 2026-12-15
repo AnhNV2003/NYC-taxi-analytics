@@ -4,6 +4,8 @@
 - A4: top-10 zone nên điều xe tới trong giờ tới -> ES `dispatch-recommendations`.
 - O6: khi số thực tế của một giờ đã ổn định (sau `--settle-hours`), chấm điểm dự báo của giờ đó
   -> cập nhật `actual` trong `ml-demand-forecast` và ghi MAE/WAPE vào `ml-forecast-error`.
+  WAPE h+1 trượt 24 giờ ảo vượt ngưỡng -> cảnh báo `ml-drift-alerts`, xin retrain tối đa
+  một lần / 24 giờ ảo cho mỗi model version (DAG `ml_forecast` kích hoạt `ml_retrain`).
 
 Chạy một lần: `python -m taxi.jobs.ml_forecast --at 2023-09-02T10:00`; chạy theo đồng hồ simulator:
 `python -m taxi.jobs.ml_forecast --loop`.
@@ -32,7 +34,13 @@ log = logging.getLogger("ml_forecast")
 FORECAST_INDEX = "ml-demand-forecast"
 SCORE_INDEX = "ml-forecast-error"
 DISPATCH_INDEX = "dispatch-recommendations"
+DRIFT_INDEX = "ml-drift-alerts"
 TOP_N = 10
+DRIFT_WINDOW_HOURS = 24
+DRIFT_MIN_HOURS = 12  # ít giờ đã chấm hơn thì chưa kết luận
+# ngưỡng = hệ số x WAPE h+1 trên holdout lúc train (thiếu thì dùng DRIFT_DEFAULT)
+DRIFT_FACTOR = float(os.getenv("ML_DRIFT_FACTOR", "1.5"))
+DRIFT_DEFAULT = 0.25
 
 
 def predict(model, meta: dict, row: pd.DataFrame) -> tuple[np.ndarray, dict]:
@@ -241,6 +249,68 @@ def score_dispatch(es, actual: dict, target: datetime, now: str, supply: dict) -
     return precision
 
 
+def drift_limit(meta: dict) -> float:
+    base = (meta.get("metrics") or {}).get("wape_h1")
+    return round(DRIFT_FACTOR * base, 4) if base else DRIFT_DEFAULT
+
+
+def rolling_wape(scores: list[dict]) -> tuple[float | None, int]:
+    """WAPE gộp từ các giờ đã chấm: tổng sai số tuyệt đối / tổng thực tế."""
+    err = sum(s["mae"] * s["zones"] for s in scores)
+    actual = sum(s["actual_total"] for s in scores)
+    return (round(err / actual, 4) if actual else None), len(scores)
+
+
+def drift(es, target: datetime, meta: dict, now: str) -> dict | None:
+    """O6: WAPE h+1 trượt 24 giờ ảo của model đang phục vụ; vượt ngưỡng thì ghi cảnh báo."""
+    version = meta.get("version")
+    lo = target - timedelta(hours=DRIFT_WINDOW_HOURS - 1)
+    query = {
+        "bool": {
+            "filter": [
+                {"term": {"horizon": 1}},
+                {"term": {"model_version": version}},
+                {"range": {"window_start": {"gte": esu.iso_ny(lo), "lte": esu.iso_ny(target)}}},
+            ]
+        }
+    }
+    hits = helpers.scan(es, index=SCORE_INDEX, query={"query": query}, ignore_unavailable=True)
+    wape, hours = rolling_wape([h["_source"] for h in hits if h["_source"].get("actual_total")])
+    if wape is None or hours < DRIFT_MIN_HOURS:
+        return None
+    limit = drift_limit(meta)
+    result = {"wape_24h": wape, "limit": limit, "hours": hours, "breach": wape > limit}
+    result["retrain"] = False
+    if result["breach"]:
+        recent = {
+            "bool": {
+                "filter": [
+                    {"term": {"model_version": version}},
+                    {"term": {"retrain_requested": True}},
+                    {"range": {"window_start": {"gt": esu.iso_ny(target - timedelta(hours=24))}}},
+                ]
+            }
+        }
+        asked = es.count(index=DRIFT_INDEX, query=recent, ignore_unavailable=True)["count"]
+        result["retrain"] = asked == 0
+        es.index(
+            index=DRIFT_INDEX,
+            id=f"{target:%Y%m%d%H}-{version}",
+            document={
+                "window_start": esu.iso_ny(target),
+                "model_name": meta.get("name", meta.get("spec")),
+                "model_version": version,
+                "wape_24h": wape,
+                "limit": limit,
+                "hours": hours,
+                "retrain_requested": result["retrain"],
+                "processed_at": now,
+            },
+        )
+        log.warning("O6: WAPE 24h %.3f > %.3f (model %s)", wape, limit, version)
+    return result
+
+
 def step(es, issue: datetime, settle_hours: int) -> dict:
     """Một giờ ảo: dự báo từ giờ `issue`, chấm điểm giờ `issue - 1 - settle`."""
     now = datetime.now(UTC).isoformat()
@@ -258,7 +328,14 @@ def step(es, issue: datetime, settle_hours: int) -> dict:
     es.indices.refresh(index=FORECAST_INDEX)
     scored = score(es, series, target, now)
     version = docs[0]["model_version"] if docs else meta["version"]
-    return {"issue": issue, "forecasts": len(docs), "model": version, "scored": scored}
+    watch = drift(es, target, meta, now) if scored else None
+    return {
+        "issue": issue,
+        "forecasts": len(docs),
+        "model": version,
+        "scored": scored,
+        "drift": watch,
+    }
 
 
 def virtual_now() -> datetime:
