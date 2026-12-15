@@ -520,9 +520,13 @@ def heatmap(source, x, y, value, title, transform=(), scheme="blues", xsort=None
     )
 
 
-def notes(*lines, width=16):
+def notes(*lines, width=16, height=15):
     return Panel(
-        "Nhận xét chính", "Đọc dashboard này thế nào?", markdown="\n".join(lines), width=width
+        "Nhận xét chính",
+        "Đọc dashboard này thế nào?",
+        markdown="\n".join(lines),
+        width=width,
+        height=height,
     )
 
 
@@ -920,6 +924,7 @@ K2 = Dashboard(
             "- Bản đồ: lượt đón mỗi zone trong cửa sổ 5 phút (S2). Cung sắp có = lượt trả khách.",
             "- Cảnh báo S3: z-score cùng thứ × giờ (8 tuần), giờ ảo New York.",
             "- Bộ lọc borough phía trên áp dụng cho mọi panel có trường `borough`.",
+            height=22,
         ),
         Panel(
             "Bản đồ lượt đón theo zone, cửa sổ 5 phút (chuyến)",
@@ -1045,6 +1050,7 @@ K3 = Dashboard(
             " điểm (7–9h, 16–19h), cung thấp, cầu tăng so với giờ trước, cao hơn trung bình 4"
             " tuần.",
             "- Precision@10: tỷ lệ zone khuyến nghị nằm trong top 10 thực tế 1 giờ sau (O6).",
+            height=22,
         ),
         Panel(
             "Bản đồ chênh lệch cung–cầu giờ tới (chuyến)",
@@ -1072,24 +1078,6 @@ K3 = Dashboard(
                 "reds",
             ),
             width=32,
-            height=22,
-        ),
-        Panel(
-            "Precision@10 của khuyến nghị theo giờ ảo",
-            "Khuyến nghị trùng với nhu cầu thực tế bao nhiêu?",
-            line(
-                es(
-                    "dispatch-recommendations",
-                    {"chart": histogram("window_start", "hour", m=mean("precision_at_10"))},
-                ),
-                "key",
-                "value",
-                "Precision@10",
-                transform=[
-                    {"calculate": "datum.m.value", "as": "value"},
-                    {"filter": "isValid(datum.value)"},
-                ],
-            ),
             height=22,
         ),
         Panel(
@@ -1156,11 +1144,17 @@ K3 = Dashboard(
                         where=[term("horizon", 1)],
                     )
                 ),
-                {"type": "line", "point": {"size": 14}},
+                {"type": "point", "filled": True, "size": 60},
                 {
                     "x": t("hour", "Giờ ảo"),
                     "y": q("value", "Chuyến/giờ", ",.0f"),
-                    "color": n("series", "Chuỗi"),
+                    "color": {
+                        **n("series", "Chuỗi"),
+                        "scale": {
+                            "domain": ["thực tế", "dự báo lightgbm", "dự báo baseline"],
+                            "range": ["#222222", "#e45756", "#4c78a8"],
+                        },
+                    },
                     "tooltip": [t("hour"), n("series", "Chuỗi"), q("value", "Chuyến", ",.0f")],
                 },
                 [
@@ -1185,7 +1179,23 @@ K3 = Dashboard(
                     },
                 ],
             ),
-            width=24,
+        ),
+        Panel(
+            "Precision@10 của khuyến nghị theo giờ ảo",
+            "Khuyến nghị trùng với nhu cầu thực tế bao nhiêu?",
+            line(
+                es(
+                    "dispatch-recommendations",
+                    {"chart": histogram("window_start", "hour", m=mean("precision_at_10"))},
+                ),
+                "key",
+                "value",
+                "Precision@10",
+                transform=[
+                    {"calculate": "datum.m.value", "as": "value"},
+                    {"filter": "isValid(datum.value)"},
+                ],
+            ),
         ),
         Panel(
             "Sai số WAPE theo giờ ảo, h+1 (%)",
@@ -1202,7 +1212,6 @@ K3 = Dashboard(
                 ],
                 series="model",
             ),
-            width=12,
         ),
         Panel(
             "Cảnh báo drift O6: WAPE trượt 24 giờ (%)",
@@ -1215,7 +1224,6 @@ K3 = Dashboard(
                 HITS,
                 [{"calculate": f"{src('wape_24h')} * 100", "as": "wape"}],
             ),
-            width=12,
         ),
     ],
     controls=[("dispatch-recommendations", "borough", "Borough")],
@@ -1891,6 +1899,7 @@ K7 = Dashboard(
             " vi phạm** của chuyến do S3 phát hiện real-time (tốc độ, số tiền, quãng đường…).",
             "- Lịch ngày bất thường (A5): z-score cấp thành phố theo ngày; màu = nguyên nhân (ngày"
             " lễ, thời tiết xấu, mốc chính sách, chưa giải thích).",
+            height=18,
         ),
         Panel(
             "Chuyến nghi vấn real-time có điểm cao nhất (điểm = số luật vi phạm)",
