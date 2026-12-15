@@ -404,6 +404,26 @@ và alias mà không đổi endpoint phục vụ của dự án.
 [Airflow SparkSubmitOperator](https://airflow.apache.org/docs/apache-airflow-providers-apache-spark/stable/operators.html)
 
 
+## Model A2 đang phục vụ (LightGBM)
+
+```bash
+make train MODEL=lightgbm UNTIL=2023-09-01
+python -m taxi.jobs.ml_forecast --at 2023-09-02T10:00
+```
+
+`make train` đọc gold, silver và `reference/` rồi train trên 365 ngày,
+chọn cấu hình trên 182 ngày tiếp theo, chấm holdout trên 92 ngày cuối.
+Model lưu ở `models/lightgbm/<version>/` kèm metrics và phiên bản DC7.
+Job chỉ promote khi WAPE holdout không tệ hơn trung bình 4 tuần ở cả ba
+horizon. DAG `ml_retrain` mặc định train `lightgbm`, có thể đặt `ML_MODEL`.
+
+O8 dựng feature bằng `taxi.ml.features` như lúc train. Số chuyến của hai
+giờ gần nhất lấy từ `realtime-trips` theo luật công bố của nguồn, không
+dùng số của giờ chưa công bố xong. Model không nạp hoặc không chạy được
+thì O8 dùng baseline. Spark MLlib GBT (`make train-gbt`) vẫn dùng để thử
+nghiệm và không phục vụ. Số liệu và lý do ở
+[nhật ký thực nghiệm A2](A2_EXPERIMENTS.md#cấu-hình-đang-phục-vụ).
+
 ## Train thử GBT cho nhu cầu taxi
 
 Chạy `make features` nếu Silo chưa có bộ DC7. Lệnh dưới đây train trên 12 tháng.
