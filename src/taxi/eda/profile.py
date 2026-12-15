@@ -86,7 +86,7 @@ def trip_files(start, end):
     paths = {
         period: f"s3a://{p}" for period, p in bronze_periods(object_store(), start, end).items()
     }
-    for path in sorted(Path(DATASET_DIR).glob("parquet/*/*/yellow_tripdata_*.parquet")):
+    for path in sorted(Path(DATASET_DIR).glob("*/*/yellow_tripdata_*.parquet")):
         period = period_of(str(path))
         if start <= period <= end:
             paths.setdefault(period, str(path))
