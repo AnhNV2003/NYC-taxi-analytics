@@ -71,7 +71,9 @@ def thresholds(sample: pd.DataFrame, hist: pd.DataFrame, hits: pd.DataFrame) -> 
                 "rows": int(n),
                 "min": part["min"].min(),
                 "max": part["max"].max(),
-                **{f"p{q * 100:g}": v for q, v in zip(QUANTILES, qs, strict=True)},
+                **{
+                    f"p{q * 100:g}".replace(".", "_"): v for q, v in zip(QUANTILES, qs, strict=True)
+                },
                 "iqr_lower": q1 - 1.5 * (q3 - q1),
                 "iqr_upper": q3 + 1.5 * (q3 - q1),
                 "log_iqr_lower": lo_log,
