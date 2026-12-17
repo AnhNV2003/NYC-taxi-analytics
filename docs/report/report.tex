@@ -1,4 +1,4 @@
-% Báo cáo dự án cuối kỳ. Biên dịch: tectonic report.tex (hoặc latexmk -xelatex report.tex)
+% Final project report. Build: tectonic report.tex (or latexmk -xelatex report.tex)
 \documentclass[12pt,a4paper]{book}
 \input{includes/info}
 \input{includes/packages}
@@ -6,7 +6,7 @@
 \graphicspath{{images/}}
 \hypersetup{pdftitle={\doctitle}}
 \begin{document}
-\onehalfspacing\raggedbottom
+\setstretch{1.13}\raggedbottom
 \let\cleardoublepage\clearpage
 \pagenumbering{alph}\thispagestyle{empty}
 \input{includes/document-header}
@@ -16,163 +16,165 @@
 \mainmatter
 
 %=====================================================================
-\chapter{Giới thiệu}
+\chapter{Introduction}
 
-Mỗi giờ, taxi vàng New York thực hiện hàng nghìn chuyến. Một hãng điều phối cần biết ngay lúc này khách đang ở đâu, và một giờ tới khu vực nào sẽ thiếu xe. Câu hỏi thứ nhất cần số liệu gần thời gian thực. Câu hỏi thứ hai cần nhiều năm lịch sử để học quy luật. Một hệ thống chỉ chạy theo lô sẽ trả lời chậm, còn một hệ thống chỉ chạy luồng khó tính lại chính xác toàn bộ lịch sử.
+New York's yellow taxis make thousands of trips every hour. A dispatch company needs to know where passengers are right now, and which areas will run short of taxis in the next hour. The first question needs figures in near real time. The second needs years of history to learn from. A system that only runs in batches answers too late, while a system that only runs on streams finds it hard to recompute the whole history accurately.
 
-Dự án này xây dựng một hệ thống theo \textbf{kiến trúc Lambda} để trả lời cả hai. Batch layer tính lại toàn bộ dữ liệu cho kết quả đầy đủ. Speed layer bù phần dữ liệu mới đến trong vài giây. Serving layer ghép hai phần thành một kết quả duy nhất cho dashboard và API.
+This project builds a system based on the \textbf{Lambda architecture} to answer both. The batch layer recomputes the full dataset for complete results. The speed layer fills in newly arrived data within seconds. The serving layer combines the two into a single result for dashboards and APIs.
 
-\section{Người dùng và câu hỏi nghiệp vụ}
+\section{Users and Business Questions}
 \begin{itemize}
-  \item \textbf{Điều phối viên:} nhu cầu từng khu vực hiện tại và 1--3 giờ tới, kèm 10 khu vực nên điều xe đến.
-  \item \textbf{Quản lý:} xu hướng thị trường và tác động của chính sách giá.
-  \item \textbf{Tài xế:} giờ và khu vực cho thu nhập tốt trên mỗi phút chở khách.
-  \item \textbf{Bộ phận kiểm soát và kỹ sư dữ liệu:} chuyến nghi vấn, chất lượng dữ liệu và tình trạng hệ thống.
+  \item \textbf{Dispatchers:} demand in each zone now and over the next 1--3 hours, with the 10 zones to send taxis to.
+  \item \textbf{Managers:} market trends and the effect of pricing policies.
+  \item \textbf{Drivers:} the hours and zones that pay best per minute with a passenger.
+  \item \textbf{Auditors and data engineers:} suspicious trips, data quality and system health.
 \end{itemize}
 
-Các câu hỏi này tạo thành một vòng phản hồi: dự báo nhu cầu, khuyến nghị điều xe, chấm điểm theo thực tế, rồi huấn luyện lại khi sai số tăng.
+These questions form a feedback loop: forecast demand, recommend where to send taxis, score the forecast against what happened, and retrain when the error grows.
 
-\section{Dữ liệu và đặc trưng 3V}
-Dữ liệu gốc là bộ \emph{Yellow Taxi Trip Records} của NYC Taxi \& Limousine Commission (TLC)~\cite{tlc}, từ 01/2016 đến 09/2026, gồm 129 file Parquet và \textbf{689.093.408 chuyến}. Nhóm chia dữ liệu theo thời gian tại mốc 01/09/2023, như Bảng~\ref{tab:split}.
+\section{Data and the 3Vs}
+The source is the \emph{Yellow Taxi Trip Records} dataset of the NYC Taxi \& Limousine Commission (TLC)~\cite{tlc}. It covers January 2016 to September 2026 in 129 Parquet files with \textbf{689,093,408 trips}. We split it by time at 1 September 2023, as shown in Table~\ref{tab:split}.
 
 \begin{table}[H]\centering
 \begin{tabular}{l l r r}
 \toprule
-\textbf{Phần} & \textbf{Thời gian} & \textbf{Số chuyến} & \textbf{Tỉ lệ} \\ \midrule
-Lịch sử, nạp vào batch layer & 01/2016 -- 08/2023 & 552.536.398 & 80,18\% \\
-Phát lại như nguồn sống & 09/2023 -- 09/2026 & 136.557.010 & 19,82\% \\ \bottomrule
+\textbf{Part} & \textbf{Period} & \textbf{Trips} & \textbf{Share} \\ \midrule
+History, loaded into the batch layer & 01/2016 -- 08/2023 & 552,536,398 & 80.18\% \\
+Replayed as live sources & 09/2023 -- 09/2026 & 136,557,010 & 19.82\% \\ \bottomrule
 \end{tabular}
-\caption{Cách chia dữ liệu}\label{tab:split}
+\caption{How the data is split}\label{tab:split}
 \end{table}
 
 \begin{itemize}
-  \item \textbf{Volume:} 9,7~GB Parquet nén, 689 triệu dòng.
-  \item \textbf{Velocity:} phần 20\% được phát lại theo một đồng hồ ảo chạy nhanh hơn thời gian thật. Ở tốc độ 60 lần, một giờ dữ liệu trôi qua trong một phút, tương đương khoảng 84 chuyến mỗi giây.
-  \item \textbf{Variety:} bốn nguồn với bốn giao thức khác nhau (Bảng~\ref{tab:sources}), cùng 16 phiên bản schema trong các file Parquet gốc, dữ liệu thời tiết, ngày lễ và bản đồ khu vực.
+  \item \textbf{Volume:} 9.7~GB of compressed Parquet, 689 million rows.
+  \item \textbf{Velocity:} the 20\% part is replayed on a virtual clock that runs faster than real time. At 60 times speed, one hour of data passes in one minute, or about 84 trips per second.
+  \item \textbf{Variety:} four sources with four different protocols (Table~\ref{tab:sources}), 16 schema versions in the original Parquet files, plus weather, holidays and zone maps.
 \end{itemize}
 
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l l Y Y}
 \toprule
-\textbf{Nguồn} & \textbf{Tỉ lệ} & \textbf{Giao thức, định dạng} & \textbf{Điểm khó} \\ \midrule
-Curb & 78,15\% & REST API phân trang bằng cursor; JSON lồng nhau & Giới hạn tần suất, tiền tính theo cent, đổi schema \\
-CMT & 21,09\% & Thả file mỗi 15 phút ảo; CSV nén gzip & File nộp lại, đơn vị km, định dạng ngày khác \\
-Myle / Helix & 0,77\% & Đẩy sự kiện (SSE); XML và JSON lines & Sự kiện rác, chỉ phát lại được 1 giờ ảo \\
-Cổng TLC & tổng hợp & Trang HTML nhiều trang & Đổi bố cục giữa chừng \\ \bottomrule
+\textbf{Source} & \textbf{Share} & \textbf{Protocol and format} & \textbf{Difficulty} \\ \midrule
+Curb & 78.15\% & REST API with cursor paging; nested JSON & Rate limits, amounts in cents, schema change \\
+CMT & 21.09\% & File drop every 15 virtual minutes; gzipped CSV & Resubmitted files, kilometres, a different date format \\
+Myle / Helix & 0.77\% & Server-sent events; XML and JSON lines & Junk events, only 1 virtual hour of replay \\
+TLC portal & aggregated & Multi-page HTML site & Page layout changes midway \\ \bottomrule
 \end{tabularx}
-\caption{Bốn nguồn giả lập. Tỉ lệ tính trên phần dữ liệu phát lại}\label{tab:sources}
+\caption{The four simulated sources. Shares refer to the replayed data}\label{tab:sources}
 \end{table}
 
-Dữ liệu là thật, chỉ cách phát là giả lập. Simulator cài thêm lỗi có chủ đích: bản ghi trùng khoảng 1\%, đến trễ 2\%, bản sửa 3\%, huỷ 0,5\% và hỏng 0,1\%. Simulator cũng giữ bản gốc làm đáp án, nhờ đó nhóm đo được chính xác số chuyến thiếu hoặc thừa sau khi qua pipeline.
+The data is real; only the way it is delivered is simulated. The simulator injects faults on purpose: about 1\% duplicates, 2\% late records, 3\% corrections, 0.5\% cancellations and 0.1\% corrupt records. It also keeps the original records as an answer key, so we can measure exactly how many trips are missing or extra after the pipeline.
 
-\section{Cấu trúc báo cáo}
+\section{Report Structure}
 \begin{itemize}
-  \item \textbf{Chương 1: Giới thiệu.} Bài toán, người dùng và dữ liệu.
-  \item \textbf{Chương 2: Kiến trúc hệ thống và pipeline.} Các layer, công nghệ và luồng dữ liệu.
-  \item \textbf{Chương 3: Triển khai.} Cách cài đặt từng layer trên cụm 3 máy.
-  \item \textbf{Chương 4: Thực nghiệm và bài học.} Số đo hiệu năng, chịu lỗi, kết quả phân tích và những vấn đề đã gặp.
-  \item \textbf{Chương 5: Kết luận.} Tổng kết, hạn chế và hướng phát triển.
+  \item \textbf{Chapter 1: Introduction.} The problem, the users and the data.
+  \item \textbf{Chapter 2: System Architecture and Pipeline.} Layers, technologies and data flow.
+  \item \textbf{Chapter 3: Implementation.} How each layer runs on the 3-node cluster.
+  \item \textbf{Chapter 4: Experiments and Lessons.} Performance, fault tolerance, analysis results and problems we met.
+  \item \textbf{Chapter 5: Conclusion.} Summary, limitations and future work.
 \end{itemize}
 
 %=====================================================================
-\chapter{Kiến trúc hệ thống và pipeline}
+\chapter{System Architecture and Pipeline}
 
-\section{Tổng quan kiến trúc}
+\section{Overview of Architecture}
 \begin{figure}[H]\centering
 \resizebox{\linewidth}{!}{%
 \begin{tikzpicture}[font=\small,>=Stealth,node distance=7mm,
   b/.style={draw,rounded corners=2pt,align=center,minimum height=11mm,minimum width=26mm,fill=white},
   l/.style={draw,dashed,rounded corners=4pt,inner sep=9pt}]
-  \node[b] (hist) at (0,0) {Parquet lịch sử\\(80\%)};
-  \node[b] (src) at (0,-4.2) {4 nguồn sống\\(20\%)};
+  \node[b] (hist) at (0,0) {Historical Parquet\\(80\%)};
+  \node[b] (src) at (0,-4.2) {4 live sources\\(20\%)};
   \node[b] (cr) at (3.6,-4.2) {Crawler};
-  \node[b] (kf) at (7.2,-4.2) {Kafka\\3 broker};
+  \node[b] (kf) at (7.2,-4.2) {Kafka\\3 brokers};
   \node[b] (br) at (5.4,0) {Bronze};
   \node[b] (si) at (8.7,0) {Silver};
   \node[b] (go) at (12,0) {Gold};
   \node[b] (ss) at (12,-4.2) {Spark Structured\\Streaming};
-  \node[b,minimum height=20mm] (es) at (16.6,-2.1) {Elasticsearch\\alias hợp nhất\\theo cutoff};
+  \node[b,minimum height=20mm] (es) at (16.6,-2.1) {Elasticsearch\\unified alias\\by cutoff};
   \node[b] (ui) at (20.6,-1.1) {Kibana};
   \node[b] (api) at (20.6,-3.1) {Query API};
-  \node[b] (ml) at (16.6,-6.1) {Dự báo, điều xe};
+  \node[b] (ml) at (16.6,-6.1) {Forecast, dispatch};
   \node[b] (af) at (8.7,2.5) {Airflow};
   \begin{scope}[on background layer]
     \node[l,draw=batchc,fill=batchc!5,fit=(br)(si)(go),label={[text=batchc,font=\small\bfseries]above right:Batch layer (Spark, Silo)}] (bl) {};
     \node[l,draw=speedc,fill=speedc!5,fit=(ss),label={[text=speedc,font=\small\bfseries]below:Speed layer}] (sl) {};
   \end{scope}
   \draw[->] (hist)--(br); \draw[->] (src)--(cr); \draw[->] (cr)--(kf); \draw[->] (kf)--(ss);
-  \draw[->] (kf.north) -- ++(0,1.1) -| node[pos=.25,above]{lưu trữ} (br.south);
+  \draw[->] (kf.north) -- ++(0,1.1) -| node[pos=.25,above]{archive} (br.south);
   \draw[->] (br)--(si); \draw[->] (si)--(go);
   \draw[->] (go.east) -| (es.north); \draw[->] (ss.east) -| ([xshift=-6mm]es.south);
   \draw[->] (es.east|-ui)--(ui); \draw[->] (es.east|-api)--(api);
   \draw[<->] ([xshift=6mm]es.south)--([xshift=6mm]ml.north);
   \draw[->,dashed] (af)--(bl);
 \end{tikzpicture}}
-\caption{Kiến trúc hệ thống}\label{fig:arch}
+\caption{System architecture}\label{fig:arch}
 \end{figure}
 
-Hệ thống theo kiến trúc Lambda~\cite{marz}, chia thành các layer sau:
+The system follows the Lambda architecture~\cite{marz} and has these layers:
 \begin{itemize}
   \item \textbf{Ingestion layer}
   \begin{itemize}
-    \item \textbf{Crawler:} mỗi nguồn một bộ thu thập, có thử lại, lưu vị trí đọc và đẩy vào Kafka.
-    \item \textbf{Kafka 4.4~\cite{kafka}:} hàng đợi bền vững giữa crawler và phần xử lý, chạy KRaft nên không cần ZooKeeper.
+    \item \textbf{Crawlers:} one per source, with retries and saved read positions, all writing to Kafka.
+    \item \textbf{Kafka 4.4~\cite{kafka}:} a durable queue between the crawlers and the processing. It runs in KRaft mode, so it does not need ZooKeeper.
   \end{itemize}
   \item \textbf{Batch layer}
   \begin{itemize}
-    \item \textbf{Silo (S3):} object store giữ bronze, silver và gold, đóng vai trò của HDFS.
-    \item \textbf{Spark 4.3~\cite{spark}:} làm sạch, khử trùng và tính lại các bảng tổng hợp.
-    \item \textbf{Airflow 3.4:} lên lịch và điều phối các bước.
+    \item \textbf{Silo (S3):} the object store for bronze, silver and gold data, in the role of HDFS.
+    \item \textbf{Spark 4.3~\cite{spark}:} cleans, deduplicates and recomputes the aggregate tables.
+    \item \textbf{Airflow 3.4:} schedules and coordinates the steps.
   \end{itemize}
   \item \textbf{Speed layer}
   \begin{itemize}
-    \item \textbf{Spark Structured Streaming~\cite{sss}:} đọc Kafka, khử trùng và cập nhật nhu cầu theo cửa sổ thời gian.
+    \item \textbf{Spark Structured Streaming~\cite{sss}:} reads Kafka, deduplicates and updates demand per time window.
   \end{itemize}
   \item \textbf{Serving layer}
   \begin{itemize}
-    \item \textbf{Elasticsearch 9.5:} lưu cả kết quả batch và realtime, hợp nhất bằng alias.
-    \item \textbf{Kibana và Query API:} 9 dashboard và các truy vấn cho ứng dụng.
+    \item \textbf{Elasticsearch 9.5:} stores both batch and real-time results and unifies them through an alias.
+    \item \textbf{Kibana and the Query API:} 9 dashboards, and queries for applications.
   \end{itemize}
-  \item \textbf{Machine learning:} LightGBM dự báo nhu cầu, Spark MLlib GBT làm mốc so sánh.
+  \item \textbf{Machine learning:} LightGBM forecasts demand, with Spark MLlib GBT as a comparison.
 \end{itemize}
 
 \section{Pipeline}
 \begin{itemize}
-  \item \textbf{Thu thập.} Crawler đọc bốn nguồn và gửi nguyên bản ghi vào các topic \code{raw.*}. Vị trí đọc chỉ được lưu sau khi Kafka xác nhận, nên khởi động lại có thể gửi trùng nhưng không mất.
-  \item \textbf{Lưu trữ.} Một luồng Spark chép dữ liệu Kafka vào bronze, chỉ ghi thêm. Nhờ đó, lần chạy batch sau tính lại được mọi dữ liệu mà speed layer đã xử lý.
-  \item \textbf{Xử lý theo lô.} Airflow chạy DAG \code{lambda\_recompute} mỗi ngày ảo: bronze sang silver, kiểm tra chất lượng, dựng gold, ghi Elasticsearch rồi đổi alias.
-  \item \textbf{Xử lý luồng.} Speed layer dùng cùng module làm sạch với batch và ghi vào các index \code{realtime-*}.
-  \item \textbf{Phục vụ.} Dashboard và API chỉ đọc alias, không cần biết dữ liệu đến từ layer nào.
+  \item \textbf{Ingestion.} Crawlers read the four sources and send raw records to the \code{raw.*} topics. A read position is saved only after Kafka confirms the write, so a restart may resend records but does not lose them.
+  \item \textbf{Archiving.} A Spark stream copies Kafka data into bronze, which is append-only. The next batch run can therefore recompute everything the speed layer has processed.
+  \item \textbf{Batch processing.} Airflow runs the \code{lambda\_recompute} DAG once per virtual day: bronze to silver, quality checks, gold, load into Elasticsearch, then switch the aliases.
+  \item \textbf{Stream processing.} The speed layer uses the same cleaning module as the batch layer and writes to the \code{realtime-*} indices.
+  \item \textbf{Serving.} Dashboards and the API read only the alias and do not need to know which layer the data came from.
 \end{itemize}
 
-\section{Hợp nhất batch và speed}
-Mỗi lần chạy batch chọn một mốc \code{batch\_cutoff}. Alias \code{zone-demand} trỏ tới hai index kèm bộ lọc: index batch chỉ lấy cửa sổ \emph{trước} mốc, index realtime chỉ lấy cửa sổ \emph{từ} mốc trở đi. Hai phần không chồng nhau nên không có chuyến nào bị đếm hai lần. Khi có kết quả batch mới, mọi alias được đổi trong một lệnh duy nhất, nên người dùng không bao giờ thấy trạng thái nửa cũ nửa mới.
+\section{Merging Batch and Speed}
+Each batch run picks a \code{batch\_cutoff}. The \code{zone-demand} alias points to two indices with filters: the batch index serves only windows \emph{before} the cutoff, and the real-time index only windows \emph{from} the cutoff onwards. The two parts do not overlap, so no trip is counted twice. When a new batch result is ready, all aliases switch in one command, so users never see a half-updated state.
+
+The merge only works if both layers agree. Figure~\ref{fig:agree} compares them over three days that both have processed. The two series follow each other closely: 344,396 pickups in the batch layer and 348,324 in the speed layer, a difference of 1.1\%. Of the 3,928 extra trips, 3,399 were picked up in zones 264 and 265, which mean ``unknown''. The batch layer leaves these zones out and the speed layer does not yet. The remaining 529 trips (0.15\%) have not been traced.
 
 \begin{figure}[H]\centering
-\includegraphics[width=.95\linewidth]{k5-cutoff.png}
-\caption{Số chuyến mỗi giờ quanh mốc cutoff: xanh là batch, đỏ là realtime (dashboard K5, môi trường phát triển)}\label{fig:cutoff}
+\includegraphics[width=.6\linewidth]{batch-vs-speed.png}
+\caption{Pickups per hour in both layers, 5--7 September 2023, measured on the cluster}\label{fig:agree}
 \end{figure}
 
 %=====================================================================
-\chapter{Triển khai}
+\chapter{Implementation}
 
-\section{Hạ tầng}
-Hệ thống chạy trên cụm 3 máy ảo Ubuntu (Multipass), các dịch vụ đóng gói bằng Docker Compose. Vai trò của từng máy nằm trong một file duy nhất, \code{conf/cluster.yaml}. Script \code{scripts/cluster.sh} đọc file này để sinh cấu hình, chép code và bật hoặc tắt từng dịch vụ qua SSH.
+\section{Infrastructure}
+The system runs on three Ubuntu virtual machines (Multipass), with services packaged in Docker Compose. The role of each machine is defined in a single file, \code{conf/cluster.yaml}. The script \code{scripts/cluster.sh} reads it to generate configuration, copy the code and start or stop each service over SSH.
 
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l Y Y Y}
 \toprule
 & \textbf{node1 (9 GB)} & \textbf{node2 (8 GB)} & \textbf{node3 (8 GB)} \\ \midrule
 Kafka & Broker & Broker & Broker \\
-Elasticsearch & Node dữ liệu & Node dữ liệu & Node dữ liệu \\
+Elasticsearch & Data node & Data node & Data node \\
 Spark & Master, driver & Worker & Worker \\
-Ứng dụng & Airflow, Kibana, API & Stream & Simulator, crawler, cảnh báo, dự báo \\ \bottomrule
+Applications & Airflow, Kibana, API & Stream & Simulator, crawlers, alerts, forecast \\ \bottomrule
 \end{tabularx}
-\caption{Phân vai trò trên cụm}\label{tab:nodes}
+\caption{Roles on the cluster}\label{tab:nodes}
 \end{table}
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[caption={Trích cấu hình cụm (conf/cluster.yaml)}]
+\begin{lstlisting}[caption={Excerpt of the cluster configuration (conf/cluster.yaml)}]
 cluster:
   kafka:
     replication: 3
@@ -187,13 +189,13 @@ nodes:
 \end{lstlisting}
 \end{minipage}\par\medskip
 
-Object store Silo chạy một bản trên máy chủ, ngoài ba máy ảo. Đây là điểm lỗi đơn mà nhóm chấp nhận trong phạm vi dự án.
+The Silo object store runs as a single instance on the host, outside the three virtual machines. It is a single point of failure that we accept for this project.
 
-\section{Ingestion layer}
-Producer dùng chế độ idempotent và chờ mọi bản sao đồng bộ xác nhận. Mỗi topic có 3 partition và 3 bản sao, và một lần ghi cần ít nhất 2 bản đồng bộ.
+\section{Ingestion Layer}
+The producer is idempotent and waits for all in-sync replicas to confirm. Each topic has 3 partitions and 3 replicas, and a write needs at least 2 in-sync replicas.
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[language=Python,caption={Cấu hình Kafka producer (src/crawler/base.py)}]
+\begin{lstlisting}[language=Python,caption={Kafka producer settings (src/crawler/base.py)}]
 self.producer = Producer({
     "bootstrap.servers": bootstrap,
     "enable.idempotence": True,
@@ -204,24 +206,24 @@ self.producer = Producer({
 \end{lstlisting}
 \end{minipage}\par\medskip
 
-Vị trí đọc của từng nguồn (cursor, tên file, mã sự kiện cuối) được lưu trên object store thay vì đĩa cục bộ, nên crawler có thể chuyển sang máy khác mà vẫn đọc tiếp đúng chỗ. Bản ghi không phân tích được sẽ vào topic lỗi \code{raw.dlq} kèm lý do.
+The read position of each source (cursor, file name or last event ID) is kept in the object store instead of on a local disk, so a crawler can move to another machine and continue from the same place. Records that cannot be parsed go to the \code{raw.dlq} topic with the reason.
 
-\section{Batch layer}
-\subsection{Làm sạch dữ liệu}
-Quy tắc làm sạch nằm trong \code{conf/cleaning\_rules.yaml} và dùng chung cho cả batch và streaming. Dữ liệu bẩn \textbf{không bị xoá} mà được gắn cờ, để mỗi phân tích tự quyết định loại dòng nào. Chỉ những dòng hỏng cấu trúc mới bị tách riêng.
+\section{Batch Layer}
+\subsection{Data Cleaning}
+The cleaning rules are in \code{conf/cleaning\_rules.yaml} and are shared by batch and streaming. Dirty data is \textbf{not deleted} but flagged, so each analysis can decide which rows to leave out. Only structurally broken rows are set aside.
 
-Nhóm chọn ngưỡng theo nghiệp vụ thay cho quy tắc IQR thông thường. Ngưỡng nghiệp vụ gắn cờ khoảng 1\% cho mỗi quy tắc; ví dụ quãng đường ngoài khoảng 0--100 dặm chiếm 1,21\%. IQR sẽ loại 5--12\%, trong đó có nhiều chuyến sân bay hợp lệ.
+We use business thresholds instead of the usual IQR rule. They flag about 1\% of rows per rule; for example, 1.21\% of trips have a distance outside 0--100 miles. The IQR rule would remove 5--12\%, including many valid airport trips.
 
-\subsection{Các bước tính toán}
+\subsection{Processing Steps}
 \begin{itemize}
-  \item \textbf{Bronze sang silver:} ép 16 phiên bản schema về một chuẩn, khử trùng, gắn cờ. Ví dụ tháng 08/2023 có 2.824.209 dòng vào, 2.824.202 dòng ra và 7 dòng bị tách riêng, không mất dòng nào.
-  \item \textbf{Cổng chất lượng:} kiểm tra tỉ lệ cờ, giá trị thiếu và độ lệch phân phối. Nếu vượt ngưỡng lỗi thì DAG dừng và kết quả cũ vẫn được phục vụ.
-  \item \textbf{Silver sang gold:} dựng 9 bảng tổng hợp, lớn nhất là nhu cầu theo khu vực và giờ (12.334.611 dòng) và luồng đi--đến theo ngày (24.469.834 dòng).
-  \item \textbf{Công bố:} ghi vào index mới, đối chiếu số dòng, rồi đổi alias.
+  \item \textbf{Bronze to silver:} convert 16 schema versions to one standard, deduplicate and flag. For August 2023, 2,824,209 rows went in, 2,824,202 came out and 7 were set aside, so no row was lost.
+  \item \textbf{Quality gates:} check flag rates, missing values and distribution shift. If an error threshold is exceeded, the DAG stops and the previous results stay in service.
+  \item \textbf{Silver to gold:} build 9 aggregate tables. The largest are demand by zone and hour (12,334,611 rows) and daily origin--destination flows (24,469,834 rows).
+  \item \textbf{Publishing:} load into a new index, compare row counts, then switch the alias.
 \end{itemize}
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[language=Python,caption={Các bước của DAG lambda\_recompute, rút gọn từ airflow/dags/o2.py}]
+\begin{lstlisting}[language=Python,caption={Steps of the lambda\_recompute DAG, condensed from airflow/dags/o2.py}]
 (
     task("compute_cutoff", runtime.compute_cutoff, RUN, ...)
     >> spark_task("b1_bronze_to_silver", "silver")
@@ -234,11 +236,11 @@ Nhóm chọn ngưỡng theo nghiệp vụ thay cho quy tắc IQR thông thườn
 \end{lstlisting}
 \end{minipage}\par\medskip
 
-\section{Speed layer}
-Luồng chính đọc Kafka, làm sạch, đặt watermark theo thời gian sự kiện và khử trùng có trạng thái:
+\section{Speed Layer}
+The main stream reads Kafka, cleans the records, sets a watermark on event time and removes duplicates with state:
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
-\begin{lstlisting}[language=Python,caption={Làm sạch và khử trùng trong luồng (src/taxi/jobs/stream.py)}]
+\begin{lstlisting}[language=Python,caption={Cleaning and deduplication in the stream (src/taxi/jobs/stream.py)}]
 trips = clean_trips(add_derived(trips_of(parse_values(raw))), rules)
 return (
     trips.where(F.col("quarantine_reason").isNull())
@@ -249,267 +251,268 @@ return (
 \end{lstlisting}
 \end{minipage}\par\medskip
 
-Mỗi micro-batch ghi chuyến vào Elasticsearch theo số phiên bản, rồi tính lại đúng những cửa sổ bị ảnh hưởng. Cách này xử lý được chuyến bị sửa hoặc huỷ; lý do được trình bày ở Mục~\ref{sec:lesson-stream}. Một luồng thứ hai phát hiện chuyến nghi vấn theo luật và đẩy cảnh báo.
+Each micro-batch writes trips to Elasticsearch by version number, then recomputes only the affected windows. This handles trips that are corrected or cancelled later; Section~\ref{sec:lesson-stream} explains why. A second stream finds suspicious trips with rules and raises alerts.
 
-\section{Serving layer}
+\section{Serving Layer}
 \begin{itemize}
-  \item \textbf{Elasticsearch} có 3 node, mỗi index một bản sao đặt ở node khác.
-  \item \textbf{Query API} có các đường dẫn \code{/demand}, \code{/kpi}, \code{/forecast}, \code{/dispatch} và \code{/lambda/state}.
-  \item \textbf{Kibana} có 9 dashboard từ K0 đến K8, được sinh từ code nên dựng lại được bằng một lệnh.
+  \item \textbf{Elasticsearch} has 3 nodes, and each index has one replica on a different node.
+  \item \textbf{The Query API} offers \code{/demand}, \code{/kpi}, \code{/forecast}, \code{/dispatch} and \code{/lambda/state}.
+  \item \textbf{Kibana} has 9 dashboards, K0 to K8, generated from code so that one command rebuilds them.
 \end{itemize}
 
-\section{Dự báo nhu cầu và điều xe}
-Bài toán là dự báo số lượt đón của từng khu vực trong 1, 2 và 3 giờ tới. Dữ liệu huấn luyện lấy từ 12/2021 đến 11/2022, chọn cấu hình trên 12/2022--05/2023 và kiểm tra trên 06--08/2023. Thước đo là WAPE, tổng sai số tuyệt đối chia cho tổng nhu cầu thực:
+\section{Demand Forecasting and Dispatch}
+The task is to forecast the number of pickups in each zone 1, 2 and 3 hours ahead. Training data runs from December 2021 to November 2022, model selection uses December 2022 to May 2023, and testing uses June to August 2023. The metric is WAPE, the total absolute error divided by total actual demand:
 \[ \mathrm{WAPE} = \frac{\sum_i |y_i - \hat{y}_i|}{\sum_i y_i}. \]
 
-Từ dự báo, hệ thống tính lượng xe thiếu của mỗi khu vực bằng nhu cầu dự báo trừ số xe vừa trả khách trong 30 phút gần nhất, rồi xếp hạng 10 khu vực nên điều xe đến. Sai số được theo dõi theo giờ và có cảnh báo khi model xuống cấp.
+From the forecast, the system estimates the taxi shortage in each zone as forecast demand minus the taxis that dropped off a passenger there in the last 30 minutes. It then ranks the 10 zones to send taxis to. The error is tracked every hour, with an alert when the model gets worse.
 
-\section{Vận hành và giám sát}
+\section{Operations and Monitoring}
 \begin{itemize}
-  \item \textbf{Airflow} có bốn DAG: \code{lambda\_recompute}, \code{ml\_forecast}, \code{ml\_retrain} và \code{maintenance}.
-  \item \textbf{Healthcheck} kiểm tra Kafka, Elasticsearch, Silo, Spark, Airflow và độ trễ từng thành phần.
-  \item \textbf{Web console} hiển thị trạng thái cụm và cho phép bật, tắt từng dịch vụ.
-  \item \textbf{Dashboard kỹ thuật} K4 và K5 theo dõi crawler, chất lượng dữ liệu và trạng thái Lambda.
+  \item \textbf{Airflow} has four DAGs: \code{lambda\_recompute}, \code{ml\_forecast}, \code{ml\_retrain} and \code{maintenance}.
+  \item \textbf{A health check} covers Kafka, Elasticsearch, Silo, Spark, Airflow and the delay of each component.
+  \item \textbf{A web console} shows the cluster status and can start or stop each service.
+  \item \textbf{Technical dashboards} K4 and K5 track the crawlers, data quality and Lambda state.
 \end{itemize}
 
 %=====================================================================
-\chapter{Thực nghiệm và bài học}
+\chapter{Experiments and Lessons}
 
-\section{Môi trường đo}
-Các số đo trong Mục \ref{sec:perf}--\ref{sec:fault} lấy ngày 17/12/2026 trên cụm 3 máy ảo. Dữ liệu phát lại từ 01/09/2023 ở tốc độ 60 lần. Ba máy ảo dùng chung một máy vật lý 16 nhân và 30~GB RAM, nên kết quả \textbf{chưa cho thấy mức tăng tốc} khi thêm máy thật.
+\section{Test Environment}
+The measurements in Sections \ref{sec:perf}--\ref{sec:fault} were taken on 17 December 2026 on the cluster of three virtual machines. Data was replayed from 1 September 2023 at 60 times speed. The three machines share one physical computer with 16 cores and 30~GB of RAM, so the results \textbf{do not show the speed-up} that real extra machines would bring.
 
-\section{Hiệu năng}\label{sec:perf}
-\subsection{Batch layer}
-Một lượt \code{lambda\_recompute} mất khoảng 20 phút, trong đó hai phần ba là ghi Elasticsearch (Hình~\ref{fig:batch}).
+\section{Performance}\label{sec:perf}
+\subsection{Batch Layer}
+One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loading Elasticsearch (Figure~\ref{fig:batch}).
 
 \begin{figure}[H]\centering
 \begin{tikzpicture}
 \begin{axis}[xbar,width=.78\linewidth,height=6cm,xmin=0,xmax=18,axis x line=none,axis y line*=left,
-  symbolic y coords={Ghi Elasticsearch,Silver sang gold,Cổng chất lượng,Bronze sang silver},ytick=data,
+  symbolic y coords={Elasticsearch load,Silver to gold,Quality gates,Bronze to silver},ytick=data,
   y tick style={draw=none},bar width=13pt,enlarge y limits=.2,
   nodes near coords,point meta=explicit symbolic,every node near coord/.append style={font=\small,anchor=west}]
-\addplot[fill=batchc!75,draw=none] coordinates {(0.92,Bronze sang silver)[55 giây] (0.70,Cổng chất lượng)[42 giây] (4.80,Silver sang gold)[4 phút 48 giây] (13.35,Ghi Elasticsearch)[13 phút 21 giây]};
+\addplot[fill=batchc!75,draw=none] coordinates {(0.92,Bronze to silver)[55 s] (0.70,Quality gates)[42 s] (4.80,Silver to gold)[4 min 48 s] (13.35,Elasticsearch load)[13 min 21 s]};
 \end{axis}
 \end{tikzpicture}
-\caption{Thời gian từng bước của một lượt batch trên cụm}\label{fig:batch}
+\caption{Duration of each step of a batch run on the cluster}\label{fig:batch}
 \end{figure}
 
-Bước đầu chỉ xử lý dữ liệu mới, vì phần silver lịch sử đã có sẵn; nhóm chưa đo việc nạp lại toàn bộ 80\% lịch sử trên cụm. Trong lượt đo này, lần ghi Elasticsearch đầu tiên bị lỗi do thao tác dọn index của nhóm và Airflow tự chạy lại. Hình~\ref{fig:batch} lấy thời gian của lần thành công. Khi đó index batch chưa có bản sao, nên thời gian có thể tăng sau khi bật bản sao.
+The first step processes only new data because the historical silver data already existed. We have not measured a full reload of the 80\% history on the cluster. In this run, the first Elasticsearch load failed because of our own index clean-up, and Airflow retried it automatically. Figure~\ref{fig:batch} shows the successful attempt. The batch indices had no replicas at that time, so the load may take longer now that replicas are on.
 
-\subsection{Speed layer}
+\subsection{Speed Layer}
 \begin{table}[H]\centering
 \begin{tabular}{l r}
 \toprule
-\textbf{Chỉ số} & \textbf{Giá trị} \\ \midrule
-Số chuyến đã xử lý & 684.838 \\
-Số micro-batch & 923 \\
-Độ trễ trung vị (P50) & 4,71 giây \\
-Độ trễ P95 & 30,78 giây \\
-Độ trễ lớn nhất & 140,8 giây \\
-Thời gian xử lý một micro-batch, P50 / P95 & 3,38 / 16,63 giây \\ \bottomrule
+\textbf{Metric} & \textbf{Value} \\ \midrule
+Trips processed & 684,838 \\
+Micro-batches & 923 \\
+Median latency (P50) & 4.71 s \\
+P95 latency & 30.78 s \\
+Maximum latency & 140.8 s \\
+Micro-batch duration, P50 / P95 & 3.38 / 16.63 s \\ \bottomrule
 \end{tabular}
-\caption{Độ trễ của speed layer trên cụm, dữ liệu phát nhanh 60 lần}\label{tab:stream}
+\caption{Speed layer latency on the cluster, with data replayed at 60 times speed}\label{tab:stream}
 \end{table}
 
-P95 cao vì batch và stream dùng chung tài nguyên máy vật lý. Trong những khoảng không có batch, P95 còn khoảng 6--8 giây.
+P95 is high because batch and stream share the same physical machine. When no batch is running, P95 is about 6--8 seconds.
 
-\subsection{Crawler và tài nguyên}
-Trong 3,2 giờ chạy, crawler đạt trung bình khoảng 43 chuyến mỗi giây với Curb và 14 chuyến mỗi giây với CMT. Hai số này do tốc độ phát của nguồn quyết định, không phải mức trần của crawler. Khi đủ dịch vụ nhưng không có job batch, ba máy ảo dùng lần lượt 6,1, 4,5 và 4,3~GB RAM.
+\subsection{Crawlers and Resources}
+Over 3.2 hours, the crawlers averaged about 43 trips per second from Curb and 14 from CMT. These rates are set by how fast the sources publish and are not the crawlers' limit. With all services running but no batch job, the three machines use 6.1, 4.5 and 4.3~GB of RAM.
 
-\section{Tính đúng đắn}
-\subsection{Đối soát với dữ liệu gốc}
-Sau khi phát xong tuần thử nghiệm, nhóm so từng chuyến trong bronze với đáp án của simulator.
+\section{Correctness}\label{sec:correct}
+\subsection{Reconciliation with the Original Data}
+After replaying the test week, we compared every trip in bronze with the simulator's answer key.
 
 \begin{table}[H]\centering
 \begin{tabular}{l r r r r}
 \toprule
-\textbf{Nguồn} & \textbf{Cần có} & \textbf{Thiếu} & \textbf{Thừa} & \textbf{Hỏng có chủ đích} \\ \midrule
-Curb & 503.530 & 0 & 0 & 516 \\
-CMT & 166.887 & 0 & 0 & 174 \\
+\textbf{Source} & \textbf{Expected} & \textbf{Missing} & \textbf{Extra} & \textbf{Corrupt by design} \\ \midrule
+Curb & 503,530 & 0 & 0 & 516 \\
+CMT & 166,887 & 0 & 0 & 174 \\
 Myle / Helix & 250 & 0 & 0 & -- \\
-Cổng TLC (ô khu vực--giờ) & 17.206 & 0 & 0 & -- \\ \bottomrule
+TLC portal (zone--hour cells) & 17,206 & 0 & 0 & -- \\ \bottomrule
 \end{tabular}
-\caption{Kết quả đối soát trên cụm}\label{tab:c5}
+\caption{Reconciliation results on the cluster}\label{tab:c5}
 \end{table}
 
-Bản ghi hỏng có chủ đích đều được nhận diện và nằm trong topic lỗi, không tính là thiếu. Có một chuyến Myle/Helix chưa nhận bản sửa cuối cùng.
+The records corrupted on purpose were all detected and sent to the error topic, so they do not count as missing. One Myle/Helix trip had not received its final correction.
 
-\subsection{Không đếm trùng}
-Trong ba ngày 05--07/09/2023, số chuyến đang hiệu lực trong speed layer là 348.324. Tổng lượt đón của mọi cửa sổ một giờ trong cùng thời gian cũng là \textbf{348.324}.
+\subsection{No Double Counting}
+For 5--7 September 2023, the speed layer holds 348,324 active trips. The pickups in all one-hour windows over the same period also add up to \textbf{348,324}.
 
-\section{Khả năng chịu lỗi}\label{sec:fault}
+\section{Fault Tolerance}\label{sec:fault}
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l Y Y}
 \toprule
-\textbf{Thành phần} & \textbf{Tình huống} & \textbf{Kết quả} \\ \midrule
-Kafka & Tắt 1 trong 3 broker khi đang ghi 600 bản ghi & Đọc lại đủ 600, không trùng; các bản sao đồng bộ lại sau 21 giây kể từ lệnh bật \\
-Spark & Dừng 1 trong 2 worker giữa job 72 task & Job vẫn hoàn thành đủ 72 task \\
-Elasticsearch & Tắt 1 trong 3 node & Cụm chuyển vàng, số bản ghi không đổi, API và Kibana vẫn trả lời; xanh lại sau 32 giây kể từ lệnh bật \\
-Speed layer & Khởi động lại tiến trình & Đọc tiếp từ checkpoint, số thứ tự micro-batch nối tiếp \\ \bottomrule
+\textbf{Component} & \textbf{Test} & \textbf{Result} \\ \midrule
+Kafka & Stop 1 of 3 brokers while writing 600 records & All 600 read back with no duplicates; replicas back in sync 21 s after the start command \\
+Spark & Stop 1 of 2 workers during a 72-task job & The job still completed all 72 tasks \\
+Elasticsearch & Stop 1 of 3 nodes & Cluster turned yellow, document counts unchanged, API and Kibana still responding; green again 32 s after the start command \\
+Speed layer & Restart the process & Resumed from the checkpoint with continuous micro-batch numbers \\ \bottomrule
 \end{tabularx}
-\caption{Kết quả tắt từng thành phần}\label{tab:fault}
+\caption{Results of stopping each component}\label{tab:fault}
 \end{table}
 
-\section{Kết quả phân tích}
-\subsection{Dự báo nhu cầu}
+\section{Analysis Results}
+\subsection{Demand Forecasting}
 \begin{figure}[H]\centering
 \begin{tikzpicture}
 \begin{axis}[ybar,width=.85\linewidth,height=6.6cm,ymin=0,ymax=23,ylabel={WAPE (\%)},axis y line*=left,axis x line*=bottom,
-  symbolic x coords={1 giờ,2 giờ,3 giờ},xtick=data,xlabel={Dự báo trước},enlarge x limits=.25,bar width=24pt,
+  symbolic x coords={1 hour,2 hours,3 hours},xtick=data,xlabel={Forecast horizon},enlarge x limits=.25,bar width=24pt,
   nodes near coords,point meta=explicit symbolic,every node near coord/.append style={font=\small},
   legend style={at={(.5,1.03)},anchor=south,legend columns=2,draw=none,/tikz/every even column/.append style={column sep=10pt}},legend image code/.code={\draw[#1] (0cm,-.1cm) rectangle (.3cm,.15cm);}]
-\addplot[fill=gray!55,draw=none] coordinates {(1 giờ,18.59)[18{,}59] (2 giờ,18.59)[18{,}59] (3 giờ,18.58)[18{,}58]};
-\addplot[fill=batchc!75,draw=none] coordinates {(1 giờ,13.96)[13{,}96] (2 giờ,14.32)[14{,}32] (3 giờ,14.49)[14{,}49]};
-\legend{Trung bình 4 tuần trước,LightGBM}
+\addplot[fill=gray!55,draw=none] coordinates {(1 hour,18.59)[18.59] (2 hours,18.59)[18.59] (3 hours,18.58)[18.58]};
+\addplot[fill=batchc!75,draw=none] coordinates {(1 hour,13.96)[13.96] (2 hours,14.32)[14.32] (3 hours,14.49)[14.49]};
+\legend{Average of previous 4 weeks,LightGBM}
 \end{axis}
 \end{tikzpicture}
-\caption{Sai số dự báo trên tập kiểm tra 06--08/2023}\label{fig:wape}
+\caption{Forecast error on the test period, June to August 2023}\label{fig:wape}
 \end{figure}
 
-LightGBM~\cite{lgbm} giảm sai số từ 18,59\% xuống 13,96\% khi dự báo trước một giờ. Spark MLlib GBT đạt 18,27\%, gần bằng mốc so sánh, nên LightGBM được chọn để phục vụ. Mục tiêu ban đầu 10\% \textbf{chưa đạt}.
+LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. The initial target of 10\% was \textbf{not met}.
 
-\subsection{Thị trường co lại, giá tăng}
-Số chuyến giảm từ 131,0 triệu (2016) xuống 84,3 triệu (2019), còn 24,4 triệu trong năm COVID 2020 và hồi lại 39,2 triệu (2022). Giá trung bình mỗi chuyến tăng từ \$16,24 lên \$21,60 trong cùng giai đoạn 2016--2022. Manhattan chiếm 90,5\% lượt đón.
+\subsection{A Smaller, More Expensive Market}
+Trips fell from 131.0 million in 2016 to 84.3 million in 2019, dropped to 24.4 million in 2020 with COVID-19, and recovered to 39.2 million in 2022. The average total per trip rose from \$16.24 to \$21.60 between 2016 and 2022. Manhattan accounts for 90.5\% of pickups.
 
 \begin{figure}[H]\centering
-\includegraphics[width=.95\linewidth]{k1-thang.png}
-\caption{Số chuyến theo tháng, 2016--2023 (dashboard K1)}\label{fig:month}
+\includegraphics[width=.95\linewidth]{monthly-trips.png}
+\caption{Trips per month, January 2016 to August 2023}\label{fig:month}
 \end{figure}
 
-\subsection{Tác động của phụ phí tắc nghẽn 2019}
-Nhóm dùng phương pháp khác biệt trong khác biệt (DiD) với 26 tuần trước và sau ngày 01/02/2019. Nhóm chịu tác động là chuyến trong Manhattan, nhóm đối chứng là chuyến không chạm Manhattan.
+\subsection{Effect of the 2019 Congestion Surcharge}
+We used difference-in-differences (DiD) over 26 weeks before and after 1 February 2019. The treated group is trips within Manhattan, and the control group is trips that do not touch Manhattan.
 
 \begin{table}[H]\centering
 \begin{tabular}{l r r l}
 \toprule
-\textbf{Chỉ số} & \textbf{Tác động} & \textbf{p} & \textbf{Kết luận} \\ \midrule
-Số chuyến & $-10{,}76\%$ & 0,0004 & Giảm rõ rệt \\
-Giá trung bình & $-10{,}25\%$ & $<0{,}001$ & Giảm so với nhóm đối chứng \\
-Tốc độ & $+4{,}1\%$ & 0,22 & Không có ý nghĩa thống kê \\ \bottomrule
+\textbf{Metric} & \textbf{Effect} & \textbf{p} & \textbf{Conclusion} \\ \midrule
+Trips & $-10.76\%$ & 0.0004 & Clear decrease \\
+Average price & $-10.25\%$ & $<0.001$ & Decrease relative to the control group \\
+Speed & $+4.1\%$ & 0.22 & Not statistically significant \\ \bottomrule
 \end{tabular}
-\caption{Tác động của phụ phí tắc nghẽn, ước lượng bằng DiD}\label{tab:did}
+\caption{Effect of the congestion surcharge, estimated with DiD}\label{tab:did}
 \end{table}
 
-Phí vào trung tâm từ 05/01/2025 chưa phân tích được, vì dữ liệu đã nạp chưa tới thời điểm đó.
+The central business district toll that started on 5 January 2025 could not be analysed, because the loaded data does not reach that date.
 
-\subsection{Ngày bất thường}
-Trên toàn thành phố có 274 ngày bất thường. Trong đó 47 ngày trùng ngày lễ, 35 ngày có mưa lớn hoặc tuyết, còn 192 ngày chưa giải thích được bằng dữ liệu hiện có.
+\subsection{Unusual Days}
+Across the city there are 274 unusual days. Of these, 47 fall on holidays, 35 had heavy rain or snow, and 192 cannot be explained with the data we have.
 
-\subsection{Thu nhập tài xế}
-Thu nhập trung vị là \$1,43 cho mỗi phút có khách. Ô ổn định nhất là sân bay JFK lúc 5 giờ sáng cuối tuần, đạt \$2,74 mỗi phút (khoảng tin cậy 95\%: \$2,66--2,81 trên 980 chuyến). Con số này chưa gồm thời gian chờ khách.
+\subsection{Driver Earnings}
+Median earnings are \$1.43 per minute with a passenger. The most reliable high-paying cell is JFK Airport at 5 a.m. on weekends, at \$2.74 per minute (95\% confidence interval \$2.66--2.81 over 980 trips). These figures leave out the time spent waiting for passengers.
 
 \begin{figure}[H]\centering
-\includegraphics[width=.95\linewidth]{k6-thunhap.png}
-\caption{Thu nhập mỗi phút có khách theo quận và giờ (dashboard K6)}\label{fig:earn}
+\includegraphics[width=.95\linewidth]{driver-earnings.png}
+\caption{Earnings per occupied minute by borough and hour, 17 July to 10 September 2023. Staten Island is left out because it has fewer than 30 trips in every hour}\label{fig:earn}
 \end{figure}
 
-\subsection{Dashboard thời gian thực}
+\subsection{Where Demand Is}
 \begin{figure}[H]\centering
-\includegraphics[width=.8\linewidth]{k2-bando.png}
-\caption{Lượt đón theo khu vực, tập trung ở Manhattan và sân bay (dashboard K2)}\label{fig:map}
+\includegraphics[width=.8\linewidth]{pickup-map.png}
+\caption{Pickups by zone, 1--7 September 2023. Demand is concentrated in Manhattan and at the airports}\label{fig:map}
 \end{figure}
 
-\section{Bài học 1: chạy Spark trên cụm ít bộ nhớ}
-\subsection{Vấn đề}
+\section{Lesson 1: Spark on a Cluster with Little Memory}
+\subsection{Problem Description}
 \begin{itemize}
-  \item \textbf{Bối cảnh:} bốn job batch chạy trên hai worker 2--3~GB, cạnh Kafka và Elasticsearch.
-  \item \textbf{Khó khăn:} job chạy được trên một máy nhưng liên tục thất bại trên cụm, executor bị hệ điều hành dừng vì hết bộ nhớ.
-  \item \textbf{Ảnh hưởng:} lượt batch không hoàn thành, các lượt sau xếp hàng chờ.
+  \item \textbf{Context:} four batch jobs run on two workers with 2--3~GB each, next to Kafka and Elasticsearch.
+  \item \textbf{Challenge:} the jobs worked on one machine but kept failing on the cluster, with executors killed for running out of memory.
+  \item \textbf{Impact:} batch runs did not finish, and later runs queued up behind them.
 \end{itemize}
-\subsection{Các hướng đã cân nhắc}
+\subsection{Approaches}
 \begin{itemize}
-  \item \textbf{Tăng bộ nhớ cho executor:} không khả thi vì máy ảo đã gần hết RAM.
-  \item \textbf{Chạy lại ở chế độ local trên node1:} đơn giản, nhưng node1 còn gánh Airflow và Kibana nên cũng hết bộ nhớ.
+  \item \textbf{Give executors more memory:} not possible, as the virtual machines had almost no RAM left.
+  \item \textbf{Go back to local mode on node1:} simple, but node1 also hosts Airflow and Kibana and ran out of memory too.
 \end{itemize}
-\subsection{Giải pháp}
-Nguyên nhân gốc là thư mục tạm của shuffle nằm trên \code{tmpfs}. Dữ liệu shuffle vì vậy bị tính vào giới hạn bộ nhớ của container. Nhóm chuyển thư mục này xuống đĩa, giới hạn executor ở 1.536~MB và chạy cả bốn job trên worker. Sau đó, các bước batch hoàn thành trên cụm.
-\subsection{Rút ra}
+\subsection{Final Approach}
+The root cause was that the shuffle scratch directory was on \code{tmpfs}, so shuffle data counted towards the container's memory limit. We moved the directory to disk, limited executors to 1,536~MB and ran all four jobs on the workers. The batch steps then completed on the cluster.
+\subsection{Lessons from This Case}
 \begin{itemize}
-  \item Tìm nguyên nhân trước khi tăng tài nguyên hoặc chạy lại.
-  \item Ước lượng bộ nhớ và chạy thử trên mẫu nhỏ trước một job nặng.
-  \item Worker phải dùng đúng phiên bản code và cấu hình của driver, không dựa vào bản cũ đóng sẵn trong image.
-\end{itemize}
-
-\section{Bài học 2: luồng có bản ghi bị sửa và huỷ}\label{sec:lesson-stream}
-\subsection{Vấn đề}
-\begin{itemize}
-  \item \textbf{Bối cảnh:} khoảng 3\% chuyến được sửa và 0,5\% bị huỷ sau khi đã công bố.
-  \item \textbf{Khó khăn:} cần rút lại đóng góp của bản cũ khỏi cửa sổ thời gian.
-  \item \textbf{Ảnh hưởng:} nếu chỉ cộng dồn, nhu cầu sẽ bị đếm thừa.
-\end{itemize}
-\subsection{Các hướng đã cân nhắc}
-\begin{itemize}
-  \item \textbf{Phép gộp theo cửa sổ có sẵn của Spark:} ngắn gọn, nhưng chỉ cộng thêm khi có bản ghi mới, không tự trừ phiên bản cũ.
-  \item \textbf{Giao dịch Kafka từ đầu đến cuối:} phức tạp hơn, và không giải quyết được việc sửa bản ghi ở nguồn.
-\end{itemize}
-\subsection{Giải pháp}
-Mỗi chuyến được ghi theo khoá \code{trip\_uid} và số phiên bản; bản cũ không thể đè bản mới. Sau đó hệ thống xác định các cửa sổ bị ảnh hưởng và tính lại chúng từ những chuyến còn hiệu lực. Nếu một micro-batch chạy lại sau sự cố, nó ghi lại đúng kết quả cũ. Nhờ vậy, kết quả tương đương xử lý đúng một lần, như số liệu ở Bảng~\ref{tab:c5} cho thấy.
-\subsection{Rút ra}
-\begin{itemize}
-  \item Ghi theo khoá và phiên bản thường đơn giản hơn giao dịch phân tán.
-  \item Có đáp án để đối soát thì mới khẳng định được là không mất dữ liệu.
+  \item Find the cause before adding resources or running again.
+  \item Estimate memory and try a small sample before a heavy job.
+  \item Workers must use the same code and configuration as the driver, not an old copy built into the image.
 \end{itemize}
 
-\section{Bài học 3: bản sao phải được kiểm chứng}
-\subsection{Vấn đề}
+\section{Lesson 2: A Stream with Corrected and Cancelled Records}\label{sec:lesson-stream}
+\subsection{Problem Description}
 \begin{itemize}
-  \item \textbf{Bối cảnh:} cấu hình cụm ghi mỗi index Elasticsearch có một bản sao.
-  \item \textbf{Khó khăn:} khi tắt thử một node, cụm chuyển \textbf{đỏ} thay vì vàng.
-  \item \textbf{Ảnh hưởng:} dữ liệu của một số index không truy cập được cho tới khi node quay lại.
+  \item \textbf{Context:} about 3\% of trips are corrected and 0.5\% cancelled after they are published.
+  \item \textbf{Challenge:} the contribution of the old version has to be removed from its time window.
+  \item \textbf{Impact:} if results are only added up, demand is overcounted.
 \end{itemize}
-\subsection{Các hướng đã cân nhắc}
+\subsection{Approaches}
 \begin{itemize}
-  \item \textbf{Bật bản sao bằng tay cho từng index:} nhanh, nhưng index mới lại thiếu bản sao.
-  \item \textbf{Sửa từ nơi tạo index:} tốn công hơn nhưng giải quyết tận gốc.
+  \item \textbf{Spark's built-in window aggregation:} short to write, but it only adds new records and does not subtract the old version.
+  \item \textbf{End-to-end Kafka transactions:} more complex, and they do not address corrections made at the source.
 \end{itemize}
-\subsection{Giải pháp}
-Kiểm tra cho thấy biến cấu hình số bản sao không tới được container Airflow, và một số chỗ trong code đặt cứng bằng 0. Nhóm sửa cả hai, đồng thời bật bản sao cho các index đang có. Index batch được ghi xong rồi mới nhân bản để giảm tải khi ghi. Thử lại, cụm chỉ chuyển vàng và số bản ghi ở ba nhóm dữ liệu được kiểm tra không đổi.
-\subsection{Rút ra}
+\subsection{Final Approach}
+Each trip is written under its \code{trip\_uid} and version number, and an old version cannot overwrite a new one. The system then finds the affected windows and recomputes them from the trips that are still active. If a micro-batch runs again after a failure, it writes the same result. The outcome is equivalent to exactly-once processing, in line with the window totals in Section~\ref{sec:correct}.
+\subsection{Lessons from This Case}
 \begin{itemize}
-  \item Cấu hình đúng trên giấy chưa chắc đã có hiệu lực; cần tắt thử thật.
-  \item Kiểm tra cấu hình bên trong container, không chỉ trong file.
+  \item Writing by key and version is often simpler than distributed transactions.
+  \item Only an answer key can prove that no data was lost.
+\end{itemize}
+
+\section{Lesson 3: Replicas Must Be Tested}
+\subsection{Problem Description}
+\begin{itemize}
+  \item \textbf{Context:} the cluster configuration gives every Elasticsearch index one replica.
+  \item \textbf{Challenge:} when we stopped one node, the cluster turned \textbf{red} instead of yellow.
+  \item \textbf{Impact:} data in some indices was unavailable until the node came back.
+\end{itemize}
+\subsection{Approaches}
+\begin{itemize}
+  \item \textbf{Add replicas by hand to each index:} quick, but new indices would lack them again.
+  \item \textbf{Fix the code that creates indices:} more work, but it solves the cause.
+\end{itemize}
+\subsection{Final Approach}
+The replica setting never reached the Airflow container, and some parts of the code had it fixed at 0. We corrected both and added replicas to the existing indices. Batch indices are now replicated only after loading, to keep writes light. When we repeated the test, the cluster only turned yellow, and the document counts of the three datasets we checked did not change.
+\subsection{Lessons from This Case}
+\begin{itemize}
+  \item A correct configuration file does not prove that the setting is in effect; stop a node and see.
+  \item Check the configuration inside the container, not only in the file.
 \end{itemize}
 
 %=====================================================================
-\chapter{Kết luận}
+\chapter{Conclusion}
 
-\section{Tổng kết}
-Nhóm đã xây dựng một hệ thống Lambda hoàn chỉnh cho 689 triệu chuyến taxi, từ thu thập bốn nguồn khác giao thức đến dashboard và dự báo. Trên cụm 3 máy ảo, độ trễ trung vị là 4,7 giây, một lượt batch mất khoảng 20 phút, và đối soát không thấy chuyến nào thiếu hoặc thừa. Hệ thống vẫn phục vụ khi mất một broker Kafka, một worker Spark hoặc một node Elasticsearch.
+\section{Summary}
+We built a complete Lambda system for 689 million taxi trips, from crawling four sources with different protocols to dashboards and forecasts. On a cluster of three virtual machines, median latency is 4.7 seconds, a batch run takes about 20 minutes, and reconciliation found no missing or extra trips. The system keeps serving when it loses one Kafka broker, one Spark worker or one Elasticsearch node.
 
-\section{Đối chiếu nội dung môn học}
+\section{Mapping to Course Content}
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l Y}
 \toprule
-\textbf{Chủ đề} & \textbf{Cách dự án áp dụng} \\ \midrule
-Kiến trúc Lambda & Batch và speed dùng chung code làm sạch, hợp nhất theo mốc cutoff \\
-HDFS & Thay bằng object store S3; bronze chỉ ghi thêm, theo mô hình ghi một lần đọc nhiều lần \\
-Kafka & 3 partition, 3 bản sao, producer idempotent, KRaft thay ZooKeeper \\
-MapReduce và Spark & Spark DataFrame cho cả batch và streaming, xử lý trong bộ nhớ \\
-NoSQL và CAP & Kafka ưu tiên nhất quán khi ghi, Elasticsearch ưu tiên sẵn sàng \\
-Spark ML & GBT của MLlib làm mốc so sánh với LightGBM \\
-Hive, Presto & Thay bằng Spark SQL trên silver và gold, Kibana và API cho truy vấn nhanh \\
-Oozie & Thay bằng Airflow \\ \bottomrule
+\textbf{Topic} & \textbf{How the project applies it} \\ \midrule
+Lambda architecture & Batch and speed share the cleaning code and are merged at the cutoff \\
+HDFS & Replaced by an S3 object store; bronze is append-only, following write once, read many \\
+Kafka & 3 partitions, 3 replicas, idempotent producer, KRaft instead of ZooKeeper \\
+MapReduce and Spark & Spark DataFrames for both batch and streaming, processed in memory \\
+NoSQL and CAP & Kafka favours consistency for writes, Elasticsearch favours availability \\
+Spark ML & MLlib GBT as a comparison for LightGBM \\
+Hive, Presto & Replaced by Spark SQL on silver and gold, with Kibana and the API for fast queries \\
+Oozie & Replaced by Airflow \\ \bottomrule
 \end{tabularx}
-\caption{Chủ đề môn học và phần tương ứng trong dự án}\label{tab:course}
+\caption{Course topics and where they appear in the project}\label{tab:course}
 \end{table}
 
-\section{Hạn chế}
+\section{Limitations}
 \begin{itemize}
-  \item Ba máy ảo chung một máy vật lý, nên chưa chứng minh được khả năng tăng tốc và chịu lỗi phần cứng.
-  \item Silo, Airflow, Kibana và API chỉ chạy một bản.
-  \item Speed layer chạy Spark ở chế độ local trên node2, chưa phân tán.
-  \item Sai số dự báo 14\% chưa đạt mục tiêu 10\%.
-  \item Trên cụm mới phát lại khoảng một tuần của phần dữ liệu 20\%.
-  \item Chuyến nghi vấn mới được lọc theo luật, chưa có model học máy.
+  \item The three virtual machines share one physical computer, so neither speed-up nor hardware fault tolerance has been shown.
+  \item Silo, Airflow, Kibana and the API each run as a single instance.
+  \item The speed layer runs Spark in local mode on node2 and is not distributed.
+  \item The forecast error of 14\% misses the 10\% target.
+  \item Only about one week of the 20\% part has been replayed on the cluster.
+  \item The speed layer still counts trips from unknown zones, which the batch layer leaves out.
+  \item Suspicious trips are found with rules only, not with a machine learning model.
 \end{itemize}
 
-\section{Hướng phát triển}
+\section{Future Work}
 \begin{itemize}
-  \item Chuyển sang máy vật lý riêng bằng cách đổi file cấu hình cụm, rồi đo mức tăng tốc.
-  \item Dùng Silo phân tán và thêm bản dự phòng cho API.
-  \item Chỉ ghi phần dữ liệu thay đổi vào Elasticsearch để rút ngắn batch.
-  \item Phát lại cả giai đoạn 2023--2026 để đo tác động của phí vào trung tâm năm 2025.
-  \item Thêm dữ liệu sự kiện cho model.
+  \item Move to separate physical machines by changing the cluster file, then measure the speed-up.
+  \item Run Silo in distributed mode and add a standby for the API.
+  \item Load only changed data into Elasticsearch to shorten the batch run.
+  \item Replay the whole 2023--2026 period to measure the effect of the 2025 toll.
+  \item Add event data to the model.
 \end{itemize}
 
 \begin{thebibliography}{9}
