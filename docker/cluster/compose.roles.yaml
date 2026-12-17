@@ -210,6 +210,7 @@ services:
       BATCH_SPARK_MASTER: ${SPARK_MASTER_URL:-spark://127.0.0.1:37077}
       BATCH_SPARK_DRIVER_HOST: ${NODE_ADDRESS:-127.0.0.1}
       BATCH_SPARK_ZONE_LOOKUP: s3a://${MINIO_BUCKET:-taxi-data}/reference/taxi_zone_lookup.csv
+      BATCH_SPARK_SIM_STORE: s3a://${MINIO_BUCKET:-taxi-data}/sim_store
       SIM_SPEEDUP: ${SIM_SPEEDUP:-60}
       SIM_START: ${SIM_START:-2023-09-01}
       BATCH_LATENESS: ${BATCH_LATENESS:-6}
