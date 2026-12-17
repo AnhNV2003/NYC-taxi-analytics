@@ -5,6 +5,8 @@
   truth/<YYYY-MM>.parquet                     phiên bản cuối của mỗi chuyến (đáp án cho C5)
   manifest.json                               số liệu tổng, cấu hình đã dùng
 
+`--extend`: nối thêm từ mốc `end` trong manifest tới SIM_END, giữ nguyên dữ liệu đã có.
+
 Tất định: RNG seed = (seed, tháng); build lại 2 lần ra cùng nội dung.
 """
 
@@ -15,6 +17,7 @@ import hashlib
 import json
 import shutil
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -236,20 +239,27 @@ def _write(df: pd.DataFrame, path) -> None:
     pq.write_table(table, path, compression="zstd")
 
 
-def build(cfg: SimConfig) -> dict:
-    if cfg.store_dir.exists():
-        shutil.rmtree(cfg.store_dir)
+def build(cfg: SimConfig, extend: bool = False) -> dict:
     stats: dict = {"periods": {}, "records": {s: 0 for s in SOURCES}, "trips": 0}
+    first, suffix = cfg.start, ""
+    if extend:
+        stats = json.loads((cfg.store_dir / "manifest.json").read_text(encoding="utf-8"))
+        cfg = replace(cfg, start=datetime.fromisoformat(stats["end"]))
+        if cfg.end <= cfg.start:
+            raise ValueError(f"SIM_END phải sau mốc đã có {cfg.start}")
+        suffix = f"-from{cfg.start:%Y%m%d}"
+    elif cfg.store_dir.exists():
+        shutil.rmtree(cfg.store_dir)
     for period in periods_in(cfg):
         records, truth = build_period(cfg, period)
         for (source, day), part in records.groupby(
             [records["source"], records["available_at"].dt.strftime("%Y-%m-%d")]
         ):
-            _write(part, cfg.store_dir / source / f"date={day}" / f"{period}.parquet")
+            _write(part, cfg.store_dir / source / f"date={day}" / f"{period}{suffix}.parquet")
             stats["records"][source] += len(part)
-        _write(truth, cfg.store_dir / "truth" / f"{period}.parquet")
-        _write(portal_hourly(truth), cfg.store_dir / "portal" / f"{period}.parquet")
-        stats["periods"][period] = {
+        _write(truth, cfg.store_dir / "truth" / f"{period}{suffix}.parquet")
+        _write(portal_hourly(truth), cfg.store_dir / "portal" / f"{period}{suffix}.parquet")
+        stats["periods"][period + suffix] = {
             "trips": len(truth),
             "by_source": truth["source"].value_counts().to_dict(),
             "voided": int((truth["final_status"] == "voided").sum()),
@@ -259,7 +269,7 @@ def build(cfg: SimConfig) -> dict:
         print(f"{period}: {len(truth)} trips, {len(records)} records", flush=True)
     raw = json.dumps(cfg.raw, sort_keys=True, default=str)
     stats.update(
-        start=cfg.start.isoformat(),
+        start=first.isoformat(),
         end=cfg.end.isoformat(),
         seed=cfg.seed,
         config_sha1=hashlib.sha1(raw.encode()).hexdigest(),
@@ -269,8 +279,9 @@ def build(cfg: SimConfig) -> dict:
 
 
 def main() -> int:
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    stats = build(load_config())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extend", action="store_true", help="nối thêm tới SIM_END, không xoá")
+    stats = build(load_config(), parser.parse_args().extend)
     print(json.dumps({k: stats[k] for k in ("trips", "records", "start", "end")}))
     return 0
 

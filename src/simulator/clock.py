@@ -1,7 +1,8 @@
 """Đồng hồ ảo dùng chung cho mọi nguồn.
 
 giờ ảo = mốc bắt đầu + (giờ thật − lúc khởi động) × SIM_SPEEDUP, dừng ở SIM_END + drain.
-Mốc được lưu ra file để restart simulator thì đồng hồ chạy tiếp, không quay lại từ đầu.
+Mốc được lưu ra file. Tắt simulator đúng cách thì đồng hồ dừng (`paused_at`) và chạy tiếp từ đó khi
+bật lại; simulator chết đột ngột thì đồng hồ vẫn trôi theo giờ thật.
 """
 
 from __future__ import annotations
@@ -39,6 +40,11 @@ class VirtualClock:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.to_dict()), encoding="utf-8")
 
+    def pause(self, path: Path) -> None:
+        """Ghi giờ ảo lúc tắt để lần bật sau chạy tiếp từ đây."""
+        data = {**self.to_dict(), "paused_at": self.now().isoformat()}
+        path.write_text(json.dumps(data), encoding="utf-8")
+
     @classmethod
     def load_or_start(
         cls, path: Path, start: datetime, end: datetime, speedup: float, at: datetime | None = None
@@ -52,10 +58,11 @@ class VirtualClock:
                 float(data["speedup"]),
                 datetime.fromisoformat(data["end"]),
             )
-            if old.speedup == speedup and old.end == end:
+            paused = data.get("paused_at")
+            if not paused and old.speedup == speedup and old.end == end:
                 return old
-            # đổi tốc độ / mốc kết thúc: giữ giờ ảo hiện tại, tính lại mốc
-            at = min(old.now(), end)
+            # vừa tạm dừng, hoặc đổi tốc độ / mốc kết thúc: giữ giờ ảo, tính lại mốc
+            at = min(datetime.fromisoformat(paused) if paused else old.now(), end)
         clock = cls(at or start, time.time(), speedup, end)
         clock.save(path)
         return clock

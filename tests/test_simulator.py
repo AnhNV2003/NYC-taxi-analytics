@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import gzip
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -15,6 +16,7 @@ from simulator.app import create_app
 from simulator.build import build, build_period
 from simulator.clock import VirtualClock
 from simulator.config import DEFAULT_CONFIG, SimConfig
+from simulator.store import load_truth
 
 START, END = datetime(2023, 9, 1), datetime(2023, 9, 2)
 N = 2000
@@ -136,3 +138,26 @@ def test_curb_corrections_are_filtered_before_pagination(cfg):
             break
         params["cursor"] = payload["next_cursor"]
     assert count == len(expected)
+
+
+def test_extend_keeps_existing_records(cfg, tmp_path):
+    first = replace(cfg, end=START + timedelta(hours=12), store_dir=tmp_path / "store")
+    build(first)
+    before = {p: p.read_bytes() for p in first.store_dir.rglob("*.parquet")}
+    stats = build(replace(first, end=END), extend=True)
+    assert all(p.read_bytes() == data for p, data in before.items())
+    truth = load_truth(first.store_dir)
+    assert truth["trip_uid"].is_unique and len(truth) == N == stats["trips"]
+    assert (stats["start"], stats["end"]) == (START.isoformat(), END.isoformat())
+    with pytest.raises(ValueError):
+        build(replace(first, end=END), extend=True)
+
+
+def test_clock_resumes_from_pause(tmp_path):
+    path = tmp_path / "clock.json"
+    end = START + timedelta(days=5)
+    clock = VirtualClock(START, 0.0, 0.0, end)
+    clock.pause(path)
+    again = VirtualClock.load_or_start(path, START, end, 60.0)
+    assert START <= again.now() < START + timedelta(minutes=5)
+    assert "paused_at" not in json.loads(path.read_text())
