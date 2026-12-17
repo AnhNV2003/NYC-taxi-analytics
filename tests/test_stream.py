@@ -50,6 +50,17 @@ def test_affected_windows_cover_pickup_and_dropoff():
     assert len(out["1h_slide15m"]) == 8
 
 
+def test_affected_windows_skip_unknown_zones():
+    row = {
+        "pickup_datetime": AT,
+        "dropoff_datetime": AT + timedelta(minutes=10),
+        "pu_location_id": 264,
+        "do_location_id": 237,
+    }
+    out = affected_windows([row, {**row, "do_location_id": 265}])
+    assert {zone for pairs in out.values() for zone, _ in pairs} == {237}
+
+
 def test_trip_doc_has_offset_times():
     row = {k: None for k in ["trip_uid", "source", "record_version", "record_status"]}
     row |= {

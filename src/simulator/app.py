@@ -10,6 +10,7 @@ import json
 import os
 import random
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from functools import lru_cache
 
@@ -32,8 +33,9 @@ def create_app(
     cfg = cfg or load_config()
     api_key = api_key or os.environ.get("SIM_API_KEY", "dev-key")
     at = os.environ.get("SIM_CLOCK_START")
+    clock_file = cfg.store_dir / "clock.json" if clock is None else None
     clock = clock or VirtualClock.load_or_start(
-        cfg.store_dir / "clock.json",
+        clock_file,
         cfg.start,
         cfg.publish_end,
         cfg.speedup,
@@ -45,7 +47,14 @@ def create_app(
     curb_v3_from = datetime.fromisoformat(cfg["curb_v3_from"])
     portal_v2_from = datetime.fromisoformat(cfg["portal_layout_v2_from"])
     rng = random.Random()
-    app = FastAPI(title="NYC taxi source simulator")
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        yield
+        if clock_file:
+            clock.pause(clock_file)
+
+    app = FastAPI(title="NYC taxi source simulator", lifespan=lifespan)
 
     def flaky() -> None:
         """Sự cố giao thức ngẫu nhiên: 429 kèm Retry-After, 5xx."""

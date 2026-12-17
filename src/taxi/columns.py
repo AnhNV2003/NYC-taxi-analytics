@@ -49,3 +49,7 @@ def canonical_name(raw: str) -> str | None:
 def make_trip_uid(period: str, row: int) -> str:
     """`trip_uid` = tháng của file + vị trí dòng (0-based); dùng chung cho batch và simulator."""
     return f"{period.replace('-', '')}-{row:09d}"
+
+
+# Zone không xác định / ngoài NYC: không vào view nhu cầu (batch và speed)
+UNKNOWN_ZONES = (264, 265)

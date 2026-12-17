@@ -35,6 +35,7 @@ from spark_session import build_spark_session
 from taxi import es as esu
 from taxi.adapters.spark import dlq_of, parse_values, portal_of, trips_of
 from taxi.cleaning import clean_trips, load_rules
+from taxi.columns import UNKNOWN_ZONES
 from taxi.schema import add_derived
 from taxi.storage import BRONZE_CRAWL, CHECKPOINTS, s3a
 
@@ -124,14 +125,14 @@ def trip_doc(row: dict, now: str) -> dict:
 
 
 def affected_windows(rows: list[dict]) -> dict[str, set[tuple[int, datetime]]]:
-    """(zone, đầu cửa sổ) bị ảnh hưởng theo đón và theo trả, cho từng grain."""
+    """(zone, đầu cửa sổ) bị ảnh hưởng theo đón và theo trả, cho từng grain (bỏ zone 264/265)."""
     out: dict[str, set] = {g: set() for g in GRAINS}
     for r in rows:
         for time_field, zone_field in (
             ("pickup_datetime", "pu_location_id"),
             ("dropoff_datetime", "do_location_id"),
         ):
-            if r[time_field] and r[zone_field]:
+            if r[time_field] and r[zone_field] and r[zone_field] not in UNKNOWN_ZONES:
                 for grain, (size, slide) in GRAINS.items():
                     for ws in window_starts(r[time_field], size, slide):
                         out[grain].add((r[zone_field], ws))

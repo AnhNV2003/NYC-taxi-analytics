@@ -22,11 +22,11 @@ from pyspark.sql import functions as F
 
 from project_config import DEFAULT_ZONE_LOOKUP_PATH, SIM_START
 from spark_session import build_spark_session
+from taxi.columns import UNKNOWN_ZONES
 from taxi.jobs.b5_enrich import Reference, enrich_daily, enrich_hourly, load_reference
 from taxi.jobs.common import JOB_CONFIGS, default_run_id
 from taxi.storage import GOLD, SILVER_QUARANTINE, SILVER_TRIPS, key, object_store, s3a
 
-UNKNOWN_ZONES = (264, 265)
 DEFAULT_WEEKS = 8
 NY = ZoneInfo("America/New_York")
 
