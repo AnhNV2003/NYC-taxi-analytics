@@ -60,7 +60,7 @@ do_push() {
   pin "$address"
   for p in "${SYNC[@]}"; do [[ -e "$p" ]] && paths+=("$p"); done
   log "$host: đồng bộ code"
-  tar -czf - --exclude=__pycache__ --exclude='*.pyc' "${paths[@]}" \
+  tar -czf - --exclude=__pycache__ --exclude='*.pyc' --exclude=dataset/sim_store/clock.json "${paths[@]}" \
     | rssh "$address" "mkdir -p $REMOTE && tar -xzf - -C $REMOTE"
   rssh "$address" "umask 077 && cat > $REMOTE/.env" <.env
   rssh "$address" "umask 077 && cat > $REMOTE/.env.cluster" <"$OUT/$host/.env.cluster"
