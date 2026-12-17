@@ -42,7 +42,7 @@ def test_render_static_voters_silo_and_heap():
     assert env["node3"]["ES_HEAP"] == "1536m"
     assert "SPARK_WORKER_MEMORY" not in env["node1"]
     assert n2["SPARK_MASTER_URL"] == "spark://10.13.31.11:37077"
-    assert n2["SIM_URL"] == "http://10.13.31.12:8000"
+    assert n2["SIM_URL"] == "http://10.13.31.13:8000"
     # client ES biết cả 3 node, không phụ thuộc node1
     hosts = [f"http://10.13.31.1{i}:9200" for i in (1, 2, 3)]
     assert n2["ES_HOSTS"] == ",".join(hosts) and n2["ES_URL"] == hosts[0]

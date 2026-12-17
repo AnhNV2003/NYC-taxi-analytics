@@ -27,7 +27,7 @@ nodes:
   - hostname: node2
     address: 10.13.31.12
     kafka_node_id: 2
-    roles: [kafka, elasticsearch, spark, simulator, stream, alerts]
+    roles: [kafka, elasticsearch, spark, stream]
     heap:
       elasticsearch: 1g
       kafka: 512m
@@ -39,7 +39,7 @@ nodes:
   - hostname: node3
     address: 10.13.31.13
     kafka_node_id: 3
-    roles: [kafka, elasticsearch, spark, crawler, forecast]
+    roles: [kafka, elasticsearch, spark, simulator, crawler, alerts, forecast]
     heap:
       elasticsearch: 1536m
       kafka: 512m
