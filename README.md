@@ -32,65 +32,41 @@ make up-all              # + Airflow
 
 ## Triển khai nhiều máy
 
-Mỗi máy nhận một số vai trò: `silo`, `kafka`, `elasticsearch`, `kibana`, `spark` (worker), `airflow`
-(kèm Spark master), `simulator`, `crawler`, `stream`, `alerts`, `forecast`, `serving`. Đúng một máy có
-`airflow`; `silo`, `kibana`, `simulator`, `serving` chỉ ở một máy (Silo chạy 1 node, không phân tán).
-Kafka chạy KRaft (broker + controller) trên mọi máy `kafka` với quorum động (KIP-853): thêm/gỡ máy
-Kafka lúc nào cũng được. `up kafka` tự vào quorum (tối đa 3 voter), nâng replication lên min(3, số broker)
-và chia lại partition; `drain kafka` chuyển partition đi rồi rút khỏi quorum. Node id cấp một lần khi
-đăng ký, không tái dùng. Kiểm thử cô lập: `scripts/test_kafka_dynamic.sh`.
+Cụm **tĩnh** 3 VM Multipass (node1–3, bridge `localbr` 10.13.31.0/24), khai báo sẵn trong
+`conf/cluster.yaml`: máy, vai trò, `kafka_node_id` cố định, heap từng máy, endpoint Silo trên host
+(`http://10.13.31.1:9000`). Kafka KRaft quorum tĩnh 3 voter, topic RF 3 / min ISR 2; Elasticsearch 3 node,
+1 replica. Không thêm/gỡ máy tự động: đổi cụm thì sửa file rồi render + push lại. Chi tiết, spec VM và
+thứ tự dựng: [docs/CLUSTER_PLAN.md](docs/CLUSTER_PLAN.md).
 
-Cổng cần mở giữa các máy (Tailscale/LAN):
+Vai trò: `kafka`, `elasticsearch`, `kibana`, `spark` (worker), `airflow` (kèm Spark master), `simulator`,
+`crawler`, `stream`, `alerts`, `forecast`, `serving`. Silo không phải vai trò VM (chạy trên host, đặt
+`SILO_BIND_HOST=10.13.31.1` để VM gọi được).
 
-| Vai trò | Cổng |
-|---|---|
-| kafka | 9092 (client), 9093 (controller) |
-| elasticsearch | 9200 (HTTP), 9300 (transport) |
-| silo | 9000 |
-| kibana / simulator / serving | 5601 / 8000 / 8001 |
-| airflow (Spark master) | 37077, 38080; driver Spark cần các cổng ngẫu nhiên tới worker |
-| spark (worker) | 37078, 38081 |
-
-Luồng lệnh, chạy trong thư mục repo trên từng máy:
+Chạy trên host `host`:
 
 ```bash
-cp .env.example .env                      # mật khẩu dùng chung cho cả cụm
-# .env.cluster sinh bởi serving.cluster_plan.render_env (web quản lý cụm)
-sudo sysctl -w vm.max_map_count=262144    # máy elasticsearch
-scripts/deploy.sh up kafka elasticsearch spark     # bật theo thứ tự phụ thuộc, chờ healthcheck
-scripts/deploy.sh status kafka elasticsearch spark # mỗi dòng 1 JSON {role, state, detail}
-venv/bin/python scripts/healthcheck.py --skip crawler,stream,lambda,forecast   # kiểm cụm
-scripts/deploy.sh drain kafka elasticsearch spark  # trước khi gỡ máy: chuyển shard/partition đi
-scripts/deploy.sh down kafka elasticsearch spark   # tắt theo thứ tự ngược, giữ volume
+scripts/cluster.sh render              # conf/cluster.yaml -> deploy/<node>/.env.cluster
+scripts/cluster.sh push all            # pin host key (deploy/known_hosts), chép code + .env + .env.cluster
+scripts/cluster.sh up all              # kafka + elasticsearch cả 3 máy song song, rồi phần còn lại
+scripts/cluster.sh status all          # mỗi dòng 1 JSON {role, state, detail}
+scripts/cluster.sh down node2 kafka    # tắt 1 vai trò (demo chịu lỗi); `up node2 kafka` để bật lại
 ```
 
-Máy `spark`/`airflow` cần chung file `spark-defaults.conf` và thư mục jar (`SPARK_CLUSTER_CONF`,
-`SPARK_CLUSTER_JARS` trong `.env`, xem `scripts/spark_cluster.py --help`).
+Trên từng VM, `scripts/deploy.sh up|down|status <vai-trò...>` đọc `.env` + `.env.cluster`.
 
 ### Web quản lý cụm (console)
 
-Chạy trên master, chỉ nghe `127.0.0.1:8010`:
-
 ```bash
-make cluster-ui                                   # profile cluster của compose.dev
-ssh -N -L 8010:127.0.0.1:8010 <master>            # từ laptop, rồi mở http://127.0.0.1:8010
+make cluster-ui                                   # trên host, chỉ nghe 127.0.0.1:8010
+ssh -N -L 8010:127.0.0.1:8010 host              # từ laptop, rồi mở http://127.0.0.1:8010
 ```
 
-- **Tổng quan**: thẻ Kafka, Elasticsearch, Kibana, Silo, Spark, Airflow (lần chạy cuối của 4 DAG),
-  Pipeline (đồng hồ simulator, độ trễ crawler/stream/dự báo); tự làm mới 10 giây. Cùng logic với
-  `scripts/healthcheck.py` (`serving.cluster_health`).
-- **Máy**: thêm máy theo các bước IP + SSH → xác nhận fingerprint → tài nguyên → vai trò →
-  `check_add` → triển khai. Master chép code (tar qua SSH vào `~/nyc-taxi-analytics`), `.env`
-  (quyền 600), `.env.cluster` (render_env) rồi chạy `deploy.sh up`. Gỡ máy: `check_remove` → gõ
-  hostname → `drain` → `down` → chỉ xoá khỏi danh bạ khi thành công.
-- **Thao tác**: log từng thao tác, mỗi máy một thao tác một lúc; thao tác lỗi để máy ở trạng thái
-  `Lỗi` và có nút triển khai lại.
-- SSH: đặt khoá riêng vào `docker/cluster/ssh/id_ed25519` (mount chỉ đọc, `CLUSTER_SSH_KEY`). Không
-  có khoá thì nhập mật khẩu cho từng thao tác; mật khẩu chỉ nằm trong bộ nhớ, không lưu SQLite. Khi
-  vào máy mới bằng mật khẩu mà master có khoá, public key được cài để các lần sau tự động.
-- Khi tập máy đổi, `.env.cluster` của các máy khác được render lại; máy nào đổi thì được đẩy file và
-  `deploy.sh up` (cần khoá SSH, nếu không máy bị đánh dấu "Cần triển khai lại"). Master chỉ tham gia
-  kế hoạch khi đặt `CLUSTER_MASTER_ROLES` (ví dụ `airflow,silo`) và `CLUSTER_MASTER_ADDRESS`.
+- **Tổng quan**: thẻ Kafka, Elasticsearch, Kibana, Silo, Spark, Airflow, Pipeline; tự làm mới 10 giây
+  (`serving.cluster_health`, dùng chung với `scripts/healthcheck.py`).
+- **Máy**: 3 máy từ `conf/cluster.yaml`, trạng thái vai trò qua `deploy.sh status` (SSH), nút **Bật/Tắt**
+  từng vai trò trên từng máy cho demo M7.
+- **Thao tác**: log bật/tắt trong bộ nhớ, mỗi máy một thao tác một lúc.
+- SSH bằng khoá `~/.ssh/taxi_cluster`, user `ubuntu`, chỉ tới host key đã pin trong `deploy/known_hosts`.
 
 ## Development
 

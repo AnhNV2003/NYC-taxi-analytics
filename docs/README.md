@@ -333,48 +333,19 @@ giới tập được bỏ trước khi ghi.
 `make query` chạy thử Spark SQL trên dữ liệu gold. Có thể truyền file SQL và tên bảng thay
 thế, ví dụ `make query SQL_FILE=/tmp/demand.sql TABLE=zone_hourly_demand`.
 
-## Đăng ký máy vào cụm
+## Web quản lý cụm
 
-`host` là master. Máy này chạy toàn bộ stack một máy và là nơi duy nhất
-chạy giao diện quản lý cụm. Master luôn có mặt trong danh bạ. Máy phụ có thể chạy
-một hoặc nhiều dịch vụ trong stack, ngoại trừ web quản lý cụm.
-
-Chạy `make cluster-ui` trên master. Mở [giao diện quản lý cụm](http://localhost:8010/)
-sau khi kết nối SSH tunnel từ máy đang dùng trình duyệt:
+Cụm là 3 VM cố định khai báo trong `conf/cluster.yaml`; không có đăng ký/gỡ máy qua web. Chạy
+`make cluster-ui` trên `host` rồi mở [giao diện quản lý cụm](http://localhost:8010/) qua SSH tunnel:
 
 ```bash
 ssh -N -L 8010:127.0.0.1:8010 host
 ```
 
-Image `nyc-taxi-cluster-ui:dev` có FastAPI và Uvicorn. SQLite chạy trong cùng
-process ứng dụng, lưu danh bạ và kết quả kiểm tra trong `registry.sqlite3`
-thuộc volume `cluster-registry`. Volume được giữ khi thay container. Cổng web
-chỉ mở trên loopback của master. Đặt `CLUSTER_UI_PORT` trong `.env` để đổi cổng. Có thể khai báo alias và IP của master bằng
-`CLUSTER_MASTER_HOSTNAME` và `CLUSTER_MASTER_ADDRESS`.
-
-Nhập hostname, IP Tailscale hoặc IP nội bộ rồi chọn vai trò của máy phụ.
-Nút **Kiểm tra** thử kết nối TCP tới các cổng có sẵn theo vai trò và lưu
-thời điểm kiểm tra. **Xóa** gỡ máy khỏi danh bạ phân vai. Các thao tác
-này phục vụ kiểm kê M1. Việc cài dịch vụ và xác nhận thành viên của cụm thuộc
-M2 và M9 trong [REQUIREMENTS.md](REQUIREMENTS.md).
-
-
-### Đọc tài nguyên qua SSH
-
-Dùng form đăng ký để nhập IP nội bộ, username, cổng và mật khẩu SSH của máy phụ
-Linux. Bấm **Xem fingerprint SSH**, đối chiếu với fingerprint của khóa máy chủ
-tương ứng rồi bấm **Xác nhận và đọc tài nguyên**. Có thể xem fingerprint từ
-console của máy phụ bằng `ssh-keygen -lf <file-khóa-công-khai>` với file
-`/etc/ssh/ssh_host_*_key.pub` đúng loại khóa hiển thị. Master đọc số CPU logic và mức dùng trong một
-giây, RAM tổng và khả dụng, cùng dung lượng của các điểm gắn SSD cục bộ.
-
-Chọn CPU, RAM và đĩa trong phạm vi kết quả đo, sau đó lưu cùng vai trò. RAM
-và dung lượng SSD được giới hạn theo phần khả dụng tại thời điểm đo. Web chỉ
-đề xuất điểm gắn có thiết bị nền được Linux báo là không quay. Máy phụ có thể
-đăng ký CPU/RAM với 0 GiB SSD. SQLite lưu username,
-cổng, fingerprint, số liệu và ngân sách. Mật khẩu dùng trong lần SSH đó.
-Ngân sách phục vụ cấu hình triển khai sau này. Khi triển khai cần kiểm tra lại
-tài nguyên vì mức sử dụng có thể đã thay đổi.
+Image `nyc-taxi-cluster-ui:dev` (FastAPI, paramiko) đọc `conf/cluster.yaml` từ repo mount chỉ đọc,
+SSH bằng khoá `~/.ssh/taxi_cluster` tới host key đã pin trong `deploy/known_hosts` (tạo bởi
+`scripts/cluster.sh push`). Không có database: log bật/tắt giữ trong bộ nhớ. Cổng web chỉ mở trên
+loopback; đổi bằng `CLUSTER_UI_PORT`. Cách dựng cụm: [CLUSTER_PLAN.md](CLUSTER_PLAN.md).
 
 ## Spark Standalone trên master và máy phụ
 
@@ -404,9 +375,6 @@ API tiếp tục dùng stack hiện tại.
    --master-ui http://<master-ip>:38080`. RPC yêu cầu xác thực và mã hóa.
    UI Spark cần token ký bằng khóa trong file cấu hình. REST submission tắt.
 
-Web quản lý cụm tiếp tục lưu danh bạ và ngân sách. Lệnh Compose trên máy phụ
-thực hiện thao tác tham gia thật. Với Spark, cần rút worker khỏi cụm trước
-khi xóa bản đăng ký trên web.
 
 ### Thêm và rút worker khi có job
 

@@ -1,7 +1,7 @@
 # M2: compose theo vai trò cho cụm nhiều máy. Mỗi vai trò = 1 profile, trùng tên Role.
 # Không chạy tay: dùng `scripts/deploy.sh up <vai-trò...>` (đọc .env + .env.cluster).
-# Mọi địa chỉ máy khác lấy từ .env.cluster (sinh bởi serving.cluster_plan.render_env).
-# Silo chạy 1 node: bản phân tán cần cố định số máy/ổ đĩa từ đầu, không hợp cụm 2-4 máy.
+# Mọi địa chỉ máy khác lấy từ .env.cluster (render từ conf/cluster.yaml bởi serving.cluster_plan).
+# Silo không phải vai trò: chạy trên host, máy cụm gọi qua MINIO_ENDPOINT.
 
 name: nyc-taxi-cluster
 
@@ -41,56 +41,16 @@ x-spark: &spark
       max-file: "3"
 
 services:
-  # ---- silo: object store S3, 1 node
-  silo:
-    <<: *restart
-    profiles: ["silo"]
-    image: ${SILO_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
-    command: server /data --console-address ":9001"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
-    ports:
-      - "${BIND_HOST:-127.0.0.1}:9000:9000"
-      - "127.0.0.1:${SILO_CONSOLE_PORT:-9001}:9001"
-    volumes:
-      - silo-data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/live"]
-      interval: 10s
-      timeout: 5s
-      retries: 12
-
-  silo-init:
-    profiles: ["silo"]
-    image: ${SILO_IMAGE:-pgsty/silo:RELEASE.2026-11-12T00-00-00Z}
-    depends_on:
-      silo:
-        condition: service_healthy
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-      BUCKETS: ${MINIO_BUCKET:-taxi-data}
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        set -e
-        mcli alias set c http://silo:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" >/dev/null
-        for b in $$BUCKETS; do mcli mb --ignore-existing "c/$$b"; done
-    restart: "no"
-
-  # ---- kafka: KRaft broker + controller, quorum động (KIP-853), node id ổn định từ registry
+  # ---- kafka: KRaft broker + controller, quorum tĩnh 3 voter, node id cố định trong conf/cluster.yaml
   kafka:
     <<: *restart
     profiles: ["kafka"]
     image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
-    # format volume lần đầu (standalone hoặc observer) rồi chạy entrypoint gốc của image
-    entrypoint: ["/bin/bash", "/opt/taxi/kafka_start.sh"]
     environment:
       CLUSTER_ID: ${KAFKA_CLUSTER_ID:-VMxmCWpP9p-Fv7y4qu27Rw}
       KAFKA_NODE_ID: ${KAFKA_NODE_ID:-1}
       KAFKA_PROCESS_ROLES: broker,controller
-      KAFKA_CONTROLLER_QUORUM_BOOTSTRAP_SERVERS: ${KAFKA_CONTROLLER_BOOTSTRAP:-127.0.0.1:9093}
+      KAFKA_CONTROLLER_QUORUM_VOTERS: ${KAFKA_CONTROLLER_QUORUM_VOTERS:-1@127.0.0.1:9093}
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${NODE_ADDRESS:-127.0.0.1}:9092,CONTROLLER://${NODE_ADDRESS:-127.0.0.1}:9093
@@ -106,13 +66,12 @@ services:
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
       KAFKA_LOG_DIRS: /var/lib/kafka/data
       KAFKA_LOG_RETENTION_HOURS: ${KAFKA_RETENTION_HOURS:-72}
-      TAXI_KAFKA_FORMAT: ${KAFKA_FORMAT:-observer}
+      KAFKA_HEAP_OPTS: -Xms${KAFKA_HEAP:-512m} -Xmx${KAFKA_HEAP:-512m}
     ports:
       - "${BIND_HOST:-127.0.0.1}:9092:9092"
       - "${BIND_HOST:-127.0.0.1}:9093:9093"
     volumes:
       - kafka-data:/var/lib/kafka/data
-      - ../../scripts/kafka_start.sh:/opt/taxi/kafka_start.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
       interval: 10s
@@ -338,7 +297,6 @@ services:
       retries: 30
 
 volumes:
-  silo-data:
   kafka-data:
   es-data:
   airflow-home:
