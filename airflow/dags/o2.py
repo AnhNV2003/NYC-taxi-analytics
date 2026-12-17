@@ -32,8 +32,8 @@ OPTIONS = {
 DAY = timedelta(days=1) / SIM_SPEEDUP
 BATCH_MASTER = os.getenv("BATCH_SPARK_MASTER")
 BATCH_JOBS = {job.strip() for job in os.getenv("BATCH_SPARK_JOBS", "silver").split(",")}
-if BATCH_MASTER and BATCH_JOBS - {"silver", "gates", "gold"}:
-    raise ValueError("BATCH_SPARK_JOBS chỉ nhận tập con của silver, gates, gold")
+if BATCH_MASTER and BATCH_JOBS - {"silver", "gates", "gold", "publish"}:
+    raise ValueError("BATCH_SPARK_JOBS chỉ nhận tập con của silver, gates, gold, publish")
 
 
 def spark_task(task_id, job):

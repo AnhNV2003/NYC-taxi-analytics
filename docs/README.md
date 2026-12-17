@@ -418,9 +418,9 @@ Có thể chạy job dự án bằng cùng service driver, ví dụ
 
 Khi bật overlay, B1 (Bronze → Silver) mặc định chạy trên Spark Standalone.
 Đặt `BATCH_SPARK_JOBS=gold` để chuyển riêng B3 (Silver → Gold), hoặc
-`BATCH_SPARK_JOBS=silver,gates,gold` để chạy cả B1, DC6 và B3 (mặc định của cụm 3
-node). Driver ở Airflow trên master và executor ở Spark worker. B4 ghi
-Elasticsearch chạy Spark local trên master. Mỗi executor batch mặc định
+`BATCH_SPARK_JOBS=silver,gates,gold,publish` để chạy cả B1, DC6, B3 và B4 (mặc định
+của cụm 3 node). Driver ở Airflow trên master và executor ở Spark worker; node1
+không đủ RAM để chạy Spark local cạnh ES/Kibana/Kafka. Mỗi executor batch mặc định
 có heap 2 GiB, chỉnh bằng `BATCH_SPARK_EXECUTOR_MEMORY` trong giới hạn
 RAM của worker.
 

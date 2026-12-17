@@ -153,6 +153,7 @@ services:
     volumes:
       - ${SPARK_CLUSTER_CONF:-../../.spark/spark-defaults.conf}:/run/taxi-spark/spark-defaults.conf:ro
       - ${SPARK_CLUSTER_JARS:-../../.spark/jars}:/opt/taxi-spark-jars:ro
+      - ../../src:/opt/project/src:ro
       - spark-scratch:/var/lib/taxi-spark
     healthcheck:
       test: ["CMD-SHELL", "grep -qs '[o]rg.apache.spark.deploy.worker.Worker' /proc/[0-9]*/cmdline"]
@@ -209,7 +210,7 @@ services:
       SPARK_DRIVER_HOST: ${NODE_ADDRESS:-127.0.0.1}
       AIRFLOW_CONN_SPARK_DEFAULT: 'spark://local%5B2%5D?deploy-mode=client'
       AIRFLOW_CONN_SPARK_BATCH: '{"conn_type":"spark","host":"${SPARK_MASTER_URL:-spark://127.0.0.1:37077}"}'
-      BATCH_SPARK_JOBS: ${BATCH_SPARK_JOBS:-silver,gates,gold}
+      BATCH_SPARK_JOBS: ${BATCH_SPARK_JOBS:-silver,gates,gold,publish}
       BATCH_SPARK_EXECUTOR_MEMORY: ${BATCH_SPARK_EXECUTOR_MEMORY:-2g}
       BATCH_SPARK_MASTER: ${SPARK_MASTER_URL:-spark://127.0.0.1:37077}
       BATCH_SPARK_DRIVER_HOST: ${NODE_ADDRESS:-127.0.0.1}
