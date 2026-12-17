@@ -149,7 +149,10 @@ services:
     cpus: ${SPARK_WORKER_CORES:-2}
     mem_limit: ${SPARK_WORKER_CONTAINER_MEMORY:-6g}
     # shuffle ghi xuống đĩa: tmpfs tính vào mem_limit làm executor bị OOM
+    # khai báo `volumes` ở đây thay hẳn list của anchor *spark nên phải lặp lại conf/jars
     volumes:
+      - ${SPARK_CLUSTER_CONF:-../../.spark/spark-defaults.conf}:/run/taxi-spark/spark-defaults.conf:ro
+      - ${SPARK_CLUSTER_JARS:-../../.spark/jars}:/opt/taxi-spark-jars:ro
       - spark-scratch:/var/lib/taxi-spark
     healthcheck:
       test: ["CMD-SHELL", "grep -qs '[o]rg.apache.spark.deploy.worker.Worker' /proc/[0-9]*/cmdline"]
