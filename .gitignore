@@ -34,3 +34,4 @@ dataset/
 
 # file render cho cụm + known_hosts đã pin (scripts/cluster.sh)
 deploy/
+.spark/
