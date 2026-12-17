@@ -16,7 +16,10 @@ Tên container theo project compose `nyc-taxi-cluster`: `nyc-taxi-cluster-<servi
 - [ ] Spark UI `http://10.13.31.11:38080`: 2 worker `ALIVE`.
 - [ ] Airflow: lần chạy cuối của `lambda_recompute`, `ml_forecast` thành công; có `batch_cutoff`
       (`curl 10.13.31.11:8001/lambda/state`).
-- [ ] Simulator chạy, `SIM_SPEEDUP=40` (1 giờ dữ liệu = 1,5 phút thật). Ghi lại giờ ảo bắt đầu: `<<giờ ảo>>`.
+- [ ] Simulator chạy, `SIM_SPEEDUP=40` (1 giờ dữ liệu = 1,5 phút thật). Kho giả lập có dữ liệu tới 2023-09-22 (`SIM_END`), đồng hồ chạy thêm 72 giờ ảo để công bố nốt.
+      Tắt simulator bằng `scripts/cluster.sh down node3 simulator` thì đồng hồ dừng và chạy tiếp khi bật lại;
+      ở 40× còn khoảng 8 giờ thật từ 2023-09-11. Hết dữ liệu thì nối thêm:
+      `python -m simulator.build --extend` (đặt `SIM_END` mới trong `.env`, không xoá dữ liệu cũ).
 - [ ] Tunnel console: `ssh -N -L 8010:127.0.0.1:8010 vinlap` → `http://127.0.0.1:8010`.
 - [ ] Tunnel Kibana (`5601`) và Airflow; mở sẵn tab: console, Kibana K2, K3, K4, K5, Swagger API
       `http://10.13.31.11:8001/docs`.
@@ -158,6 +161,6 @@ ES: ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn tr�
 | Node không quay lại sau khi bật | `scripts/cluster.sh status <node>`; xem `docker logs` trên VM; bỏ qua bước đó, nói kết quả đã kiểm thử trước |
 | ES đỏ (`red`) | Không tắt thêm node; bật lại node vừa tắt rồi đợi `green` |
 | Máy OOM | Tắt `forecast`/`alerts` trên máy đó (`scripts/cluster.sh down <node> forecast alerts`), demo tiếp phần còn lại |
-| Mất mạng tới cụm | Chiếu video quay buổi tổng duyệt: `<<đường dẫn video>>` |
+| Mất mạng tới cụm | Chiếu video quay buổi tổng duyệt (quay ở buổi tổng duyệt, ghi đường dẫn vào đây) |
 
 Tổng duyệt trước ngày demo ít nhất 1 lần, ghi lại số đo vào `docs/REPORT.md` mục 10.
