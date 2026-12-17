@@ -1,8 +1,8 @@
 """O4: bàn giao batch/speed tại `batch_cutoff`.
 
 Alias hợp nhất `zone-demand` = index batch (lọc `window_start < cutoff`) + index real-time (lọc
-`window_start >= cutoff`), đổi trong MỘT lệnh `_aliases` nên không lúc nào đếm trùng/hụt. Sau đó ghi
-`lambda-state` và dọn real-time cũ hơn `cutoff - retention`.
+`window_start >= cutoff` và `grain = 1h`), đổi trong MỘT lệnh `_aliases` nên không lúc nào đếm
+trùng/hụt. Sau đó ghi `lambda-state` và dọn real-time cũ hơn `cutoff - retention`.
 
 Chạy: `python -m serving.handoff` (cutoff/run_id lấy từ `batch-runs` mới nhất).
 """
@@ -53,7 +53,15 @@ def alias_actions(unified: str, batch_index: str, realtime_index: str, cutoff: s
             "add": {
                 "index": realtime_index,
                 "alias": unified,
-                "filter": {"range": {"window_start": {"gte": cutoff}}},
+                # real-time có 3 độ mịn (5m, 1h, 1h_slide15m); alias chỉ lấy 1h như batch
+                "filter": {
+                    "bool": {
+                        "filter": [
+                            {"range": {"window_start": {"gte": cutoff}}},
+                            {"term": {"grain": "1h"}},
+                        ]
+                    }
+                },
             }
         },
     ]

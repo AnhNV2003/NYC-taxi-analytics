@@ -91,7 +91,9 @@ def publish(spark, run_id, cutoff):
                 settings={"number_of_shards": 1, "number_of_replicas": b4.DEFAULT_ES_REPLICAS},
             )
             b4.to_es_frame(spec, frame).coalesce(4).foreachPartition(
-                b4.bulk_partition(b4.DEFAULT_ES_URL, spec, index, b4.doc_meta(spec, run_id, cutoff))
+                b4.bulk_partition(
+                    b4.DEFAULT_ES_HOSTS, spec, index, b4.doc_meta(spec, run_id, cutoff)
+                )
             )
             es.indices.refresh(index=index)
         if es.count(index=index)["count"] != expected:

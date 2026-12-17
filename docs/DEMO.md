@@ -47,7 +47,7 @@ Làm lần lượt, bật lại trước khi tắt cái tiếp theo. Ghi giờ t
 | # | Tắt | Lệnh tắt (máy) | Khán giả thấy | Bật lại | Vì sao không mất dữ liệu |
 |---|---|---|---|---|---|
 | 1 | 1 broker Kafka | Console tab **Máy** → node2 → Kafka **Tắt** (hoặc `scripts/cluster.sh down node2 kafka`) | Console thẻ Kafka: 2/3 broker, partition thiếu ISR; K2 vẫn cập nhật | node2 → Kafka **Bật** (`scripts/cluster.sh up node2 kafka`) | quorum KRaft tĩnh 3 voter còn 2 (đa số), RF 3, `min.insync.replicas=2`: producer vẫn ghi được, broker bật lại tự bắt kịp ISR |
-| 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana và API vẫn trả lời (ES_URL trỏ node1, nên không tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (thời gian: `<<đo trên cụm>>`) |
+| 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana, API, stream, Airflow vẫn trả lời (client ES dùng cả 3 node qua `ES_HOSTS`; console/healthcheck gọi HTTP thô vào node1 nên vẫn tránh tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (thời gian: `<<đo trên cụm>>`) |
 | 3 | 1 Spark worker | node3 → Spark worker **Tắt** (nên làm khi DAG `lambda_recompute` đang chạy, trigger trên Airflow) | Spark UI: worker `DEAD`, task chạy lại trên worker node2; DAG vẫn xong | node3 → Spark worker **Bật** | Spark tự chạy lại task mất; đã thử trên 2 máy: job vẫn đủ 72 partition, cùng checksum (`docs/DATA_INSIGHTS.md`) |
 | 4 | Crawler | node3 → Crawler **Tắt** | Console: độ trễ crawler tăng; K4 đứng; K2 chững lại | node3 → Crawler **Bật** | Crawler lưu vị trí đọc (cursor, file, `Last-Event-ID`) ngoài máy; nguồn giữ dữ liệu: G1 72 giờ ảo, G2 7 ngày ảo, **G3 chỉ 1 giờ ảo** = 1 phút thật ở 60× |
 
@@ -57,6 +57,83 @@ liệu Myle/Helix thật, đúng như đặc tả nguồn. Muốn chỉ tắt 1 
 
 Nút **Tắt/Bật** chạy `deploy.sh down|up <vai-trò>` trên máy qua SSH; log ở tab **Thao tác**. Tắt bằng
 `down` xoá container nhưng giữ volume, nên Kafka/ES bật lại giữ dữ liệu. Ghi giờ trong log thao tác để đối soát.
+
+### 2a. Speed layer chịu lỗi: tắt `stream` ~1 giờ ảo rồi bật lại
+
+Chạy trên host (thư mục repo). Ở `SIM_SPEEDUP=60`, 1 giờ ảo = 1 phút thật.
+
+```bash
+ES=http://10.13.31.11:9200
+# 0) mốc trước khi tắt: số chuyến, batch_id cuối của s2_speed, giờ ảo
+curl -s "$ES/realtime-trips/_count"
+curl -s "$ES/stream-metrics/_search?size=1&sort=batch_id:desc&q=query:s2_speed&filter_path=hits.hits._source"
+curl -s http://10.13.31.12:8000/clock
+
+# 1) tắt (hoặc Console → node2 → Stream **Tắt**); crawler vẫn ghi vào Kafka
+scripts/cluster.sh down node2 stream
+sleep 70        # ~1 giờ ảo
+# 2) bật lại; Spark đọc checkpoint s3a://<bucket>/checkpoints/s2_speed_wm và đi tiếp từ offset đã commit
+scripts/cluster.sh up node2 stream
+scripts/cluster.sh status node2 stream
+```
+
+Khán giả thấy: console thẻ Pipeline độ trễ stream tăng trong lúc tắt rồi giảm về mức cũ; `batch_id`
+trong `stream-metrics` **tiếp nối** số cũ (không về 0), batch đầu sau khi bật lớn hơn bình thường
+(đọc bù phần Kafka tồn trong lúc tắt).
+
+```bash
+curl -s "$ES/stream-metrics/_search?size=3&sort=batch_id:desc&q=query:s2_speed&filter_path=hits.hits._source"
+```
+
+**Chứng minh không đếm trùng.** Chọn giờ ảo `T0..T1` bao trọn lúc tắt (ví dụ giờ đã đóng ngay trước
+và sau). Hai số dưới phải bằng nhau, trước và sau khi tắt/bật:
+
+```bash
+T0=2026-09-01T10:00:00-04:00; T1=2026-09-01T12:00:00-04:00
+# (a) số chuyến active có pickup trong khoảng (mỗi trip_uid đúng 1 doc)
+curl -s -H 'Content-Type: application/json' "$ES/realtime-trips/_count" -d '{"query":{"bool":{"filter":[
+  {"term":{"record_status":"active"}},
+  {"range":{"pickup_datetime":{"gte":"'$T0'","lt":"'$T1'"}}}]}}}'
+# (b) tổng pickups các cửa sổ 1h trong cùng khoảng
+curl -s -H 'Content-Type: application/json' "$ES/realtime-zone-demand/_search?size=0&filter_path=aggregations" -d '{
+  "query":{"bool":{"filter":[{"term":{"grain":"1h"}},
+    {"range":{"window_start":{"gte":"'$T0'","lt":"'$T1'"}}}]}},
+  "aggs":{"pickups":{"sum":{"field":"pickups"}},"docs":{"value_count":{"field":"zone_id"}}}}'
+# (c) không có cửa sổ trùng: mỗi (grain, zone, window_start) chỉ 1 doc
+curl -s -H 'Content-Type: application/json' "$ES/realtime-zone-demand/_search?size=0&filter_path=aggregations" -d '{
+  "query":{"range":{"window_start":{"gte":"'$T0'","lt":"'$T1'"}}},
+  "aggs":{"dup":{"terms":{"script":"doc[\"grain\"].value+\"-\"+doc[\"zone_id\"].value+\"-\"+doc[\"window_start\"].value","min_doc_count":2,"size":5}}}}'
+```
+
+Kỳ vọng: (a) = (b).pickups, (c) rỗng. Vì sao:
+
+- Checkpoint ở S3 lưu offset Kafka và trạng thái watermark/dedup. Micro-batch đang ghi dở lúc tắt sẽ
+  được **chạy lại** (at-least-once ở sink), nên sink phải idempotent.
+- `realtime-trips`: `_id = trip_uid`, `version = record_version`, `version_type = external_gte`. Ghi
+  lại cùng bản → cùng version, `gte` cho phép ghi đè chính nó (không tạo doc mới); bản cũ hơn đến sau
+  → 409, bị bỏ qua (`ignore_status=(409,)`). Kết quả: mỗi chuyến đúng 1 doc, luôn bản mới nhất.
+- `realtime-zone-demand`: không cộng dồn; mỗi micro-batch **tính lại** cửa sổ bị ảnh hưởng từ
+  `realtime-trips` và ghi đè theo `_id = grain-zone-window_start`. Chạy lại bao nhiêu lần cũng ra
+  cùng số. Alias `zone-demand` chỉ lấy `grain = 1h` nên tổng trên alias không cộng 5m/1h_slide15m.
+
+### 2b. Phân bố shard ES và leader/ISR Kafka
+
+```bash
+# primary (p) / replica (r) của mỗi index nằm trên node khác nhau
+curl -s "$ES/_cat/shards/realtime-*,batch-*,lambda-state?v&h=index,shard,prirep,state,node&s=index"
+```
+
+Kafka trước và sau khi tắt broker node2 (`scripts/cluster.sh down node2 kafka`):
+
+```bash
+ssh -i ~/.ssh/taxi_cluster ubuntu@10.13.31.11 \
+  'docker exec nyc-taxi-cluster-kafka-1 /opt/kafka/bin/kafka-topics.sh \
+     --bootstrap-server 10.13.31.11:9092 --describe --topic raw.curb.api'
+```
+
+Trước: `Leader` rải trên 1/2/3, `Isr: x,y,z` đủ 3. Sau khi tắt node2: partition từng có leader 2
+chuyển leader sang 1 hoặc 3, `Isr` còn 2 phần tử (vẫn ≥ `min.insync.replicas=2`, producer ghi
+được). Bật lại: `Isr` về 3 (leader không tự trả về 2 cho tới khi preferred leader election chạy).
 
 ## 3. Chứng minh không mất dữ liệu
 

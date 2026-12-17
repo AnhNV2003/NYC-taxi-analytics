@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from elasticsearch import Elasticsearch, helpers
 
-from project_config import DEFAULT_ES_URL, DEFAULT_ZONE_LOOKUP_PATH
+from project_config import DEFAULT_ES_HOSTS, DEFAULT_ZONE_LOOKUP_PATH
 
 NY = ZoneInfo("America/New_York")
 
@@ -127,7 +127,7 @@ TEMPLATES: dict[str, dict] = {
 
 @lru_cache(maxsize=1)
 def client() -> Elasticsearch:
-    return Elasticsearch(DEFAULT_ES_URL, request_timeout=60)
+    return Elasticsearch(DEFAULT_ES_HOSTS, request_timeout=60, retry_on_timeout=True)
 
 
 def ensure_templates(es: Elasticsearch | None = None, replicas: int = 0) -> None:
