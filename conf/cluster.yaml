@@ -22,7 +22,7 @@ nodes:
       kafka: 512m
     env:
       AIRFLOW_SPARK_DRIVER_MEMORY: 1g
-      BATCH_SPARK_EXECUTOR_MEMORY: 2g
+      BATCH_SPARK_EXECUTOR_MEMORY: 1536m
 
   - hostname: node2
     address: 10.13.31.12
@@ -31,7 +31,7 @@ nodes:
     heap:
       elasticsearch: 1g
       kafka: 512m
-      spark_worker: 3g
+      spark_worker: 2g  # node2 còn chạy stream/simulator/alerts
     env:
       STREAM_SPARK_MASTER: local[2]
       STREAM_DRIVER_MEMORY: 1g
