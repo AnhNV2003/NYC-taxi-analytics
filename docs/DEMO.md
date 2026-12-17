@@ -1,8 +1,8 @@
 # Kịch bản demo (D3) trên cụm 3 máy
 
 Thời lượng 12–15 phút. Vai trò máy theo `conf/cluster.yaml` / `docs/CLUSTER_PLAN.md`: node1 (Kafka, ES,
-Kibana, Airflow + Spark master, serving), node2 (Kafka, ES, Spark worker, simulator, stream, alerts), node3
-(Kafka, ES, Spark worker, crawler, forecast); host `host` giữ Silo và web console. Lệnh `scripts/cluster.sh`
+Kibana, Airflow + Spark master, serving), node2 (Kafka, ES, Spark worker, stream), node3
+(Kafka, ES, Spark worker, simulator, crawler, alerts, forecast); host `host` giữ Silo và web console. Lệnh `scripts/cluster.sh`
 chạy trên `host` trong thư mục repo.
 
 Tên container theo project compose `nyc-taxi-cluster`: `nyc-taxi-cluster-<service>-1`
@@ -154,7 +154,7 @@ Kết quả trên cụm: `<<C5 trên cụm: thiếu/thừa theo nguồn>>`, `<<t
 | Sự cố | Xử lý |
 |---|---|
 | Kibana chậm/không mở | Dùng ảnh `docs/figures/dashboards/k*.png` + `curl` Query API (`/demand`, `/kpi`, `/forecast`, `/dispatch/top`) |
-| K2 không tăng | Kiểm console thẻ Pipeline: đồng hồ simulator; `scripts/cluster.sh status node2 simulator stream` |
+| K2 không tăng | Kiểm console thẻ Pipeline: đồng hồ simulator; `scripts/cluster.sh status node3 simulator` và `status node2 stream` |
 | Node không quay lại sau khi bật | `scripts/cluster.sh status <node>`; xem `docker logs` trên VM; bỏ qua bước đó, nói kết quả đã kiểm thử trước |
 | ES đỏ (`red`) | Không tắt thêm node; bật lại node vừa tắt rồi đợi `green` |
 | Máy OOM | Tắt `forecast`/`alerts` trên máy đó (`scripts/cluster.sh down <node> forecast alerts`), demo tiếp phần còn lại |

@@ -9,8 +9,8 @@ render lại, `push` lại.
 | VM | IP (bridge `localbr`) | RAM | Vai trò | Heap |
 |---|---|---|---|---|
 | node1 | 10.13.31.11 | 9 GB | `kafka, elasticsearch, kibana, airflow` (+ Spark master), `serving` | ES 1g, Kafka 512m, Spark driver Airflow 1g |
-| node2 | 10.13.31.12 | 8 GB | `kafka, elasticsearch, spark, simulator, stream, alerts` | ES 1g, Kafka 512m, Spark worker 3g (container 4g), stream `local[2]` 1g |
-| node3 | 10.13.31.13 | 8 GB | `kafka, elasticsearch, spark, crawler, forecast` | ES 1536m, Kafka 512m, Spark worker 3g (container 4g) |
+| node2 | 10.13.31.12 | 8 GB | `kafka, elasticsearch, spark, stream` | ES 1g, Kafka 512m, Spark worker 2g (container 3g), stream `local[2]` 1g |
+| node3 | 10.13.31.13 | 8 GB | `kafka, elasticsearch, spark, simulator, crawler, alerts, forecast` | ES 1536m, Kafka 512m, Spark worker 3g (container 4g) |
 | host `host` | 10.13.31.1 | – | **Silo** (project `nyc-taxi-dev`, service `silo`) + web console | – |
 
 - **Silo không phải vai trò VM**: dữ liệu đã có trên host, VM gọi `MINIO_ENDPOINT=http://10.13.31.1:9000`
@@ -115,7 +115,7 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 | elasticsearch | 9200, 9300 | node1–3 |
 | kibana / serving | 5601 / 8001 | node1 |
 | Spark master | 37077, 38080 | node1 |
-| simulator | 8000 | node2 |
+| simulator | 8000 | node3 |
 | Spark worker | 37078, 38081 + cổng ngẫu nhiên driver ↔ executor | node2, node3 |
 | silo | 9000 | host 10.13.31.1 |
 
@@ -128,3 +128,6 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 | Elasticsearch | `curl 10.13.31.11:9200/_cat/health?v` | `green`, 3 node |
 | Spark | `http://10.13.31.11:38080` | 2 worker `ALIVE` |
 | RAM | `multipass info --all`, `docker stats` trên VM | `<<đo trên cụm>>` |
+
+> Ghi chú: simulator + alerts chuyển từ node2 sang node3 vì executor batch trên node2 bị OOM
+> (stream `local[2]` chiếm ~1,75 GB RSS). Executor batch 1536m.
