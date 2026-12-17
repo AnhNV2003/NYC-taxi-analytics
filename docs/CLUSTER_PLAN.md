@@ -127,7 +127,7 @@ ssh -N -L 8010:127.0.0.1:8010 vinlap             # từ laptop, mở http://127.
 | Kafka | `healthcheck.py` (`kafka-cluster`) | 3 broker, topic `raw.*` RF 3, ISR đủ |
 | Elasticsearch | `curl 10.13.31.11:9200/_cat/health?v` | `green`, 3 node |
 | Spark | `http://10.13.31.11:38080` | 2 worker `ALIVE` |
-| RAM | `multipass info --all`, `docker stats` trên VM | `<<đo trên cụm>>` |
+| RAM | `multipass info --all`, `docker stats` trên VM | node1 6,1/8,7 GB; node2 4,5/7,7 GB; node3 4,3/7,7 GB (`free -m`, đủ dịch vụ, không có job batch) |
 
 > Ghi chú: simulator + alerts chuyển từ node2 sang node3 vì executor batch trên node2 bị OOM
 > (stream `local[2]` chiếm ~1,75 GB RSS). Executor batch 1536m.

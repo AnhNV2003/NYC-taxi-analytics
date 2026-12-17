@@ -2,7 +2,7 @@
 
 Nguồn số liệu: `docs/REQUIREMENTS.md`, `docs/DATA_INSIGHTS.md`, `docs/A2_EXPERIMENTS.md` và các alias ES
 `analytics-trend`, `analytics-policy`, `analytics-earnings`, `events` trên stack dev (đọc ngày
-2026-12-15). Số đo trên cụm 3 máy để dạng `<<đo trên cụm>>`.
+2026-12-15). Số đo trên cụm 3 máy ảo (mục 10) lấy ngày 2026-12-17.
 
 ## 1. Bài toán và giá trị nghiệp vụ
 
@@ -18,7 +18,7 @@ retrain (O6).
 - **Volume**: chia theo thời gian tại `SIM_START = 2023-09-01`: lịch sử 2016-01 → 2023-08 có
   552,536,398 chuyến (80.18%) nạp vào batch layer; 2023-09 → 2026-09 có 136,557,010 chuyến (19.82%) phát
   lại thành nguồn sống.
-- **Velocity**: đồng hồ ảo `SIM_SPEEDUP=60` (1 giờ dữ liệu = 1 phút thật, ≈ 84 chuyến/giây); trung
+- **Velocity**: đồng hồ ảo `SIM_SPEEDUP=60` khi đo, 40 khi demo (ở 60×: 1 giờ dữ liệu = 1 phút thật, ≈ 84 chuyến/giây); trung
   bình 5,056 chuyến/giờ dữ liệu. Nguồn chỉ công bố bản ghi có `available_at ≤ giờ ảo`.
 - **Variety**: 4 nguồn, mỗi nguồn một giao thức và cấu trúc:
 
@@ -174,15 +174,20 @@ trên toàn bộ dữ liệu.
 
 | Chỉ số | Giá trị |
 |---|---|
-| Thời gian nạp 80% lịch sử (B1, 552M chuyến) | `<<đo trên cụm>>` |
-| Thời gian `lambda_recompute` (B1 → B4) | `<<đo trên cụm>>` |
-| Độ trễ stream P50 / P95 | `<<đo trên cụm>>` |
-| Throughput crawler (chuyến/giây) theo nguồn | `<<đo trên cụm>>` |
-| `SIM_SPEEDUP` tối đa mà crawler/stream theo kịp | `<<đo trên cụm>>` |
-| O7 `make test-lambda` trên cụm | `<<đo trên cụm>>` |
-| Thời gian ES về `green` sau khi bật lại 1 node | `<<đo trên cụm>>` |
-| C5 sau kịch bản chịu lỗi (thiếu/thừa theo nguồn) | `<<đo trên cụm>>` |
-| RAM/CPU mỗi máy lúc chạy đủ pipeline | `<<đo trên cụm>>` |
+| Thời gian nạp 80% lịch sử (B1, 552M chuyến) | Chưa đo trên cụm: silver lịch sử dùng lại bản đã nạp trước đó |
+| Thời gian `lambda_recompute` (B1 → B4) | ≈ 20 phút: B1 55 s (chỉ phần mới), DC6 42 s, B3 4 phút 48 s, B4 13 phút 21 s (index chưa có replica lúc đo). Cộng các bước chạy thành công, không tính lần B4 đầu bị lỗi và Airflow chạy lại |
+| Độ trễ stream P50 / P95 | 4,71 s / 30,78 s, tối đa 140,8 s (684.838 chuyến, 923 micro-batch, 60×); lúc không chạy chung với batch P95 khoảng 6–8 s |
+| Throughput crawler (chuyến/giây) theo nguồn | Curb ≈ 43, CMT ≈ 14, Myle/Helix ≈ 0,02 (trung bình 3,2 giờ chạy ở 60×; do tốc độ phát của nguồn quyết định, không phải mức trần) |
+| `SIM_SPEEDUP` tối đa mà crawler/stream theo kịp | Chưa tìm mức trần; theo kịp ở 60× |
+| O7 `make test-lambda` trên cụm | Chưa chạy trên cụm. Đã kiểm trên cụm: 348.324 chuyến active từ 05 đến 07/09/2023 bằng tổng cửa sổ 1 giờ của speed layer |
+| Tắt rồi bật lại 1 node ES | ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn trả 200; về `green` sau 32 s kể từ lệnh bật |
+| Tắt 1 broker Kafka khi đang ghi 600 bản ghi `acks=all` | Đọc lại đủ 600, không trùng; ISR đủ lại sau 21 s kể từ lệnh bật |
+| Dừng 1 Spark worker giữa job 72 task | Job vẫn xong đủ 72 task trên cụm |
+| C5 đối soát tuần dev (thiếu / thừa) | 0 / 0 ở cả 4 nguồn: Curb 503.530, CMT 166.887, Myle/Helix 250 chuyến, portal 17.206 ô. Bản ghi hỏng cài sẵn nằm ở DLQ (Curb 516, CMT 174). 1 chuyến Myle/Helix chưa nhận bản sửa cuối. Đo trước các thử nghiệm tắt máy ở trên |
+| RAM mỗi máy | node1 6,1/8,7 GB; node2 4,5/7,7 GB; node3 4,3/7,7 GB (`free -m`, đủ dịch vụ, không có job batch) |
+
+Ba máy ảo chạy chung một máy vật lý (16 nhân, 30 GB RAM), nên các số này chưa cho thấy mức tăng tốc khi
+thêm máy thật.
 
 ## 11. Hạn chế và hướng phát triển
 
