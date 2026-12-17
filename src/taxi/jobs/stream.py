@@ -8,7 +8,7 @@ S2 gồm hai streaming query đọc cùng các topic raw:
   Mỗi micro-batch upsert chuyến vào ES `realtime-trips` (external version = `record_version`, giữ
   phiên bản mới nhất, bản huỷ thay bản cũ) rồi tính lại chính xác các cửa sổ bị ảnh hưởng (5 phút
   tumbling, 1 giờ tumbling, 1 giờ trượt 15 phút) từ `realtime-trips` và upsert vào
-  `realtime-zone-demand` theo `grain + zone + window_start` (update mode).
+  `realtime-zone-demand` theo `grain + zone + window_start` (query ở append mode; upsert theo id).
 - `s2_side`: bản ghi lỗi -> `raw.dlq` + `dlq-records`, số liệu portal -> `portal-hourly`.
 
 Event time = `pickup_datetime`, kẹp bởi `updated_at` (mốc nguồn ghi bản ghi): một chuyến không thể

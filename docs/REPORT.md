@@ -194,6 +194,63 @@ trên toàn bộ dữ liệu.
   60× sẽ mất dữ liệu.
 - Hướng phát triển: Silo phân tán, retrain tự động theo drift, tách crawler theo nguồn, bật security ES.
 
+## 12. Đối chiếu nội dung môn học
+
+Mục này nối từng chủ đề của môn học với chỗ dự án thể hiện nó trong code. Chỗ nào làm khác bài giảng thì nêu lý do.
+
+**CAP và NoSQL (bài 4.1, 4.2, 4.3).**
+- Elasticsearch đóng vai trò document store. Cụm có 3 node và mỗi index có 1 replica (`conf/cluster.yaml`). Khi mất 1 node, cụm chuyển sang trạng thái `yellow` nhưng vẫn đọc và ghi được, nên ES nghiêng về **AP**.
+- Kafka thì ngược lại, chọn **C**. Producer dùng `acks=all` (`src/crawler/base.py`) và topic đặt `min.insync.replicas=2`. Nếu chỉ còn dưới 2 replica in-sync, broker từ chối ghi thay vì nhận dữ liệu có thể bị mất.
+- Object store chạy 1 node nên nhất quán mạnh (strong consistency), nhưng đổi lại không có tính sẵn sàng khi node đó hỏng.
+
+**HDFS ↔ Silo (S3) (bài 3.1, 3.3).** Đề cho phép dùng object store kiểu "GG bucket" thay cho HDFS.
+
+| HDFS | Silo trong dự án |
+|---|---|
+| File được chia thành block 128 MB | Object parquet. Spark đọc qua S3A, chia split theo kích thước file |
+| NameNode giữ metadata | Bucket/prefix (`bronze/`, `silver/`, `gold/`) là metadata của object store |
+| Mỗi block nhân bản 3 lần trên DataNode | **1 node** trên host `vinlap` (`docs/CLUSTER_PLAN.md`). Đây là điểm lỗi đơn và nhóm chấp nhận nó |
+| Write-once, append | Bronze chỉ ghi thêm (S4 `start_archive`, `src/taxi/jobs/stream.py` L443–463). Silver/gold được tính lại toàn bộ |
+
+**Kafka (bài 5).**
+- Mỗi topic có 3 partition, replication factor 3 và `min_isr` 2 (`conf/cluster.yaml`). Cụm chạy KRaft (`KAFKA_PROCESS_ROLES: broker,controller`) thay cho ZooKeeper.
+- Producer bật idempotent (`enable.idempotence`) và `acks=all`, nên khi gửi lại sẽ không sinh bản ghi trùng trong một partition.
+- Kafka source của Spark lưu offset trong checkpoint của query (trên Silo, `Names.checkpoint`). Nó không commit offset theo consumer group.
+- Toàn đường ingestion cho kết quả **tương đương exactly-once**. Nếu một micro-batch bị chạy lại sau sự cố, checkpoint đảm bảo không mất dữ liệu. Upsert vào ES dùng `version_type: external_gte` với version là `record_version` (L298–310), nên ghi lại cùng bản ghi là idempotent.
+
+**Spark Streaming (bài 8).**
+- `trip_stream` (L280–288) đặt watermark trên event time, rồi gọi `dropDuplicatesWithinWatermark(["trip_uid", "record_version"])`. Đây là phép khử trùng có trạng thái (stateful). Bản ghi đến muộn quá watermark được đếm vào `late_dropped`, và batch sẽ xử lý chúng.
+- Query chạy ở `outputMode("append")` với checkpoint trên S3 (L485–493).
+- **Vì sao không dùng `window()` của Spark.** Nguồn có thể sửa hoặc huỷ chuyến (`record_version`, `record_status`). Muốn số liệu đúng thì phải *rút lại* (retract) đóng góp của bản cũ khỏi cửa sổ. Phép aggregate theo cửa sổ ở append/update mode chỉ cộng dồn và không trừ được.
+- Cách làm hiện tại: `foreachBatch` upsert chuyến theo version, sau đó tìm các cửa sổ bị ảnh hưởng (`affected_windows`, L126–138). Các cửa sổ này được tính lại chính xác bằng composite aggregation trên `realtime-trips`, chỉ lấy chuyến `active` (`_composite`/`demand_docs`, L141–277). Kết quả upsert theo id `grain-zone-window_start`.
+
+**Lambda (bài 9).**
+- Batch và speed dùng chung code làm sạch: `clean_trips` (`src/taxi/cleaning.py`) được gọi trong cả `b1_silver.py` và `stream.py`.
+- Hai layer bàn giao cho nhau tại `batch_cutoff`. Serving dùng alias ES có filter, và việc đổi alias là nguyên tử: một lệnh `update_aliases` (`src/taxi/orchestration/batch.py` L99–106).
+
+**MapReduce → Spark (bài 6, 7).**
+- Bài 7 so sánh: Hadoop MR lưu trên "Disk only", chỉ có Map và Reduce, chỉ chạy batch. Spark lưu "In-memory or on disk", có nhiều transformation/action, chạy được batch, iterative và streaming.
+- Dự án dùng Spark (DAG in-memory) cho B1/B3. Hai job này chạy trên Spark standalone qua connection `spark_batch` (`airflow/dags/o2.py`).
+
+**Presto/Hive/Impala → Spark SQL + ES/Kibana (bài 4.6).** Truy vấn SQL tương tác chạy trên silver/gold bằng Spark SQL (`src/taxi/jobs/query_sql.py`, V2). Truy vấn với độ trễ thấp và dashboard dùng ES/Kibana.
+
+**Oozie → Airflow (bài 2).** Các DAG `airflow/dags/` (O2 `lambda_recompute`, `ml_retrain`…) thay cho Oozie workflow.
+
+**ML (bài 10).**
+- Spark MLlib GBT (`src/taxi/jobs/ml_train_gbt.py`) đạt WAPE 18.27%, baseline là 18.59%.
+- LightGBM (`src/taxi/ml/lgbm.py`) đạt 13.96% / 14.32% / 14.49% cho h+1/h+2/h+3 trên holdout 06–08/2023 (mục 6, `docs/A2_EXPERIMENTS.md`). Vì vậy LightGBM là model phục vụ, còn MLlib GBT giữ vai trò baseline và thử nghiệm.
+- Gian lận chưa dùng ML (A3 tuỳ chọn). Hiện tại S3 sàng lọc theo luật (`RULES` trong `src/taxi/jobs/s3_alerts.py`, gồm cả `fare_residual_outlier`) và hiển thị trên Kibana K7.
+
+**Phân tích (bài 10).**
+- A1/A7/A9 đọc silver (dữ liệu Spark B1 đã làm sạch) bằng `pyarrow.dataset.to_batches(filter=...)`.
+- Cách đọc này đẩy filter xuống tầng partition/row group và xử lý theo từng batch, nên bộ nhớ có giới hạn. Mỗi job chỉ quét một khoảng ngày rồi gom thành bảng nhỏ, nên không cần dựng Spark job riêng.
+- Bước nặng là làm sạch và join trên toàn bộ lịch sử, và bước đó vẫn chạy trên Spark.
+
+**Hạn chế so với mô hình phân tán của môn học.**
+- Cả 3 node là VM Multipass trên cùng 1 laptop. Vì vậy chịu lỗi chỉ ở mức tiến trình hoặc VM, không ở mức phần cứng.
+- node1 gánh nhiều dịch vụ singleton (Kibana, Airflow, serving), và Silo là 1 node trên host.
+- Stream chạy Spark `local[2]` trên node2 (`STREAM_SPARK_MASTER`) chứ không chạy trên cụm standalone.
+
 ## Phụ lục: dàn ý slide (14 slide)
 
 1. Tiêu đề, nhóm, phân công.

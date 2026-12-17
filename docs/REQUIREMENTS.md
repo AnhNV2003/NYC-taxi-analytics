@@ -14,7 +14,7 @@ việc **chạy song song** được để chia người.
 
 | Mã | Yêu cầu đề bài | Cách đáp ứng trong project |
 |---|---|---|
-| P1 | Kiến trúc Lambda: data collection → batch layer + speed layer → serving layer → query → analytics, có *decision making feedback loop* | Nguồn giả lập → crawler → Kafka → (Spark batch trên Silo) + (Spark Structured Streaming) → Elasticsearch → Spark SQL / Kibana → Spark MLlib; vòng phản hồi bằng dự báo nhu cầu đưa lên dashboard điều phối |
+| P1 | Kiến trúc Lambda: data collection → batch layer + speed layer → serving layer → query → analytics, có *decision making feedback loop* | Nguồn giả lập → crawler → Kafka → (Spark batch trên Silo) + (Spark Structured Streaming) → Elasticsearch → Spark SQL / Kibana → ML dự báo (LightGBM phục vụ, `src/taxi/ml/lgbm.py`; Spark MLlib GBT làm baseline) + sàng lọc gian lận theo luật (S3); vòng phản hồi bằng dự báo nhu cầu đưa lên dashboard điều phối |
 | P2 | Dữ liệu thoả mãn tối thiểu 3V | **Volume**: 689 triệu chuyến, 9.7 GB parquet (80% lưu trữ lịch sử). **Velocity**: 20% mới nhất phát ra liên tục từ các nguồn giả lập theo đồng hồ ảo, crawler kéo về không ngừng. **Variety**: 4 nguồn, mỗi nguồn một giao thức và một cấu trúc (REST JSON lồng nhau, file CSV, push stream XML/JSON lines, trang HTML), có trường rác, đổi schema giữa chừng, cộng parquet lịch sử, zone CSV + shapefile, thời tiết/ngày lễ |
 | P3 | Dashboard trực quan giúp hiểu tổng quan dữ liệu | Kibana, dashboard-as-code: nhóm **business** (thị trường & chính sách, real-time, điều phối & dự báo, tài xế & tip, gian lận) và nhóm **hệ thống** (dữ liệu & 3V, crawler, Lambda pipeline) (mục 4.8) |
 | P4 | Phân tích: tối thiểu thống kê, khuyến khích ML/AI, giải quyết bài toán thực tế | EDA chi tiết (mục 4.0.1); thống kê xu hướng, ngày bất thường, tác động chính sách, thu nhập tài xế; ML bắt buộc: dự báo nhu cầu (A2) phục vụ khuyến nghị điều xe (A4) và decision feedback loop; ML tuỳ chọn: gian lận, phân cụm zone, hành vi tip (mục 4.6) |
@@ -121,7 +121,7 @@ flowchart LR
     end
     subgraph ANA[Query & analytics]
         SQL[Spark SQL / notebooks]
-        ML[Spark MLlib<br/>forecast + fraud]
+        ML[ML forecast: LightGBM<br/>MLlib GBT baseline<br/>fraud: luật S3]
         KIB[Kibana dashboards]
     end
     EXT[(Thời tiết / ngày lễ<br/>Zone CSV + shapefile)]
@@ -183,7 +183,7 @@ giai đoạn cuối mới dựng cụm nhiều máy. Code không được biết
 | Thành phần | Dev (1 máy, mỗi người tự chạy) | Triển khai cuối (nhiều máy) |
 |---|---|---|
 | Spark | `SPARK_MASTER=local[*]` (pyspark trong venv), không cần cluster | Spark standalone: 1 master + worker trên mỗi máy |
-| Silo | 1 container | Silo distributed (≥ 2 node, erasure coding) |
+| Silo | 1 container | 1 node trên host `vinlap` (không phải VM, xem `docs/CLUSTER_PLAN.md`); điểm lỗi đơn |
 | Kafka | 1 broker KRaft, replication factor 1 | 3 broker, replication factor 3 (`min.insync.replicas=2`) |
 | Elasticsearch | single-node, heap 1 GB | cluster ≥ 2 node, 1 replica cho mỗi index |
 | Kibana | 1 container | 1 container trỏ tới cluster ES |
@@ -578,8 +578,7 @@ tích (`gold/a*_*`) cho dashboard.
 hoá thời gian về giờ New York, map tên trường theo từng version API, bỏ event không phải chuyến đi, đưa bản
 ghi hỏng hoặc lệch schema (version lạ, thiếu trường bắt buộc) vào dead-letter (`raw.dlq`) kèm lý do. Kiểm thử bằng fixtures của G1–G4, chưa cần simulator chạy.
 
-**S2**: `readStream` các topic `raw.*` → S1 → R1 → khử trùng theo `trip_uid` (có watermark) → aggregate
-cửa sổ 5 phút (mỗi document có `event_time` và `processed_at`) (tumbling) và 1 giờ (sliding 15 phút) theo zone → ghi ES `realtime-zone-demand` (upsert theo
+**S2**: `readStream` các topic `raw.*` → S1 → R1 → khử trùng theo `(trip_uid, record_version)` (watermark + `dropDuplicatesWithinWatermark`), query ở **append mode** → trong `foreachBatch` upsert chuyến rồi tính lại từ ES các cửa sổ bị ảnh hưởng: cửa sổ 5 phút (mỗi document có `event_time` và `processed_at`) (tumbling) và 1 giờ (sliding 15 phút) theo zone → ghi ES `realtime-zone-demand` (upsert theo
 `zone + window`), checkpoint trên Silo. Tiêu chí: độ trễ từ lúc nguồn công bố tới ES < 30 giây thật ở
 `SIM_SPEEDUP` mặc định; kết quả một cửa sổ khớp với batch khi B1 xử lý lại cùng dữ liệu.
 
@@ -682,7 +681,7 @@ cách đánh giá, và có số liệu nền từ EDA v1 (`docs/DATA_INSIGHTS.md
 | ID | Bài toán | Người dùng → quyết định | Phương pháp | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|---|---|
 | A1 | Thống kê mô tả & xu hướng thị trường 2016 → nay | Quản lý → thị trường tăng/giảm, mùa vụ | Thống kê mô tả, phân rã xu hướng/mùa vụ, độ tập trung không gian | B3, E4, E5 | M | |
-| A2 | **Dự báo nhu cầu zone × giờ** | Điều phối viên → chuẩn bị xe cho 1–3 giờ tới | Spark MLlib GBTRegressor trên `ml/demand_zone_hour` | DC7, B5 | L | ✅* |
+| A2 | **Dự báo nhu cầu zone × giờ** | Điều phối viên → chuẩn bị xe cho 1–3 giờ tới | LightGBM phục vụ (`src/taxi/ml/lgbm.py`) trên `ml/demand_zone_hour`; Spark MLlib GBT chỉ là thử nghiệm/baseline (`src/taxi/jobs/ml_train_gbt.py`) | DC7, B5 | L | ✅* |
 | A3 | **Phát hiện giá bất thường / gian lận** (tuỳ chọn) | Kiểm soát → chuyến/xe cần kiểm tra | Giá kỳ vọng + phần dư, luật nghiệp vụ, KMeans | DC7, E3 | M | |
 | A4 | **Khuyến nghị điều xe** (feedback loop) | Điều phối viên → điều xe trống đến zone nào | Chênh lệch cầu dự báo − cung sắp có, xếp hạng Top 10, đo độ chính xác | O8, S2, O5 | M | ✅* |
 | A5 | Phát hiện ngày/giờ bất thường & sự kiện | Điều phối, quản lý → hiểu nguyên nhân biến động | z-score theo cùng khung giờ, đối chiếu thời tiết/ngày lễ | B3, B5 | S | |
@@ -835,16 +834,16 @@ Mỗi biểu đồ phải ghi rõ: loại chart, index, trường dữ liệu, v
 ### 4.10 Triển khai nhiều máy (giai đoạn cuối)
 
 Chỉ bắt đầu sau **feature freeze**: mọi feature chạy đúng trên 1 máy. Phần chuẩn bị (M1, M2, M9) làm sớm.
-Lưu trữ dùng **Silo distributed**; không làm phương án HDFS.
+Lưu trữ dùng **Silo 1 node trên host `vinlap`** (xem `docs/CLUSTER_PLAN.md`); không làm phương án HDFS.
 
 | ID | Feature | Phụ thuộc | Cỡ | CP |
 |---|---|---|---|---|
 | M1 | Kiểm kê máy + mạng: danh sách máy, IP Tailscale, phân vai trò, mở port, đồng bộ giờ | — (làm sớm) | S | |
-| M2 | Compose + `.env` cho từng vai trò máy: Kafka 3 broker, ES cluster, Silo distributed, Spark workers, Airflow, simulator, crawlers | R2 (làm sớm) | M | |
-| M9 | Cài đặt một lệnh + kiểm tra sau cài: `scripts/deploy.sh <vai-trò>` cho từng máy; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, Silo đủ node, Spark workers, Airflow, đồng hồ simulator, crawler `/health`, `lambda-state` | M2 | M | |
+| M2 | Compose + `.env` cho từng vai trò máy: Kafka 3 broker, ES cluster, Silo (1 node trên host), Spark workers, Airflow, simulator, crawlers | R2 (làm sớm) | M | |
+| M9 | Cài đặt một lệnh + kiểm tra sau cài: `scripts/deploy.sh <vai-trò>` cho từng máy; `scripts/healthcheck.py` kiểm Kafka ISR, ES `green`, Silo phản hồi, Spark workers, Airflow, đồng hồ simulator, crawler `/health`, `lambda-state` | M2 | M | |
 | M3 | Dựng cụm thật (bằng M9) | F, M1, M2, M9 | M | ✅ |
 | M4 | Batch đủ dữ liệu: nạp 80% lịch sử (552M chuyến), B1 → B4, DC7, train A2 | M3 | M | ✅ |
-| M5 | Stream trên cụm: simulator đủ 20% + crawler + S2/S3 trên Spark cluster | M3 | S | ✅ |
+| M5 | Stream trên cụm: simulator đủ 20% + crawler + S2/S3; stream chạy Spark `local[2]` trên node2 (`conf/cluster.yaml`), batch B1/B3 chạy trên Spark standalone cluster | M3 | S | ✅ |
 | M6 | Tuning + đo đạc: thời gian batch recompute, độ trễ stream, throughput crawler, `SIM_SPEEDUP` tối đa; chạy lại O7 trên cụm | M4, M5 | M | ✅ |
 | M7 | Kịch bản chịu lỗi cho demo: tắt 1 broker / 1 worker / 1 node ES / 1 crawler mà không mất dữ liệu | M5 | S | |
 

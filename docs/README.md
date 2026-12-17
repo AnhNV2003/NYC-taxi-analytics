@@ -110,7 +110,7 @@ make stream   # S2: Kafka raw.* -> adapter S1 -> làm sạch -> ES; S4: raw -> b
   `dedupe_state_rows`).
 - `realtime-trips`: mỗi chuyến một document (id = `trip_uid`, external version = `record_version`),
   nên bản lặp bị bỏ, bản sửa/huỷ thay bản cũ.
-- `realtime-zone-demand` (update mode, id `grain-zone-window_start`): `grain` = `5m` (tumbling),
+- `realtime-zone-demand` (upsert theo id; query S2 ở append mode, id `grain-zone-window_start`): `grain` = `5m` (tumbling),
   `1h` (tumbling, khớp `batch-zone_hourly_demand`) và `1h_slide15m` (1 giờ trượt 15 phút). Mỗi
   micro-batch tính lại chính xác các cửa sổ bị ảnh hưởng từ `realtime-trips` (ô 5 phút cộng dồn), nên
   bản sửa và bản huỷ trong watermark làm giảm/đổi số đúng (aggregate stateful của Spark chỉ cộng thêm,
