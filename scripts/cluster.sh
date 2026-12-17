@@ -110,7 +110,13 @@ mapfile -t LINES < <(pick "$TARGET")
 case "$ACTION" in
   push) for line in "${LINES[@]}"; do do_push "$line"; done ;;
   up)
-    if [[ "$TARGET" == all && $# -eq 0 ]]; then up_all; else
+    if [[ "$TARGET" == all && $# -eq 0 ]]; then up_all
+    elif [[ "$TARGET" == all ]]; then
+      # chỉ định vai trò trên cả cụm: chạy song song để kafka/ES đủ quorum
+      pids=()
+      for line in "${LINES[@]}"; do remote_deploy "$line" up "$@" & pids+=($!); done
+      for p in "${pids[@]}"; do wait "$p" || die "bật $* lỗi"; done
+    else
       for line in "${LINES[@]}"; do remote_deploy "$line" up "$@"; done
     fi
     ;;
