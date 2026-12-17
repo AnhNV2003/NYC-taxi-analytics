@@ -148,8 +148,9 @@ services:
     restart: unless-stopped
     cpus: ${SPARK_WORKER_CORES:-2}
     mem_limit: ${SPARK_WORKER_CONTAINER_MEMORY:-6g}
-    tmpfs:
-      - /var/lib/taxi-spark:size=${SPARK_WORKER_SCRATCH:-2g},mode=0700
+    # shuffle ghi xuống đĩa: tmpfs tính vào mem_limit làm executor bị OOM
+    volumes:
+      - spark-scratch:/var/lib/taxi-spark
     healthcheck:
       test: ["CMD-SHELL", "grep -qs '[o]rg.apache.spark.deploy.worker.Worker' /proc/[0-9]*/cmdline"]
       interval: 10s
@@ -304,3 +305,4 @@ volumes:
   es-data:
   airflow-home:
   spark-ivy:
+  spark-scratch:
