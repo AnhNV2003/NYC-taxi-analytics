@@ -222,7 +222,10 @@ def render_env(cfg: dict, node: dict) -> str:
         env["SPARK_WORKER_CONTAINER_MEMORY"] = f"{mib + 1024}m"
     env.update({str(k): str(v) for k, v in (node.get("env") or {}).items()})
     lines = [f"# Sinh tự động từ conf/cluster.yaml cho {node['hostname']}, không sửa tay"]
-    lines += [f"{key}={value}" for key, value in env.items()]
+    # giá trị có ngoặc kép (JSON) phải bọc nháy đơn, compose mới giữ nguyên
+    lines += [
+        f"{key}='{value}'" if '"' in value else f"{key}={value}" for key, value in env.items()
+    ]
     return "\n".join(lines) + "\n"
 
 
