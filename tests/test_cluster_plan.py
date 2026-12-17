@@ -1,149 +1,98 @@
+import copy
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
-from serving.cluster_plan import (
-    check_add,
-    check_remove,
-    deploy_order,
-    kafka_settings,
-    remove_order,
-    render_env,
-)
+from serving.cluster_plan import PlanError, deploy_order, load, main, render_all, validate
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 
 from healthcheck import cluster_checks, read_env_file, under_replicated  # noqa: E402
 
-
-def node(hostname, address, *roles, **extra):
-    return {"id": hostname, "hostname": hostname, "address": address, "roles": list(roles), **extra}
-
-
-MASTER = node(
-    "vinlap",
-    "100.64.0.1",
-    "silo",
-    "kafka",
-    "elasticsearch",
-    "kibana",
-    "airflow",
-    "simulator",
-    "serving",
-    kafka_node_id=1,
-    deployed=True,
-)
-B = node("b", "100.64.0.2", "kafka", "elasticsearch", "spark", kafka_node_id=2)
-C = node("c", "100.64.0.3", "kafka", "spark", "crawler", "stream", kafka_node_id=5)
-CLUSTER = [MASTER, B, C]
+CFG = yaml.safe_load((ROOT / "conf/cluster.yaml").read_text(encoding="utf-8"))
 
 
 def parse(text):
     return dict(line.split("=", 1) for line in text.splitlines() if not line.startswith("#"))
 
 
-def test_render_env_addresses_and_ids():
-    env = parse(render_env(CLUSTER, C))
-    assert env["NODE_ADDRESS"] == env["BIND_HOST"] == "100.64.0.3"
-    assert env["NODE_ROLES"] == "kafka,spark,crawler,stream"
-    # node id lấy từ registry, không phụ thuộc thứ tự hostname
-    assert env["KAFKA_NODE_ID"] == "5"
-    assert env["KAFKA_CONTROLLER_BOOTSTRAP"] == ("100.64.0.2:9093,100.64.0.3:9093,100.64.0.1:9093")
-    assert env["KAFKA_CONTROLLERS"] == "2@100.64.0.2:9093,5@100.64.0.3:9093,1@100.64.0.1:9093"
-    assert "KAFKA_CONTROLLER_QUORUM" not in env
-    # master đã dựng Kafka nên c vào làm observer
-    assert env["KAFKA_FORMAT"] == "observer"
-    assert env["KAFKA_REPLICATION"] == "3" and env["KAFKA_MIN_ISR"] == "2"
-    assert env["ES_SEED_HOSTS"] == "100.64.0.2:9300,100.64.0.1:9300"
-    assert env["ES_INITIAL_MASTERS"] == "b,vinlap"
-    assert env["ES_REPLICAS"] == "1"
-    assert env["SPARK_MASTER_URL"] == "spark://100.64.0.1:37077"
-    assert env["MINIO_ENDPOINT"] == "http://100.64.0.1:9000"
+def test_repo_config_is_valid():
+    assert validate(CFG) == []
 
 
-def test_render_env_deterministic_and_single_node():
-    assert render_env(CLUSTER, B) == render_env(list(reversed(CLUSTER)), B)
-    solo = node("solo", "192.168.1.5", "kafka", "elasticsearch", "silo", "airflow", kafka_node_id=1)
-    env = parse(render_env([solo], solo))
-    assert env["KAFKA_REPLICATION"] == "1" and env["KAFKA_MIN_ISR"] == "1"
-    assert env["KAFKA_NODE_ID"] == "1" and env["ES_REPLICAS"] == "0"
-    assert env["KAFKA_FORMAT"] == "standalone"
-    # máy không có kafka thì không có node id
-    assert "KAFKA_NODE_ID" not in parse(render_env(CLUSTER, node("x", "10.0.0.9", "crawler")))
+def test_render_static_voters_silo_and_heap():
+    env = {host: parse(text) for host, text in render_all(CFG).items()}
+    voters = "1@10.13.31.11:9093,2@10.13.31.12:9093,3@10.13.31.13:9093"
+    assert {e["KAFKA_CONTROLLER_QUORUM_VOTERS"] for e in env.values()} == {voters}
+    assert [env[h]["KAFKA_NODE_ID"] for h in ("node1", "node2", "node3")] == ["1", "2", "3"]
+    assert {e["MINIO_ENDPOINT"] for e in env.values()} == {"http://10.13.31.1:9000"}
+    n2 = env["node2"]
+    assert n2["NODE_ADDRESS"] == n2["BIND_HOST"] == "10.13.31.12"
+    assert n2["KAFKA_REPLICATION"] == "3" and n2["KAFKA_MIN_ISR"] == "2"
+    assert n2["ES_REPLICAS"] == "1" and n2["ES_INITIAL_MASTERS"] == "node1,node2,node3"
+    assert n2["ES_HEAP"] == "1g" and n2["KAFKA_HEAP"] == "512m"
+    assert n2["SPARK_WORKER_MEMORY"] == "3g" and n2["SPARK_WORKER_CONTAINER_MEMORY"] == "4096m"
+    assert n2["STREAM_DRIVER_MEMORY"] == "1g"
+    assert env["node3"]["ES_HEAP"] == "1536m"
+    assert "SPARK_WORKER_MEMORY" not in env["node1"]
+    assert n2["SPARK_MASTER_URL"] == "spark://10.13.31.11:37077"
+    assert n2["SIM_URL"] == "http://10.13.31.12:8000"
+    # không còn vai trò silo hay format động
+    assert "silo" not in n2["NODE_ROLES"] and "KAFKA_FORMAT" not in n2
 
 
-def test_render_env_ipv6_brackets():
-    v6 = node("v6", "fd7a:115c::1", "kafka", kafka_node_id=1)
-    assert "1@[fd7a:115c::1]:9093" in render_env([v6], v6)
+@pytest.mark.parametrize(
+    ("mutate", "needle"),
+    [
+        (lambda c: c["nodes"][1]["roles"].append("kibana"), "kibana phải có đúng 1 máy"),
+        (lambda c: c["nodes"][0]["roles"].remove("airflow"), "airflow phải có đúng 1 máy"),
+        (lambda c: c["nodes"][1].update(kafka_node_id=1), "không trùng"),
+        (lambda c: c["nodes"][2]["roles"].remove("kafka"), "đúng 3 máy"),
+        (lambda c: c["nodes"][2]["roles"].remove("elasticsearch"), "ít nhất 3"),
+        (lambda c: c["nodes"][0]["roles"].append("silo"), "vai trò không hợp lệ: silo"),
+        (lambda c: c["nodes"][0]["heap"].update(kafka="lots"), "dạng 512m"),
+        (lambda c: c["nodes"][1].update(address="10.13.31.11"), "Trùng address"),
+        (lambda c: c["cluster"].pop("silo_endpoint"), "silo_endpoint"),
+        (lambda c: c["cluster"]["kafka"].update(min_isr=3), "min_isr"),
+    ],
+)
+def test_validate_rejects(mutate, needle):
+    cfg = copy.deepcopy(CFG)
+    mutate(cfg)
+    assert any(needle in reason for reason in validate(cfg)), validate(cfg)
 
 
-def test_render_env_requires_kafka_id():
-    with pytest.raises(ValueError, match="kafka_node_id"):
-        render_env([*CLUSTER, node("d", "10.0.0.9", "kafka")], B)
-
-
-def test_kafka_ids_stable_when_peers_change():
-    d = node("d", "100.64.0.4", "kafka", kafka_node_id=6)
-    grown = parse(render_env([*CLUSTER, d], C))
-    shrunk = parse(render_env([MASTER, C], C))
-    assert grown["KAFKA_NODE_ID"] == shrunk["KAFKA_NODE_ID"] == "5"
-    assert parse(render_env([*CLUSTER, d], d))["KAFKA_NODE_ID"] == "6"
-    assert grown["KAFKA_BROKERS"] == "4" and shrunk["KAFKA_BROKERS"] == "2"
-    assert shrunk["KAFKA_REPLICATION"] == "2" and shrunk["KAFKA_MIN_ISR"] == "1"
-
-
-def test_kafka_settings_caps_to_brokers():
-    assert kafka_settings(1) == (1, 1)
-    assert kafka_settings(2) == (2, 1)
-    assert kafka_settings(5) == (3, 2)
+def test_load_and_cli(tmp_path, capsys):
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("nodes: []\n")
+    with pytest.raises(PlanError):
+        load(bad)
+    assert main(["check", str(bad)]) == 1
+    assert main(["render", str(ROOT / "conf/cluster.yaml"), "--out", str(tmp_path)]) == 0
+    assert (tmp_path / "node3/.env.cluster").read_text() == render_all(CFG)["node3"]
+    capsys.readouterr()
+    main(["nodes", str(ROOT / "conf/cluster.yaml")])
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "node1 10.13.31.11 kafka,elasticsearch,kibana,airflow,serving"
+    )
 
 
 def test_deploy_order():
-    assert deploy_order(["serving", "kafka", "airflow", "silo", "spark", "x"]) == [
-        "silo",
+    assert deploy_order(["serving", "kafka", "airflow", "spark", "x"]) == [
         "kafka",
         "spark",
         "airflow",
         "serving",
     ]
-    assert remove_order(["kafka", "silo"]) == ["kafka", "silo"]
-
-
-def test_check_add_singletons_and_master():
-    assert check_add(CLUSTER, node("d", "100.64.0.4", "spark", "crawler")) == []
-    reasons = check_add(CLUSTER, node("d", "100.64.0.4", "airflow", "kibana"))
-    assert len(reasons) == 2 and "vinlap" in reasons[0]
-    assert check_add([], node("d", "100.64.0.4", "spark"))  # chưa có master
-    assert check_add(CLUSTER, node("d", "100.64.0.4", "bogus"))
-
-
-def test_check_add_kafka_any_time():
-    deployed = [dict(n, deployed=True) for n in CLUSTER]
-    assert check_add(CLUSTER, node("d", "100.64.0.4", "kafka")) == []
-    assert check_add(deployed, node("d", "100.64.0.4", "kafka")) == []
-    assert check_add(deployed, dict(C, roles=["kafka", "spark"])) == []
-
-
-def test_check_remove_rules():
-    assert check_remove(CLUSTER, C) == []
-    # broker đã dựng gỡ được: drain tự chuyển partition và rút khỏi quorum
-    assert check_remove(CLUSTER, dict(C, deployed=True)) == []
-    master_reasons = check_remove(CLUSTER, MASTER)
-    assert any("airflow" in r for r in master_reasons)
-    assert any("Elasticsearch" in r for r in master_reasons)  # 2 -> 1 node, replica 1
-    assert check_remove(CLUSTER, B, es_replicas=0) == []
-    solo = node("k", "10.0.0.4", "kafka", kafka_node_id=1, deployed=True)
-    assert "broker Kafka cuối cùng" in check_remove([solo], solo)[0]
-    assert check_remove([solo, C], solo) == []
-    solo_es = node("e", "10.0.0.5", "elasticsearch")
-    assert check_remove([solo_es], solo_es) == ["Không còn node Elasticsearch nào."]
 
 
 def test_cluster_env_and_checks(tmp_path):
     path = tmp_path / ".env.cluster"
-    path.write_text(render_env(CLUSTER, B))
+    path.write_text(render_all(CFG)["node2"])
     env = read_env_file(path)
     assert [name for name, _ in cluster_checks(env)] == [
         "kafka-cluster",

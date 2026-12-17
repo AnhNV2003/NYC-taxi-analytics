@@ -160,7 +160,7 @@ lint: ## ruff check + format
 test: ## Unit test
 	venv/bin/pytest -q
 
-cluster-ui: ## Bật giao diện đăng ký máy trong cụm
+cluster-ui: ## Bật web quản lý cụm tĩnh (conf/cluster.yaml)
 	$(COMPOSE) --profile cluster up -d --build --wait cluster-ui
 
 

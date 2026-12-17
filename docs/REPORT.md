@@ -163,7 +163,7 @@ Dashboard-as-code (`scripts/kibana_sync.py`). Ảnh: `docs/figures/dashboards/`.
   (mỗi giờ ảo), `ml_retrain` (trigger tay), `maintenance`.
 - `scripts/healthcheck.py`: Kafka ISR, ES, Silo, Spark workers, Airflow, đồng hồ simulator, crawler,
   stream, forecast, `lambda-state`.
-- `scripts/deploy.sh up|down|status|drain <vai-trò>`; web console (tổng quan, thêm/gỡ máy qua SSH).
+- `conf/cluster.yaml` (cụm tĩnh 3 VM), `scripts/cluster.sh render|push|up|down|status`, `scripts/deploy.sh up|down|status <vai-trò>`; web console (tổng quan, bật/tắt vai trò qua SSH).
   Kế hoạch 3 máy: `docs/CLUSTER_PLAN.md`; kịch bản demo: `docs/DEMO.md`.
 
 ## 10. Hiệu năng trên cụm 3 máy
@@ -188,8 +188,7 @@ trên toàn bộ dữ liệu.
 
 - WAPE A2 ~14% chưa đạt mục tiêu 10%; dùng LightGBM thay Spark MLlib GBT.
 - Silo chạy 1 node (singleton), là điểm lỗi đơn; Airflow, Kibana, serving cũng singleton.
-- Kafka quorum động: thêm/gỡ broker qua console, nhưng mỗi lần đổi tập máy các broker còn lại bị tạo lại
-  container một lượt (rolling, có lúc 2 voter chỉ còn 1 trong vài giây).
+- Cụm tĩnh 3 máy (`conf/cluster.yaml`): đổi số máy Kafka phải dựng lại quorum KRaft bằng tay.
 - A7 chưa có kết quả cho phí CBD 2025; A3 (gian lận) tuỳ chọn chưa làm.
 - Crawler chạy cả 4 nguồn trong 1 container; G3 chỉ replay 1 giờ ảo nên crawler chết > 1 phút thật ở
   60× sẽ mất dữ liệu.

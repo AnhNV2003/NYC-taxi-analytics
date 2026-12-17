@@ -23,11 +23,11 @@
       <div class="masthead-main">
         <div>
           <h1>Quản lý cụm</h1>
-          <p>Theo dõi dịch vụ, thêm và gỡ máy phụ từ master.</p>
+          <p>Theo dõi dịch vụ, bật/tắt từng vai trò để demo chịu lỗi. Danh sách máy lấy từ conf/cluster.yaml.</p>
         </div>
         <div class="cluster-total">
-          <output id="count" aria-label="Số máy phụ" aria-live="off">–</output>
-          <span>Máy phụ trong cụm</span>
+          <output id="count" aria-label="Số máy" aria-live="off">–</output>
+          <span>Máy trong cụm</span>
         </div>
       </div>
     </header>
@@ -41,108 +41,26 @@
         <div class="cards" id="cards"></div>
       </section>
 
-      <div class="workspace view" id="hosts" data-view="hosts">
-        <section class="panel registration" aria-labelledby="form-title">
-          <h2 id="form-title">Thêm máy</h2>
-          <ol class="steps" aria-label="Các bước">
-            <li data-step="1">Kết nối</li>
-            <li data-step="2">Tài nguyên</li>
-            <li data-step="3">Vai trò</li>
-            <li data-step="4">Triển khai</li>
-          </ol>
-          <form id="node-form">
-            <div class="fields">
-              <label>
-                Hostname
-                <input name="hostname" type="text" required maxlength="253"
-                  placeholder="spark-worker-01" autocomplete="off" autocapitalize="none" spellcheck="false">
-              </label>
-              <label>
-                Địa chỉ IP
-                <input name="address" type="text" required maxlength="45"
-                  placeholder="100.64.0.12" autocomplete="off" autocapitalize="none" spellcheck="false">
-              </label>
-            </div>
-            <fieldset>
-              <legend>Kết nối SSH</legend>
-              <div class="fields">
-                <label>
-                  Username SSH
-                  <input name="ssh_username" type="text" maxlength="128" autocomplete="off" spellcheck="false">
-                </label>
-                <label>
-                  Cổng SSH
-                  <input name="ssh_port" type="number" min="1" max="65535" value="22">
-                </label>
-                <label class="field-wide">
-                  Mật khẩu SSH
-                  <input name="ssh_password" type="password" autocomplete="off" maxlength="1024">
-                </label>
-              </div>
-              <p class="scope" id="ssh-scope">Mật khẩu chỉ giữ trong bộ nhớ cho lần thêm máy này, không lưu.</p>
-              <div id="ssh-key" class="ssh-key" hidden>
-                <p>Đối chiếu fingerprint SSH với máy phụ trước khi xác nhận.</p>
-                <code id="fingerprint"></code>
-              </div>
-              <button class="button button-quiet ssh-button" id="read-ssh" type="button" disabled>
-                Xem fingerprint SSH
-              </button>
-              <p class="message" id="ssh-message" role="status" aria-atomic="true"></p>
-            </fieldset>
-
-            <fieldset id="resource-budget" hidden disabled>
-              <legend>Ngân sách tài nguyên</legend>
-              <dl class="resources">
-                <div><dt>CPU</dt><dd id="cpu-summary"></dd></div>
-                <div><dt>RAM</dt><dd id="memory-summary"></dd></div>
-                <div><dt>SSD</dt><dd id="disk-summary"></dd></div>
-              </dl>
-              <p class="scope" id="measured-at"></p>
-              <div class="fields resource-fields">
-                <label>CPU logic <input name="cpu_cores" type="number" min="1" required></label>
-                <label>RAM (MiB) <input name="memory_mib" type="number" min="1" required></label>
-                <label>Điểm gắn SSD <select name="disk_mount"></select></label>
-                <label>SSD (GiB) <input name="disk_gib" type="number" min="0" required></label>
-              </div>
-              <p class="scope" id="resource-max"></p>
-            </fieldset>
-
-            <fieldset id="role-step" hidden>
-              <legend>Vai trò máy phụ</legend>
-              <div class="roles" id="roles"></div>
-              <button class="button button-quiet ssh-button" id="check-plan" type="button">Kiểm tra kế hoạch</button>
-              <ul class="blocking" id="add-blocking" hidden></ul>
-            </fieldset>
-            <p class="message" id="form-message" role="alert" hidden></p>
-            <div class="form-actions">
-              <button class="button button-dark" id="save" type="submit" disabled>Thêm máy và triển khai</button>
-              <button class="button button-quiet" id="cancel" type="button">Làm lại</button>
-            </div>
-          </form>
-        </section>
-
-        <section class="panel inventory" aria-labelledby="inventory-title">
-          <div class="view-head">
-            <h2 id="inventory-title">Danh sách máy</h2>
-            <button class="button button-quiet" id="check-all" type="button">Kiểm tra tất cả</button>
-          </div>
-          <p class="message" id="inventory-message" role="status" aria-atomic="true">Đang tải danh sách…</p>
-          <button class="button button-quiet" id="retry" type="button" hidden>Thử lại</button>
-          <div class="table-wrap">
-            <table class="hosts">
-              <thead>
-                <tr><th>Máy</th><th>Trạng thái</th><th>Tài nguyên</th><th>Vai trò</th><th>Heartbeat</th><th></th></tr>
-              </thead>
-              <tbody id="nodes"></tbody>
-            </table>
-          </div>
-        </section>
-      </div>
+      <section class="panel inventory view" id="hosts" data-view="hosts" aria-labelledby="inventory-title">
+        <div class="view-head">
+          <h2 id="inventory-title">Danh sách máy</h2>
+          <button class="button button-quiet" id="check-all" type="button">Kiểm tra tất cả</button>
+        </div>
+        <p class="message" id="inventory-message" role="status" aria-atomic="true">Đang tải danh sách…</p>
+        <div class="table-wrap">
+          <table class="hosts">
+            <thead>
+              <tr><th>Máy</th><th>Vai trò</th><th>Kiểm tra lúc</th><th></th></tr>
+            </thead>
+            <tbody id="nodes"></tbody>
+          </table>
+        </div>
+      </section>
 
       <div class="workspace view" id="operations" data-view="operations">
         <section class="panel" aria-labelledby="ops-title">
           <h2 id="ops-title">Thao tác</h2>
-          <p class="description">Thêm, gỡ, triển khai lại; mỗi máy chạy một thao tác một lúc.</p>
+          <p class="description">Bật/tắt vai trò qua SSH (deploy.sh up/down); mỗi máy một thao tác một lúc.</p>
           <ul class="ops" id="ops"></ul>
         </section>
         <section class="panel inventory" aria-labelledby="log-title">
@@ -152,27 +70,5 @@
         </section>
       </div>
     </main>
-
-    <dialog id="op-dialog" aria-labelledby="op-title">
-      <form method="dialog" id="op-form">
-        <h2 id="op-title"></h2>
-        <p id="op-description"></p>
-        <ul class="blocking" id="op-blocking" hidden></ul>
-        <div class="fields">
-          <label class="field-wide" id="op-confirm-label">
-            Gõ hostname để xác nhận
-            <input name="confirm" type="text" autocomplete="off" spellcheck="false">
-          </label>
-          <label class="field-wide" id="op-password-label">
-            Mật khẩu SSH
-            <input name="password" type="password" autocomplete="off" maxlength="1024">
-          </label>
-        </div>
-        <div class="dialog-actions">
-          <button class="button button-quiet" value="cancel" formnovalidate>Huỷ</button>
-          <button class="button button-danger" id="op-submit" value="go">Tiếp tục</button>
-        </div>
-      </form>
-    </dialog>
   </body>
 </html>

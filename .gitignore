@@ -32,8 +32,5 @@ dataset/
 .env.*
 !.env.example
 
-# khoá SSH riêng của web quản lý cụm
-docker/cluster/ssh/
-
-# cờ drain Kafka của deploy.sh
-.kafka-drained-*
+# file render cho cụm + known_hosts đã pin (scripts/cluster.sh)
+deploy/

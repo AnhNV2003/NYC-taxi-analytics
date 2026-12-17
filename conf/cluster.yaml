@@ -1,0 +1,46 @@
+# Cụm tĩnh 3 VM Multipass trên vinlap (bridge localbr 10.13.31.0/24, host 10.13.31.1).
+# Nguồn sự thật duy nhất cho cụm: render ra deploy/<node>/.env.cluster bằng
+#   PYTHONPATH=src venv/bin/python -m serving.cluster_plan render conf/cluster.yaml --out deploy/
+# Đổi file này thì render + `scripts/cluster.sh push all` lại.
+
+cluster:
+  silo_endpoint: http://10.13.31.1:9000   # Silo chạy trên host (project nyc-taxi-dev), không phải VM
+  kafka:
+    replication: 3
+    min_isr: 2
+    partitions: 3
+  elasticsearch:
+    replicas: 1
+
+nodes:
+  - hostname: node1
+    address: 10.13.31.11
+    kafka_node_id: 1
+    roles: [kafka, elasticsearch, kibana, airflow, serving]
+    heap:
+      elasticsearch: 1g
+      kafka: 512m
+    env:
+      AIRFLOW_SPARK_DRIVER_MEMORY: 1g
+      BATCH_SPARK_EXECUTOR_MEMORY: 2g
+
+  - hostname: node2
+    address: 10.13.31.12
+    kafka_node_id: 2
+    roles: [kafka, elasticsearch, spark, simulator, stream, alerts]
+    heap:
+      elasticsearch: 1g
+      kafka: 512m
+      spark_worker: 3g
+    env:
+      STREAM_SPARK_MASTER: local[2]
+      STREAM_DRIVER_MEMORY: 1g
+
+  - hostname: node3
+    address: 10.13.31.13
+    kafka_node_id: 3
+    roles: [kafka, elasticsearch, spark, crawler, forecast]
+    heap:
+      elasticsearch: 1536m
+      kafka: 512m
+      spark_worker: 3g

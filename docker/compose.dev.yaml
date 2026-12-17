@@ -31,7 +31,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER in .env}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD in .env}
     ports:
-      - "${BIND_HOST:-127.0.0.1}:${SILO_API_PORT:-9000}:9000"
+      # SILO_BIND_HOST=10.13.31.1: mở S3 API cho VM cụm (bridge localbr), mặc định như BIND_HOST
+      - "${SILO_BIND_HOST:-${BIND_HOST:-127.0.0.1}}:${SILO_API_PORT:-9000}:9000"
       - "${BIND_HOST:-127.0.0.1}:${SILO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - silo-data:/data
@@ -303,7 +304,7 @@ services:
       elasticsearch:
         condition: service_healthy
 
-  # ---- Danh bạ máy phụ trên master
+  # ---- Web quản lý cụm tĩnh (conf/cluster.yaml), chỉ nghe loopback của host
   cluster-ui:
     <<: *restart
     profiles: ["cluster"]
@@ -313,31 +314,20 @@ services:
     image: nyc-taxi-cluster-ui:dev
     read_only: true
     environment:
-      CLUSTER_REGISTRY_PATH: /var/lib/taxi-cluster/registry.sqlite3
-      CLUSTER_MASTER_HOSTNAME: ${CLUSTER_MASTER_HOSTNAME:-vinlap}
-      CLUSTER_MASTER_ADDRESS: ${CLUSTER_MASTER_ADDRESS:-}
-      CLUSTER_MASTER_ROLES: ${CLUSTER_MASTER_ROLES:-}
-      # code + .env để đồng bộ sang máy phụ (chỉ đọc), khoá SSH riêng của console
-      CLUSTER_REPO_DIR: /repo
-      CLUSTER_SSH_KEY: /run/secrets/cluster-ssh/id_ed25519
-      # tổng quan đọc dịch vụ dev qua tên service
-      ES_URL: http://elasticsearch:9200
-      KIBANA_URL: http://kibana:5601
-      KAFKA_BOOTSTRAP: kafka:19092
-      MINIO_ENDPOINT: http://silo:9000
-      AIRFLOW_URL: http://airflow:8080
-      SIM_URL: http://simulator:8000
-      QUERY_API_URL: http://api:8001
-      SPARK_MASTER_UI_URL: ${SPARK_MASTER_UI_URL:-http://host.docker.internal:38080}
+      CLUSTER_CONFIG: /repo/conf/cluster.yaml
+      # host key đã pin bởi scripts/cluster.sh push; khoá SSH riêng của cụm
+      CLUSTER_KNOWN_HOSTS: /repo/deploy/known_hosts
+      CLUSTER_SSH_KEY: /run/secrets/taxi_cluster
+      CLUSTER_SSH_USER: ${CLUSTER_SSH_USER:-ubuntu}
+      CLUSTER_REMOTE_DIR: ${CLUSTER_REMOTE_DIR:-nyc-taxi-analytics}
       SIM_END: ${SIM_END:-2026-10-01}
     extra_hosts:
       - host.docker.internal:host-gateway
     ports:
       - "127.0.0.1:${CLUSTER_UI_PORT:-8010}:8010"
     volumes:
-      - cluster-registry:/var/lib/taxi-cluster
       - ..:/repo:ro
-      - ./cluster/ssh:/run/secrets/cluster-ssh:ro
+      - ${CLUSTER_SSH_KEY_FILE:-${HOME}/.ssh/taxi_cluster}:/run/secrets/taxi_cluster:ro
     networks: [default, cluster-admin]
     healthcheck:
       test:
@@ -356,7 +346,6 @@ volumes:
   es-data:
   airflow-home:
   spark-ivy:
-  cluster-registry:
 
 networks:
   cluster-admin:
