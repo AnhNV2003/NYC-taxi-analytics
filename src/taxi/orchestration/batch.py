@@ -88,12 +88,20 @@ def publish(spark, run_id, cutoff):
             es.indices.create(
                 index=index,
                 mappings=b4.es_mapping(b4.es_schema(spec, frame)),
-                settings={"number_of_shards": 1, "number_of_replicas": b4.DEFAULT_ES_REPLICAS},
+                settings={"number_of_shards": 1, "number_of_replicas": 0, "refresh_interval": "-1"},
             )
             b4.to_es_frame(spec, frame).coalesce(4).foreachPartition(
                 b4.bulk_partition(
                     b4.DEFAULT_ES_HOSTS, spec, index, b4.doc_meta(spec, run_id, cutoff)
                 )
+            )
+            # nạp xong mới nhân bản: ghi nhanh hơn so với ghi song song vào replica
+            es.indices.put_settings(
+                index=index,
+                settings={
+                    "refresh_interval": "1s",
+                    "number_of_replicas": b4.DEFAULT_ES_REPLICAS,
+                },
             )
             es.indices.refresh(index=index)
         if es.count(index=index)["count"] != expected:

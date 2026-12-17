@@ -227,6 +227,7 @@ services:
       KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-127.0.0.1:9092}
       ES_URL: ${ES_URL:-http://127.0.0.1:9200}
       ES_HOSTS: ${ES_HOSTS:-}
+      ES_REPLICAS: ${ES_REPLICAS:-0}
     volumes:
       - airflow-home:/opt/airflow
       - ../../src:/opt/project/src:ro

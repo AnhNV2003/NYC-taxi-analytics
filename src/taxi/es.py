@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from elasticsearch import Elasticsearch, helpers
 
-from project_config import DEFAULT_ES_HOSTS, DEFAULT_ZONE_LOOKUP_PATH
+from project_config import DEFAULT_ES_HOSTS, DEFAULT_ES_REPLICAS, DEFAULT_ZONE_LOOKUP_PATH
 
 NY = ZoneInfo("America/New_York")
 
@@ -130,7 +130,7 @@ def client() -> Elasticsearch:
     return Elasticsearch(DEFAULT_ES_HOSTS, request_timeout=60, retry_on_timeout=True)
 
 
-def ensure_templates(es: Elasticsearch | None = None, replicas: int = 0) -> None:
+def ensure_templates(es: Elasticsearch | None = None, replicas: int = DEFAULT_ES_REPLICAS) -> None:
     """Tạo/cập nhật index template (số replica theo môi trường: dev 0, cụm 1)."""
     es = es or client()
     for name, spec in TEMPLATES.items():
@@ -157,7 +157,7 @@ def index_docs(
     if not es.indices.exists(index=index):
         es.indices.create(
             index=index,
-            settings={"number_of_shards": 1, "number_of_replicas": 0},
+            settings={"number_of_shards": 1, "number_of_replicas": DEFAULT_ES_REPLICAS},
             mappings={"properties": properties or {}},
         )
     actions = ({"_index": index, "_id": str(d[id_field]), "_source": d} for d in docs)
