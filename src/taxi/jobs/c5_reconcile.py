@@ -36,6 +36,8 @@ from taxi.storage import BRONZE_CRAWL, key, object_store, s3a
 NY = ZoneInfo("America/New_York")
 SIM_URL = os.environ.get("SIM_URL", "http://localhost:8000")
 SIM_STORE = PROJECT_ROOT / "dataset" / "sim_store"
+# trên cụm, executor đọc truth từ Silo (s3a://...) thay vì đĩa local của driver
+SIM_STORE_URI = os.environ.get("SIM_STORE_URI", f"file://{SIM_STORE}").rstrip("/")
 TOPICS = ["raw.curb.api", "raw.cmt.files", "raw.mh.push", "raw.portal.html"]
 INDEX = "crawler-reconcile"
 GAPS_INDEX = "crawler-gaps"
@@ -93,7 +95,7 @@ def read_raw(spark: SparkSession, origin: str) -> DataFrame:
 
 
 def read_truth(spark: SparkSession, name: str) -> DataFrame:
-    df = spark.read.parquet(f"file://{SIM_STORE / name}")
+    df = spark.read.parquet(f"{SIM_STORE_URI}/{name}")
     # parquet của simulator là timestamp_ntz (giờ New York) -> timestamp theo session timezone
     for field in df.schema.fields:
         if field.dataType.typeName() == "timestamp_ntz":

@@ -52,6 +52,7 @@ def spark_task(task_id, job):
             "PYSPARK_DRIVER_PYTHON": sys.executable,
             "PYSPARK_PYTHON": "/usr/local/bin/python",
             "ZONE_LOOKUP_PATH": os.environ["BATCH_SPARK_ZONE_LOOKUP"],
+            "SIM_STORE_URI": os.environ["BATCH_SPARK_SIM_STORE"],
         }
         options = {
             "conn_id": "spark_batch",
