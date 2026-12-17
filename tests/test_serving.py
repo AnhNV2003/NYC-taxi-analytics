@@ -21,7 +21,10 @@ def test_alias_filters_are_complementary():
     assert "remove" in acts[0]
     batch, live = acts[1]["add"], acts[2]["add"]
     assert batch["filter"]["range"]["window_start"] == {"lt": "2023-09-01T00:00:00-04:00"}
-    assert live["filter"]["range"]["window_start"] == {"gte": "2023-09-01T00:00:00-04:00"}
+    rng, grain = live["filter"]["bool"]["filter"]
+    assert rng["range"]["window_start"] == {"gte": "2023-09-01T00:00:00-04:00"}
+    # chỉ độ mịn 1h, khớp grain của batch, nên tổng trên alias không đếm trùng
+    assert grain == {"term": {"grain": "1h"}}
 
 
 def test_batch_kpi_does_not_sort_by_unmapped_zone():

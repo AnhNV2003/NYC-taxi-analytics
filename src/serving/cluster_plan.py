@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import json
 import re
 import sys
 from ipaddress import ip_address
@@ -188,7 +189,11 @@ def render_env(cfg: dict, node: dict) -> str:
         "KAFKA_MIN_ISR": str(kafka_cfg.get("min_isr", 2)),
         "KAFKA_PARTITIONS": str(kafka_cfg.get("partitions", 3)),
         "ES_URL": f"http://{es[0]['address']}:{ES_PORT}",
+        # client Python đọc ES_HOSTS (cả 3 node); ES_URL = node đầu cho gọi HTTP thô
         "ES_HOSTS": ",".join(f"http://{n['address']}:{ES_PORT}" for n in es),
+        "ES_HOSTS_JSON": json.dumps([f"http://{n['address']}:{ES_PORT}" for n in es]).replace(
+            " ", ""
+        ),
         "ES_SEED_HOSTS": ",".join(f"{n['address']}:{ES_TRANSPORT_PORT}" for n in es),
         "ES_INITIAL_MASTERS": ",".join(n["hostname"] for n in es),
         "ES_NODES": str(len(es)),

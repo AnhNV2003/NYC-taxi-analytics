@@ -38,7 +38,16 @@ DEFAULT_MINIO_SECRET_KEY = os.environ.get("MINIO_SECRET_KEY", "minioadmin")
 
 # ---- Kafka / Elasticsearch ----
 DEFAULT_KAFKA_BOOTSTRAP = os.environ.get("KAFKA_BOOTSTRAP", "localhost:9092")
-DEFAULT_ES_URL = os.environ.get("ES_URL", "http://localhost:9200")
+# Client ES nhận danh sách node (ES_HOSTS, hoặc ES_URL tách bởi dấu phẩy) để không phụ thuộc 1 node.
+# Gọi HTTP thô (requests/urlopen) dùng DEFAULT_ES_URL = node đầu tiên.
+DEFAULT_ES_HOSTS = [
+    h.strip().rstrip("/")
+    for h in (
+        os.environ.get("ES_HOSTS") or os.environ.get("ES_URL") or "http://localhost:9200"
+    ).split(",")
+    if h.strip()
+]
+DEFAULT_ES_URL = DEFAULT_ES_HOSTS[0]
 DEFAULT_ES_REPLICAS = int(os.environ.get("ES_REPLICAS", "0"))
 
 DEFAULT_ZONE_LOOKUP_PATH = os.environ.get(

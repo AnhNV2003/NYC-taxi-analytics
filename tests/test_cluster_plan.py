@@ -1,4 +1,5 @@
 import copy
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,10 @@ def test_render_static_voters_silo_and_heap():
     assert "SPARK_WORKER_MEMORY" not in env["node1"]
     assert n2["SPARK_MASTER_URL"] == "spark://10.13.31.11:37077"
     assert n2["SIM_URL"] == "http://10.13.31.12:8000"
+    # client ES biết cả 3 node, không phụ thuộc node1
+    hosts = [f"http://10.13.31.1{i}:9200" for i in (1, 2, 3)]
+    assert n2["ES_HOSTS"] == ",".join(hosts) and n2["ES_URL"] == hosts[0]
+    assert json.loads(n2["ES_HOSTS_JSON"]) == hosts
     # không còn vai trò silo hay format động
     assert "silo" not in n2["NODE_ROLES"] and "KAFKA_FORMAT" not in n2
 
@@ -114,3 +119,30 @@ def test_under_replicated():
         )
     }
     assert under_replicated(topics) == ["t/1"]
+
+
+@pytest.mark.parametrize(
+    ("env", "hosts"),
+    [
+        ({}, ["http://localhost:9200"]),
+        ({"ES_URL": "http://a:9200/"}, ["http://a:9200"]),
+        ({"ES_URL": "http://a:9200, http://b:9200"}, ["http://a:9200", "http://b:9200"]),
+        (
+            {"ES_URL": "http://a:9200", "ES_HOSTS": "http://a:9200,http://c:9200"},
+            ["http://a:9200", "http://c:9200"],
+        ),
+    ],
+)
+def test_es_hosts_from_env(monkeypatch, env, hosts):
+    import importlib
+
+    import project_config
+
+    for key in ("ES_URL", "ES_HOSTS"):
+        monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    cfg = importlib.reload(project_config)
+    assert hosts == cfg.DEFAULT_ES_HOSTS and hosts[0] == cfg.DEFAULT_ES_URL
+    monkeypatch.undo()
+    importlib.reload(project_config)

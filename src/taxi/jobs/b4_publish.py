@@ -19,7 +19,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-from project_config import DEFAULT_ES_REPLICAS, DEFAULT_ES_URL
+from project_config import DEFAULT_ES_HOSTS, DEFAULT_ES_REPLICAS
 from spark_session import build_spark_session
 from taxi.jobs.b3_gold import parse_cutoff, read_gold_manifest, ts
 from taxi.jobs.common import JOB_CONFIGS
@@ -154,9 +154,9 @@ def es_schema(spec: ViewSpec, df: DataFrame) -> T.StructType:
     return df.schema
 
 
-def bulk_partition(es_url: str, spec: ViewSpec, index: str, meta: dict):
+def bulk_partition(es_hosts: list[str], spec: ViewSpec, index: str, meta: dict):
     def run(rows) -> None:
-        client = Elasticsearch(es_url, request_timeout=120)
+        client = Elasticsearch(es_hosts, request_timeout=120, retry_on_timeout=True)
         actions = (build_action(spec, row.asDict(), index, meta) for row in rows)
         for ok, item in helpers.streaming_bulk(
             client, actions, chunk_size=5000, max_retries=5, initial_backoff=2
@@ -210,7 +210,7 @@ def publish_view(
     )
     meta = doc_meta(spec, run_id, batch_cutoff)
     to_es_frame(spec, df).coalesce(writers).foreachPartition(
-        bulk_partition(DEFAULT_ES_URL, spec, index, meta)
+        bulk_partition(DEFAULT_ES_HOSTS, spec, index, meta)
     )
     es.indices.put_settings(
         index=index,
@@ -293,7 +293,7 @@ def main() -> int:
     run_id = args.run_id or manifest["run_id"]
     cutoff = manifest["batch_cutoff"]
     since = resolve_since(args.since, cutoff)
-    es = Elasticsearch(DEFAULT_ES_URL, request_timeout=120)
+    es = Elasticsearch(DEFAULT_ES_HOSTS, request_timeout=120, retry_on_timeout=True)
     ensure_runs_index(es)
     started_at = datetime.now(UTC)
     run_doc = {

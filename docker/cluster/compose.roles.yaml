@@ -111,7 +111,7 @@ services:
     profiles: ["kibana"]
     image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-9.5.7}
     environment:
-      ELASTICSEARCH_HOSTS: '["${ES_URL:-http://127.0.0.1:9200}"]'
+      ELASTICSEARCH_HOSTS: '${ES_HOSTS_JSON:-["http://127.0.0.1:9200"]}'
       XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?set KIBANA_ENCRYPTION_KEY in .env}
     ports:
       - "${BIND_HOST:-127.0.0.1}:5601:5601"
@@ -220,6 +220,7 @@ services:
       MINIO_BUCKET: ${MINIO_BUCKET:-taxi-data}
       KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP:-127.0.0.1:9092}
       ES_URL: ${ES_URL:-http://127.0.0.1:9200}
+      ES_HOSTS: ${ES_HOSTS:-}
     volumes:
       - airflow-home:/opt/airflow
       - ../../src:/opt/project/src:ro
