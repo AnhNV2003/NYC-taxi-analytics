@@ -16,13 +16,13 @@ Tên container theo project compose `nyc-taxi-cluster`: `nyc-taxi-cluster-<servi
 - [ ] Spark UI `http://10.13.31.11:38080`: 2 worker `ALIVE`.
 - [ ] Airflow: lần chạy cuối của `lambda_recompute`, `ml_forecast` thành công; có `batch_cutoff`
       (`curl 10.13.31.11:8001/lambda/state`).
-- [ ] Simulator chạy, `SIM_SPEEDUP=60` (1 giờ dữ liệu = 1 phút thật). Ghi lại giờ ảo bắt đầu: `<<giờ ảo>>`.
+- [ ] Simulator chạy, `SIM_SPEEDUP=40` (1 giờ dữ liệu = 1,5 phút thật). Ghi lại giờ ảo bắt đầu: `<<giờ ảo>>`.
 - [ ] Tunnel console: `ssh -N -L 8010:127.0.0.1:8010 host` → `http://127.0.0.1:8010`.
 - [ ] Tunnel Kibana (`5601`) và Airflow; mở sẵn tab: console, Kibana K2, K3, K4, K5, Swagger API
       `http://10.13.31.11:8001/docs`.
 - [ ] `scripts/cluster.sh status all`: mọi vai trò `running`; console tab **Máy** → **Kiểm tra tất cả**.
 - [ ] Ảnh dự phòng `docs/figures/dashboards/k0.png` … `k8.png` mở sẵn.
-- [ ] RAM còn dư trên mỗi máy (`free -g`): `<<đo trên cụm>>`.
+- [ ] RAM còn dư trên mỗi máy (`free -m`). Mức đã đo: node1 6,1/8,7 GB; node2 4,5/7,7 GB; node3 4,3/7,7 GB (`free -m`, đủ dịch vụ, không có job batch).
 
 ## 1. Kịch bản theo thời gian
 
@@ -47,7 +47,7 @@ Làm lần lượt, bật lại trước khi tắt cái tiếp theo. Ghi giờ t
 | # | Tắt | Lệnh tắt (máy) | Khán giả thấy | Bật lại | Vì sao không mất dữ liệu |
 |---|---|---|---|---|---|
 | 1 | 1 broker Kafka | Console tab **Máy** → node2 → Kafka **Tắt** (hoặc `scripts/cluster.sh down node2 kafka`) | Console thẻ Kafka: 2/3 broker, partition thiếu ISR; K2 vẫn cập nhật | node2 → Kafka **Bật** (`scripts/cluster.sh up node2 kafka`) | quorum KRaft tĩnh 3 voter còn 2 (đa số), RF 3, `min.insync.replicas=2`: producer vẫn ghi được, broker bật lại tự bắt kịp ISR |
-| 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana, API, stream, Airflow vẫn trả lời (client ES dùng cả 3 node qua `ES_HOSTS`; console/healthcheck gọi HTTP thô vào node1 nên vẫn tránh tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (thời gian: `<<đo trên cụm>>`) |
+| 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana, API, stream, Airflow vẫn trả lời (client ES dùng cả 3 node qua `ES_HOSTS`; console/healthcheck gọi HTTP thô vào node1 nên vẫn tránh tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (đã đo: ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn trả 200; về `green` sau 32 s kể từ lệnh bật) |
 | 3 | 1 Spark worker | node3 → Spark worker **Tắt** (nên làm khi DAG `lambda_recompute` đang chạy, trigger trên Airflow) | Spark UI: worker `DEAD`, task chạy lại trên worker node2; DAG vẫn xong | node3 → Spark worker **Bật** | Spark tự chạy lại task mất; đã thử trên 2 máy: job vẫn đủ 72 partition, cùng checksum (`docs/DATA_INSIGHTS.md`) |
 | 4 | Crawler | node3 → Crawler **Tắt** | Console: độ trễ crawler tăng; K4 đứng; K2 chững lại | node3 → Crawler **Bật** | Crawler lưu vị trí đọc (cursor, file, `Last-Event-ID`) ngoài máy; nguồn giữ dữ liệu: G1 72 giờ ảo, G2 7 ngày ảo, **G3 chỉ 1 giờ ảo** = 1,5 phút thật ở 40× |
 
@@ -146,8 +146,8 @@ chuyển leader sang 1 hoặc 3, `Isr` còn 2 phần tử (vẫn ≥ `min.insync
    `/health`, `lambda-state`.
 4. `make check-lambda`: alias và API vẫn khớp quanh `batch_cutoff`.
 
-Kết quả trên cụm: `<<C5 trên cụm: thiếu/thừa theo nguồn>>`, `<<thời gian ES về green>>`,
-`<<thời gian Kafka ISR đủ lại>>`.
+Kết quả trên cụm: C5 tuần dev 0 thiếu / 0 thừa ở cả 4 nguồn; Kafka đủ ISR lại sau 21 s kể từ lệnh bật;
+ES: ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn trả 200; về `green` sau 32 s kể từ lệnh bật.
 
 ## 4. Phương án dự phòng
 
