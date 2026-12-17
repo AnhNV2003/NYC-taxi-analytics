@@ -49,10 +49,10 @@ Làm lần lượt, bật lại trước khi tắt cái tiếp theo. Ghi giờ t
 | 1 | 1 broker Kafka | Console tab **Máy** → node2 → Kafka **Tắt** (hoặc `scripts/cluster.sh down node2 kafka`) | Console thẻ Kafka: 2/3 broker, partition thiếu ISR; K2 vẫn cập nhật | node2 → Kafka **Bật** (`scripts/cluster.sh up node2 kafka`) | quorum KRaft tĩnh 3 voter còn 2 (đa số), RF 3, `min.insync.replicas=2`: producer vẫn ghi được, broker bật lại tự bắt kịp ISR |
 | 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana, API, stream, Airflow vẫn trả lời (client ES dùng cả 3 node qua `ES_HOSTS`; console/healthcheck gọi HTTP thô vào node1 nên vẫn tránh tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (thời gian: `<<đo trên cụm>>`) |
 | 3 | 1 Spark worker | node3 → Spark worker **Tắt** (nên làm khi DAG `lambda_recompute` đang chạy, trigger trên Airflow) | Spark UI: worker `DEAD`, task chạy lại trên worker node2; DAG vẫn xong | node3 → Spark worker **Bật** | Spark tự chạy lại task mất; đã thử trên 2 máy: job vẫn đủ 72 partition, cùng checksum (`docs/DATA_INSIGHTS.md`) |
-| 4 | Crawler | node3 → Crawler **Tắt** | Console: độ trễ crawler tăng; K4 đứng; K2 chững lại | node3 → Crawler **Bật** | Crawler lưu vị trí đọc (cursor, file, `Last-Event-ID`) ngoài máy; nguồn giữ dữ liệu: G1 72 giờ ảo, G2 7 ngày ảo, **G3 chỉ 1 giờ ảo** = 1 phút thật ở 60× |
+| 4 | Crawler | node3 → Crawler **Tắt** | Console: độ trễ crawler tăng; K4 đứng; K2 chững lại | node3 → Crawler **Bật** | Crawler lưu vị trí đọc (cursor, file, `Last-Event-ID`) ngoài máy; nguồn giữ dữ liệu: G1 72 giờ ảo, G2 7 ngày ảo, **G3 chỉ 1 giờ ảo** = 1,5 phút thật ở 40× |
 
 **Chú ý crawler:** container `crawler` chạy cả 4 crawler (mỗi nguồn một thread), nên tắt nó là tắt cả 4.
-Giữ thời gian tắt **dưới 1 phút thật** (giới hạn replay G3 ở `SIM_SPEEDUP=60`); tắt lâu hơn sẽ mất dữ
+Giữ thời gian tắt **dưới 1,5 phút thật** (giới hạn replay G3 ở `SIM_SPEEDUP=40`); tắt lâu hơn sẽ mất dữ
 liệu Myle/Helix thật, đúng như đặc tả nguồn. Muốn chỉ tắt 1 nguồn thì cần chạy crawler với `--only`.
 
 Nút **Tắt/Bật** chạy `deploy.sh down|up <vai-trò>` trên máy qua SSH; log ở tab **Thao tác**. Tắt bằng
@@ -60,18 +60,18 @@ Nút **Tắt/Bật** chạy `deploy.sh down|up <vai-trò>` trên máy qua SSH; l
 
 ### 2a. Speed layer chịu lỗi: tắt `stream` ~1 giờ ảo rồi bật lại
 
-Chạy trên vinlap (thư mục repo). Ở `SIM_SPEEDUP=60`, 1 giờ ảo = 1 phút thật.
+Chạy trên vinlap (thư mục repo). Ở `SIM_SPEEDUP=40`, 1 giờ ảo = 1,5 phút thật.
 
 ```bash
 ES=http://10.13.31.11:9200
 # 0) mốc trước khi tắt: số chuyến, batch_id cuối của s2_speed, giờ ảo
 curl -s "$ES/realtime-trips/_count"
 curl -s "$ES/stream-metrics/_search?size=1&sort=batch_id:desc&q=query:s2_speed&filter_path=hits.hits._source"
-curl -s http://10.13.31.12:8000/clock
+curl -s http://10.13.31.13:8000/clock
 
 # 1) tắt (hoặc Console → node2 → Stream **Tắt**); crawler vẫn ghi vào Kafka
 scripts/cluster.sh down node2 stream
-sleep 70        # ~1 giờ ảo
+sleep 90        # ~1 giờ ảo
 # 2) bật lại; Spark đọc checkpoint s3a://<bucket>/checkpoints/s2_speed_wm và đi tiếp từ offset đã commit
 scripts/cluster.sh up node2 stream
 scripts/cluster.sh status node2 stream
@@ -89,7 +89,7 @@ curl -s "$ES/stream-metrics/_search?size=3&sort=batch_id:desc&q=query:s2_speed&f
 và sau). Hai số dưới phải bằng nhau, trước và sau khi tắt/bật:
 
 ```bash
-T0=2026-09-01T10:00:00-04:00; T1=2026-09-01T12:00:00-04:00
+T0=2023-09-01T10:00:00-04:00; T1=2023-09-01T12:00:00-04:00
 # (a) số chuyến active có pickup trong khoảng (mỗi trip_uid đúng 1 doc)
 curl -s -H 'Content-Type: application/json' "$ES/realtime-trips/_count" -d '{"query":{"bool":{"filter":[
   {"term":{"record_status":"active"}},
