@@ -18,7 +18,8 @@ CFG = yaml.safe_load((ROOT / "conf/cluster.yaml").read_text(encoding="utf-8"))
 
 
 def parse(text):
-    return dict(line.split("=", 1) for line in text.splitlines() if not line.startswith("#"))
+    pairs = (line.split("=", 1) for line in text.splitlines() if not line.startswith("#"))
+    return {k: v.strip("'") for k, v in pairs}
 
 
 def test_repo_config_is_valid():
@@ -36,7 +37,7 @@ def test_render_static_voters_silo_and_heap():
     assert n2["KAFKA_REPLICATION"] == "3" and n2["KAFKA_MIN_ISR"] == "2"
     assert n2["ES_REPLICAS"] == "1" and n2["ES_INITIAL_MASTERS"] == "node1,node2,node3"
     assert n2["ES_HEAP"] == "1g" and n2["KAFKA_HEAP"] == "512m"
-    assert n2["SPARK_WORKER_MEMORY"] == "3g" and n2["SPARK_WORKER_CONTAINER_MEMORY"] == "4096m"
+    assert n2["SPARK_WORKER_MEMORY"] == "2g" and n2["SPARK_WORKER_CONTAINER_MEMORY"] == "3072m"
     assert n2["STREAM_DRIVER_MEMORY"] == "1g"
     assert env["node3"]["ES_HEAP"] == "1536m"
     assert "SPARK_WORKER_MEMORY" not in env["node1"]
