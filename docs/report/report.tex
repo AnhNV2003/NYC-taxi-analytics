@@ -1,0 +1,523 @@
+% Báo cáo dự án cuối kỳ. Biên dịch: tectonic report.tex (hoặc latexmk -xelatex report.tex)
+\documentclass[12pt,a4paper]{book}
+\input{includes/info}
+\input{includes/packages}
+\input{includes/custom-commands}
+\graphicspath{{images/}}
+\hypersetup{pdftitle={\doctitle}}
+\begin{document}
+\onehalfspacing\raggedbottom
+\let\cleardoublepage\clearpage
+\pagenumbering{alph}\thispagestyle{empty}
+\input{includes/document-header}
+\frontmatter
+\setcounter{tocdepth}{1}
+{\singlespacing\tableofcontents}
+\mainmatter
+
+%=====================================================================
+\chapter{Giới thiệu}
+
+Mỗi giờ, taxi vàng New York thực hiện hàng nghìn chuyến. Một hãng điều phối cần biết ngay lúc này khách đang ở đâu, và một giờ tới khu vực nào sẽ thiếu xe. Câu hỏi thứ nhất cần số liệu gần thời gian thực. Câu hỏi thứ hai cần nhiều năm lịch sử để học quy luật. Một hệ thống chỉ chạy theo lô sẽ trả lời chậm, còn một hệ thống chỉ chạy luồng khó tính lại chính xác toàn bộ lịch sử.
+
+Dự án này xây dựng một hệ thống theo \textbf{kiến trúc Lambda} để trả lời cả hai. Batch layer tính lại toàn bộ dữ liệu cho kết quả đầy đủ. Speed layer bù phần dữ liệu mới đến trong vài giây. Serving layer ghép hai phần thành một kết quả duy nhất cho dashboard và API.
+
+\section{Người dùng và câu hỏi nghiệp vụ}
+\begin{itemize}
+  \item \textbf{Điều phối viên:} nhu cầu từng khu vực hiện tại và 1--3 giờ tới, kèm 10 khu vực nên điều xe đến.
+  \item \textbf{Quản lý:} xu hướng thị trường và tác động của chính sách giá.
+  \item \textbf{Tài xế:} giờ và khu vực cho thu nhập tốt trên mỗi phút chở khách.
+  \item \textbf{Bộ phận kiểm soát và kỹ sư dữ liệu:} chuyến nghi vấn, chất lượng dữ liệu và tình trạng hệ thống.
+\end{itemize}
+
+Các câu hỏi này tạo thành một vòng phản hồi: dự báo nhu cầu, khuyến nghị điều xe, chấm điểm theo thực tế, rồi huấn luyện lại khi sai số tăng.
+
+\section{Dữ liệu và đặc trưng 3V}
+Dữ liệu gốc là bộ \emph{Yellow Taxi Trip Records} của NYC Taxi \& Limousine Commission (TLC)~\cite{tlc}, từ 01/2016 đến 09/2026, gồm 129 file Parquet và \textbf{689.093.408 chuyến}. Nhóm chia dữ liệu theo thời gian tại mốc 01/09/2023, như Bảng~\ref{tab:split}.
+
+\begin{table}[H]\centering
+\begin{tabular}{l l r r}
+\toprule
+\textbf{Phần} & \textbf{Thời gian} & \textbf{Số chuyến} & \textbf{Tỉ lệ} \\ \midrule
+Lịch sử, nạp vào batch layer & 01/2016 -- 08/2023 & 552.536.398 & 80,18\% \\
+Phát lại như nguồn sống & 09/2023 -- 09/2026 & 136.557.010 & 19,82\% \\ \bottomrule
+\end{tabular}
+\caption{Cách chia dữ liệu}\label{tab:split}
+\end{table}
+
+\begin{itemize}
+  \item \textbf{Volume:} 9,7~GB Parquet nén, 689 triệu dòng.
+  \item \textbf{Velocity:} phần 20\% được phát lại theo một đồng hồ ảo chạy nhanh hơn thời gian thật. Ở tốc độ 60 lần, một giờ dữ liệu trôi qua trong một phút, tương đương khoảng 84 chuyến mỗi giây.
+  \item \textbf{Variety:} bốn nguồn với bốn giao thức khác nhau (Bảng~\ref{tab:sources}), cùng 16 phiên bản schema trong các file Parquet gốc, dữ liệu thời tiết, ngày lễ và bản đồ khu vực.
+\end{itemize}
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{l l Y Y}
+\toprule
+\textbf{Nguồn} & \textbf{Tỉ lệ} & \textbf{Giao thức, định dạng} & \textbf{Điểm khó} \\ \midrule
+Curb & 78,15\% & REST API phân trang bằng cursor; JSON lồng nhau & Giới hạn tần suất, tiền tính theo cent, đổi schema \\
+CMT & 21,09\% & Thả file mỗi 15 phút ảo; CSV nén gzip & File nộp lại, đơn vị km, định dạng ngày khác \\
+Myle / Helix & 0,77\% & Đẩy sự kiện (SSE); XML và JSON lines & Sự kiện rác, chỉ phát lại được 1 giờ ảo \\
+Cổng TLC & tổng hợp & Trang HTML nhiều trang & Đổi bố cục giữa chừng \\ \bottomrule
+\end{tabularx}
+\caption{Bốn nguồn giả lập. Tỉ lệ tính trên phần dữ liệu phát lại}\label{tab:sources}
+\end{table}
+
+Dữ liệu là thật, chỉ cách phát là giả lập. Simulator cài thêm lỗi có chủ đích: bản ghi trùng khoảng 1\%, đến trễ 2\%, bản sửa 3\%, huỷ 0,5\% và hỏng 0,1\%. Simulator cũng giữ bản gốc làm đáp án, nhờ đó nhóm đo được chính xác số chuyến thiếu hoặc thừa sau khi qua pipeline.
+
+\section{Cấu trúc báo cáo}
+\begin{itemize}
+  \item \textbf{Chương 1: Giới thiệu.} Bài toán, người dùng và dữ liệu.
+  \item \textbf{Chương 2: Kiến trúc hệ thống và pipeline.} Các layer, công nghệ và luồng dữ liệu.
+  \item \textbf{Chương 3: Triển khai.} Cách cài đặt từng layer trên cụm 3 máy.
+  \item \textbf{Chương 4: Thực nghiệm và bài học.} Số đo hiệu năng, chịu lỗi, kết quả phân tích và những vấn đề đã gặp.
+  \item \textbf{Chương 5: Kết luận.} Tổng kết, hạn chế và hướng phát triển.
+\end{itemize}
+
+%=====================================================================
+\chapter{Kiến trúc hệ thống và pipeline}
+
+\section{Tổng quan kiến trúc}
+\begin{figure}[H]\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[font=\small,>=Stealth,node distance=7mm,
+  b/.style={draw,rounded corners=2pt,align=center,minimum height=11mm,minimum width=26mm,fill=white},
+  l/.style={draw,dashed,rounded corners=4pt,inner sep=9pt}]
+  \node[b] (hist) at (0,0) {Parquet lịch sử\\(80\%)};
+  \node[b] (src) at (0,-4.2) {4 nguồn sống\\(20\%)};
+  \node[b] (cr) at (3.6,-4.2) {Crawler};
+  \node[b] (kf) at (7.2,-4.2) {Kafka\\3 broker};
+  \node[b] (br) at (5.4,0) {Bronze};
+  \node[b] (si) at (8.7,0) {Silver};
+  \node[b] (go) at (12,0) {Gold};
+  \node[b] (ss) at (12,-4.2) {Spark Structured\\Streaming};
+  \node[b,minimum height=20mm] (es) at (16.6,-2.1) {Elasticsearch\\alias hợp nhất\\theo cutoff};
+  \node[b] (ui) at (20.6,-1.1) {Kibana};
+  \node[b] (api) at (20.6,-3.1) {Query API};
+  \node[b] (ml) at (16.6,-6.1) {Dự báo, điều xe};
+  \node[b] (af) at (8.7,2.5) {Airflow};
+  \begin{scope}[on background layer]
+    \node[l,draw=batchc,fill=batchc!5,fit=(br)(si)(go),label={[text=batchc,font=\small\bfseries]above right:Batch layer (Spark, Silo)}] (bl) {};
+    \node[l,draw=speedc,fill=speedc!5,fit=(ss),label={[text=speedc,font=\small\bfseries]below:Speed layer}] (sl) {};
+  \end{scope}
+  \draw[->] (hist)--(br); \draw[->] (src)--(cr); \draw[->] (cr)--(kf); \draw[->] (kf)--(ss);
+  \draw[->] (kf.north) -- ++(0,1.1) -| node[pos=.25,above]{lưu trữ} (br.south);
+  \draw[->] (br)--(si); \draw[->] (si)--(go);
+  \draw[->] (go.east) -| (es.north); \draw[->] (ss.east) -| ([xshift=-6mm]es.south);
+  \draw[->] (es.east|-ui)--(ui); \draw[->] (es.east|-api)--(api);
+  \draw[<->] ([xshift=6mm]es.south)--([xshift=6mm]ml.north);
+  \draw[->,dashed] (af)--(bl);
+\end{tikzpicture}}
+\caption{Kiến trúc hệ thống}\label{fig:arch}
+\end{figure}
+
+Hệ thống theo kiến trúc Lambda~\cite{marz}, chia thành các layer sau:
+\begin{itemize}
+  \item \textbf{Ingestion layer}
+  \begin{itemize}
+    \item \textbf{Crawler:} mỗi nguồn một bộ thu thập, có thử lại, lưu vị trí đọc và đẩy vào Kafka.
+    \item \textbf{Kafka 4.4~\cite{kafka}:} hàng đợi bền vững giữa crawler và phần xử lý, chạy KRaft nên không cần ZooKeeper.
+  \end{itemize}
+  \item \textbf{Batch layer}
+  \begin{itemize}
+    \item \textbf{Silo (S3):} object store giữ bronze, silver và gold, đóng vai trò của HDFS.
+    \item \textbf{Spark 4.3~\cite{spark}:} làm sạch, khử trùng và tính lại các bảng tổng hợp.
+    \item \textbf{Airflow 3.4:} lên lịch và điều phối các bước.
+  \end{itemize}
+  \item \textbf{Speed layer}
+  \begin{itemize}
+    \item \textbf{Spark Structured Streaming~\cite{sss}:} đọc Kafka, khử trùng và cập nhật nhu cầu theo cửa sổ thời gian.
+  \end{itemize}
+  \item \textbf{Serving layer}
+  \begin{itemize}
+    \item \textbf{Elasticsearch 9.5:} lưu cả kết quả batch và realtime, hợp nhất bằng alias.
+    \item \textbf{Kibana và Query API:} 9 dashboard và các truy vấn cho ứng dụng.
+  \end{itemize}
+  \item \textbf{Machine learning:} LightGBM dự báo nhu cầu, Spark MLlib GBT làm mốc so sánh.
+\end{itemize}
+
+\section{Pipeline}
+\begin{itemize}
+  \item \textbf{Thu thập.} Crawler đọc bốn nguồn và gửi nguyên bản ghi vào các topic \code{raw.*}. Vị trí đọc chỉ được lưu sau khi Kafka xác nhận, nên khởi động lại có thể gửi trùng nhưng không mất.
+  \item \textbf{Lưu trữ.} Một luồng Spark chép dữ liệu Kafka vào bronze, chỉ ghi thêm. Nhờ đó, lần chạy batch sau tính lại được mọi dữ liệu mà speed layer đã xử lý.
+  \item \textbf{Xử lý theo lô.} Airflow chạy DAG \code{lambda\_recompute} mỗi ngày ảo: bronze sang silver, kiểm tra chất lượng, dựng gold, ghi Elasticsearch rồi đổi alias.
+  \item \textbf{Xử lý luồng.} Speed layer dùng cùng module làm sạch với batch và ghi vào các index \code{realtime-*}.
+  \item \textbf{Phục vụ.} Dashboard và API chỉ đọc alias, không cần biết dữ liệu đến từ layer nào.
+\end{itemize}
+
+\section{Hợp nhất batch và speed}
+Mỗi lần chạy batch chọn một mốc \code{batch\_cutoff}. Alias \code{zone-demand} trỏ tới hai index kèm bộ lọc: index batch chỉ lấy cửa sổ \emph{trước} mốc, index realtime chỉ lấy cửa sổ \emph{từ} mốc trở đi. Hai phần không chồng nhau nên không có chuyến nào bị đếm hai lần. Khi có kết quả batch mới, mọi alias được đổi trong một lệnh duy nhất, nên người dùng không bao giờ thấy trạng thái nửa cũ nửa mới.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.95\linewidth]{k5-cutoff.png}
+\caption{Số chuyến mỗi giờ quanh mốc cutoff: xanh là batch, đỏ là realtime (dashboard K5, môi trường phát triển)}\label{fig:cutoff}
+\end{figure}
+
+%=====================================================================
+\chapter{Triển khai}
+
+\section{Hạ tầng}
+Hệ thống chạy trên cụm 3 máy ảo Ubuntu (Multipass), các dịch vụ đóng gói bằng Docker Compose. Vai trò của từng máy nằm trong một file duy nhất, \code{conf/cluster.yaml}. Script \code{scripts/cluster.sh} đọc file này để sinh cấu hình, chép code và bật hoặc tắt từng dịch vụ qua SSH.
+
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{l Y Y Y}
+\toprule
+& \textbf{node1 (9 GB)} & \textbf{node2 (8 GB)} & \textbf{node3 (8 GB)} \\ \midrule
+Kafka & Broker & Broker & Broker \\
+Elasticsearch & Node dữ liệu & Node dữ liệu & Node dữ liệu \\
+Spark & Master, driver & Worker & Worker \\
+Ứng dụng & Airflow, Kibana, API & Stream & Simulator, crawler, cảnh báo, dự báo \\ \bottomrule
+\end{tabularx}
+\caption{Phân vai trò trên cụm}\label{tab:nodes}
+\end{table}
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[caption={Trích cấu hình cụm (conf/cluster.yaml)}]
+cluster:
+  kafka:
+    replication: 3
+    min_isr: 2
+    partitions: 3
+  elasticsearch:
+    replicas: 1
+nodes:
+  - hostname: node3
+    address: 10.13.31.13
+    roles: [kafka, elasticsearch, spark, simulator, crawler, alerts, forecast]
+\end{lstlisting}
+\end{minipage}\par\medskip
+
+Object store Silo chạy một bản trên máy chủ, ngoài ba máy ảo. Đây là điểm lỗi đơn mà nhóm chấp nhận trong phạm vi dự án.
+
+\section{Ingestion layer}
+Producer dùng chế độ idempotent và chờ mọi bản sao đồng bộ xác nhận. Mỗi topic có 3 partition và 3 bản sao, và một lần ghi cần ít nhất 2 bản đồng bộ.
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=Python,caption={Cấu hình Kafka producer (src/crawler/base.py)}]
+self.producer = Producer({
+    "bootstrap.servers": bootstrap,
+    "enable.idempotence": True,
+    "acks": "all",
+    "compression.type": "lz4",
+    "linger.ms": 50,
+})
+\end{lstlisting}
+\end{minipage}\par\medskip
+
+Vị trí đọc của từng nguồn (cursor, tên file, mã sự kiện cuối) được lưu trên object store thay vì đĩa cục bộ, nên crawler có thể chuyển sang máy khác mà vẫn đọc tiếp đúng chỗ. Bản ghi không phân tích được sẽ vào topic lỗi \code{raw.dlq} kèm lý do.
+
+\section{Batch layer}
+\subsection{Làm sạch dữ liệu}
+Quy tắc làm sạch nằm trong \code{conf/cleaning\_rules.yaml} và dùng chung cho cả batch và streaming. Dữ liệu bẩn \textbf{không bị xoá} mà được gắn cờ, để mỗi phân tích tự quyết định loại dòng nào. Chỉ những dòng hỏng cấu trúc mới bị tách riêng.
+
+Nhóm chọn ngưỡng theo nghiệp vụ thay cho quy tắc IQR thông thường. Ngưỡng nghiệp vụ gắn cờ khoảng 1\% cho mỗi quy tắc; ví dụ quãng đường ngoài khoảng 0--100 dặm chiếm 1,21\%. IQR sẽ loại 5--12\%, trong đó có nhiều chuyến sân bay hợp lệ.
+
+\subsection{Các bước tính toán}
+\begin{itemize}
+  \item \textbf{Bronze sang silver:} ép 16 phiên bản schema về một chuẩn, khử trùng, gắn cờ. Ví dụ tháng 08/2023 có 2.824.209 dòng vào, 2.824.202 dòng ra và 7 dòng bị tách riêng, không mất dòng nào.
+  \item \textbf{Cổng chất lượng:} kiểm tra tỉ lệ cờ, giá trị thiếu và độ lệch phân phối. Nếu vượt ngưỡng lỗi thì DAG dừng và kết quả cũ vẫn được phục vụ.
+  \item \textbf{Silver sang gold:} dựng 9 bảng tổng hợp, lớn nhất là nhu cầu theo khu vực và giờ (12.334.611 dòng) và luồng đi--đến theo ngày (24.469.834 dòng).
+  \item \textbf{Công bố:} ghi vào index mới, đối chiếu số dòng, rồi đổi alias.
+\end{itemize}
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=Python,caption={Các bước của DAG lambda\_recompute, rút gọn từ airflow/dags/o2.py}]
+(
+    task("compute_cutoff", runtime.compute_cutoff, RUN, ...)
+    >> spark_task("b1_bronze_to_silver", "silver")
+    >> spark_task("dc6_dq_gates", "gates")
+    >> spark_task("b3_batch_views", "gold")
+    >> spark_task("o3_swap_views", "publish")
+    >> task("o4_handoff", runtime.handoff, RUN, CUTOFF)
+    >> task("o6_evaluate_model", runtime.evaluate, RUN, CUTOFF, ...)
+)
+\end{lstlisting}
+\end{minipage}\par\medskip
+
+\section{Speed layer}
+Luồng chính đọc Kafka, làm sạch, đặt watermark theo thời gian sự kiện và khử trùng có trạng thái:
+
+\par\medskip\noindent\begin{minipage}{\linewidth}
+\begin{lstlisting}[language=Python,caption={Làm sạch và khử trùng trong luồng (src/taxi/jobs/stream.py)}]
+trips = clean_trips(add_derived(trips_of(parse_values(raw))), rules)
+return (
+    trips.where(F.col("quarantine_reason").isNull())
+    .withColumn("event_time", F.least("pickup_datetime", "updated_at"))
+    .withWatermark("event_time", watermark)
+    .dropDuplicatesWithinWatermark(["trip_uid", "record_version"])
+)
+\end{lstlisting}
+\end{minipage}\par\medskip
+
+Mỗi micro-batch ghi chuyến vào Elasticsearch theo số phiên bản, rồi tính lại đúng những cửa sổ bị ảnh hưởng. Cách này xử lý được chuyến bị sửa hoặc huỷ; lý do được trình bày ở Mục~\ref{sec:lesson-stream}. Một luồng thứ hai phát hiện chuyến nghi vấn theo luật và đẩy cảnh báo.
+
+\section{Serving layer}
+\begin{itemize}
+  \item \textbf{Elasticsearch} có 3 node, mỗi index một bản sao đặt ở node khác.
+  \item \textbf{Query API} có các đường dẫn \code{/demand}, \code{/kpi}, \code{/forecast}, \code{/dispatch} và \code{/lambda/state}.
+  \item \textbf{Kibana} có 9 dashboard từ K0 đến K8, được sinh từ code nên dựng lại được bằng một lệnh.
+\end{itemize}
+
+\section{Dự báo nhu cầu và điều xe}
+Bài toán là dự báo số lượt đón của từng khu vực trong 1, 2 và 3 giờ tới. Dữ liệu huấn luyện lấy từ 12/2021 đến 11/2022, chọn cấu hình trên 12/2022--05/2023 và kiểm tra trên 06--08/2023. Thước đo là WAPE, tổng sai số tuyệt đối chia cho tổng nhu cầu thực:
+\[ \mathrm{WAPE} = \frac{\sum_i |y_i - \hat{y}_i|}{\sum_i y_i}. \]
+
+Từ dự báo, hệ thống tính lượng xe thiếu của mỗi khu vực bằng nhu cầu dự báo trừ số xe vừa trả khách trong 30 phút gần nhất, rồi xếp hạng 10 khu vực nên điều xe đến. Sai số được theo dõi theo giờ và có cảnh báo khi model xuống cấp.
+
+\section{Vận hành và giám sát}
+\begin{itemize}
+  \item \textbf{Airflow} có bốn DAG: \code{lambda\_recompute}, \code{ml\_forecast}, \code{ml\_retrain} và \code{maintenance}.
+  \item \textbf{Healthcheck} kiểm tra Kafka, Elasticsearch, Silo, Spark, Airflow và độ trễ từng thành phần.
+  \item \textbf{Web console} hiển thị trạng thái cụm và cho phép bật, tắt từng dịch vụ.
+  \item \textbf{Dashboard kỹ thuật} K4 và K5 theo dõi crawler, chất lượng dữ liệu và trạng thái Lambda.
+\end{itemize}
+
+%=====================================================================
+\chapter{Thực nghiệm và bài học}
+
+\section{Môi trường đo}
+Các số đo trong Mục \ref{sec:perf}--\ref{sec:fault} lấy ngày 17/12/2026 trên cụm 3 máy ảo. Dữ liệu phát lại từ 01/09/2023 ở tốc độ 60 lần. Ba máy ảo dùng chung một máy vật lý 16 nhân và 30~GB RAM, nên kết quả \textbf{chưa cho thấy mức tăng tốc} khi thêm máy thật.
+
+\section{Hiệu năng}\label{sec:perf}
+\subsection{Batch layer}
+Một lượt \code{lambda\_recompute} mất khoảng 20 phút, trong đó hai phần ba là ghi Elasticsearch (Hình~\ref{fig:batch}).
+
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\begin{axis}[xbar,width=.78\linewidth,height=6cm,xmin=0,xmax=18,axis x line=none,axis y line*=left,
+  symbolic y coords={Ghi Elasticsearch,Silver sang gold,Cổng chất lượng,Bronze sang silver},ytick=data,
+  y tick style={draw=none},bar width=13pt,enlarge y limits=.2,
+  nodes near coords,point meta=explicit symbolic,every node near coord/.append style={font=\small,anchor=west}]
+\addplot[fill=batchc!75,draw=none] coordinates {(0.92,Bronze sang silver)[55 giây] (0.70,Cổng chất lượng)[42 giây] (4.80,Silver sang gold)[4 phút 48 giây] (13.35,Ghi Elasticsearch)[13 phút 21 giây]};
+\end{axis}
+\end{tikzpicture}
+\caption{Thời gian từng bước của một lượt batch trên cụm}\label{fig:batch}
+\end{figure}
+
+Bước đầu chỉ xử lý dữ liệu mới, vì phần silver lịch sử đã có sẵn; nhóm chưa đo việc nạp lại toàn bộ 80\% lịch sử trên cụm. Trong lượt đo này, lần ghi Elasticsearch đầu tiên bị lỗi do thao tác dọn index của nhóm và Airflow tự chạy lại. Hình~\ref{fig:batch} lấy thời gian của lần thành công. Khi đó index batch chưa có bản sao, nên thời gian có thể tăng sau khi bật bản sao.
+
+\subsection{Speed layer}
+\begin{table}[H]\centering
+\begin{tabular}{l r}
+\toprule
+\textbf{Chỉ số} & \textbf{Giá trị} \\ \midrule
+Số chuyến đã xử lý & 684.838 \\
+Số micro-batch & 923 \\
+Độ trễ trung vị (P50) & 4,71 giây \\
+Độ trễ P95 & 30,78 giây \\
+Độ trễ lớn nhất & 140,8 giây \\
+Thời gian xử lý một micro-batch, P50 / P95 & 3,38 / 16,63 giây \\ \bottomrule
+\end{tabular}
+\caption{Độ trễ của speed layer trên cụm, dữ liệu phát nhanh 60 lần}\label{tab:stream}
+\end{table}
+
+P95 cao vì batch và stream dùng chung tài nguyên máy vật lý. Trong những khoảng không có batch, P95 còn khoảng 6--8 giây.
+
+\subsection{Crawler và tài nguyên}
+Trong 3,2 giờ chạy, crawler đạt trung bình khoảng 43 chuyến mỗi giây với Curb và 14 chuyến mỗi giây với CMT. Hai số này do tốc độ phát của nguồn quyết định, không phải mức trần của crawler. Khi đủ dịch vụ nhưng không có job batch, ba máy ảo dùng lần lượt 6,1, 4,5 và 4,3~GB RAM.
+
+\section{Tính đúng đắn}
+\subsection{Đối soát với dữ liệu gốc}
+Sau khi phát xong tuần thử nghiệm, nhóm so từng chuyến trong bronze với đáp án của simulator.
+
+\begin{table}[H]\centering
+\begin{tabular}{l r r r r}
+\toprule
+\textbf{Nguồn} & \textbf{Cần có} & \textbf{Thiếu} & \textbf{Thừa} & \textbf{Hỏng có chủ đích} \\ \midrule
+Curb & 503.530 & 0 & 0 & 516 \\
+CMT & 166.887 & 0 & 0 & 174 \\
+Myle / Helix & 250 & 0 & 0 & -- \\
+Cổng TLC (ô khu vực--giờ) & 17.206 & 0 & 0 & -- \\ \bottomrule
+\end{tabular}
+\caption{Kết quả đối soát trên cụm}\label{tab:c5}
+\end{table}
+
+Bản ghi hỏng có chủ đích đều được nhận diện và nằm trong topic lỗi, không tính là thiếu. Có một chuyến Myle/Helix chưa nhận bản sửa cuối cùng.
+
+\subsection{Không đếm trùng}
+Trong ba ngày 05--07/09/2023, số chuyến đang hiệu lực trong speed layer là 348.324. Tổng lượt đón của mọi cửa sổ một giờ trong cùng thời gian cũng là \textbf{348.324}.
+
+\section{Khả năng chịu lỗi}\label{sec:fault}
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{l Y Y}
+\toprule
+\textbf{Thành phần} & \textbf{Tình huống} & \textbf{Kết quả} \\ \midrule
+Kafka & Tắt 1 trong 3 broker khi đang ghi 600 bản ghi & Đọc lại đủ 600, không trùng; các bản sao đồng bộ lại sau 21 giây kể từ lệnh bật \\
+Spark & Dừng 1 trong 2 worker giữa job 72 task & Job vẫn hoàn thành đủ 72 task \\
+Elasticsearch & Tắt 1 trong 3 node & Cụm chuyển vàng, số bản ghi không đổi, API và Kibana vẫn trả lời; xanh lại sau 32 giây kể từ lệnh bật \\
+Speed layer & Khởi động lại tiến trình & Đọc tiếp từ checkpoint, số thứ tự micro-batch nối tiếp \\ \bottomrule
+\end{tabularx}
+\caption{Kết quả tắt từng thành phần}\label{tab:fault}
+\end{table}
+
+\section{Kết quả phân tích}
+\subsection{Dự báo nhu cầu}
+\begin{figure}[H]\centering
+\begin{tikzpicture}
+\begin{axis}[ybar,width=.85\linewidth,height=6.6cm,ymin=0,ymax=23,ylabel={WAPE (\%)},axis y line*=left,axis x line*=bottom,
+  symbolic x coords={1 giờ,2 giờ,3 giờ},xtick=data,xlabel={Dự báo trước},enlarge x limits=.25,bar width=24pt,
+  nodes near coords,point meta=explicit symbolic,every node near coord/.append style={font=\small},
+  legend style={at={(.5,1.03)},anchor=south,legend columns=2,draw=none,/tikz/every even column/.append style={column sep=10pt}},legend image code/.code={\draw[#1] (0cm,-.1cm) rectangle (.3cm,.15cm);}]
+\addplot[fill=gray!55,draw=none] coordinates {(1 giờ,18.59)[18{,}59] (2 giờ,18.59)[18{,}59] (3 giờ,18.58)[18{,}58]};
+\addplot[fill=batchc!75,draw=none] coordinates {(1 giờ,13.96)[13{,}96] (2 giờ,14.32)[14{,}32] (3 giờ,14.49)[14{,}49]};
+\legend{Trung bình 4 tuần trước,LightGBM}
+\end{axis}
+\end{tikzpicture}
+\caption{Sai số dự báo trên tập kiểm tra 06--08/2023}\label{fig:wape}
+\end{figure}
+
+LightGBM~\cite{lgbm} giảm sai số từ 18,59\% xuống 13,96\% khi dự báo trước một giờ. Spark MLlib GBT đạt 18,27\%, gần bằng mốc so sánh, nên LightGBM được chọn để phục vụ. Mục tiêu ban đầu 10\% \textbf{chưa đạt}.
+
+\subsection{Thị trường co lại, giá tăng}
+Số chuyến giảm từ 131,0 triệu (2016) xuống 84,3 triệu (2019), còn 24,4 triệu trong năm COVID 2020 và hồi lại 39,2 triệu (2022). Giá trung bình mỗi chuyến tăng từ \$16,24 lên \$21,60 trong cùng giai đoạn 2016--2022. Manhattan chiếm 90,5\% lượt đón.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.95\linewidth]{k1-thang.png}
+\caption{Số chuyến theo tháng, 2016--2023 (dashboard K1)}\label{fig:month}
+\end{figure}
+
+\subsection{Tác động của phụ phí tắc nghẽn 2019}
+Nhóm dùng phương pháp khác biệt trong khác biệt (DiD) với 26 tuần trước và sau ngày 01/02/2019. Nhóm chịu tác động là chuyến trong Manhattan, nhóm đối chứng là chuyến không chạm Manhattan.
+
+\begin{table}[H]\centering
+\begin{tabular}{l r r l}
+\toprule
+\textbf{Chỉ số} & \textbf{Tác động} & \textbf{p} & \textbf{Kết luận} \\ \midrule
+Số chuyến & $-10{,}76\%$ & 0,0004 & Giảm rõ rệt \\
+Giá trung bình & $-10{,}25\%$ & $<0{,}001$ & Giảm so với nhóm đối chứng \\
+Tốc độ & $+4{,}1\%$ & 0,22 & Không có ý nghĩa thống kê \\ \bottomrule
+\end{tabular}
+\caption{Tác động của phụ phí tắc nghẽn, ước lượng bằng DiD}\label{tab:did}
+\end{table}
+
+Phí vào trung tâm từ 05/01/2025 chưa phân tích được, vì dữ liệu đã nạp chưa tới thời điểm đó.
+
+\subsection{Ngày bất thường}
+Trên toàn thành phố có 274 ngày bất thường. Trong đó 47 ngày trùng ngày lễ, 35 ngày có mưa lớn hoặc tuyết, còn 192 ngày chưa giải thích được bằng dữ liệu hiện có.
+
+\subsection{Thu nhập tài xế}
+Thu nhập trung vị là \$1,43 cho mỗi phút có khách. Ô ổn định nhất là sân bay JFK lúc 5 giờ sáng cuối tuần, đạt \$2,74 mỗi phút (khoảng tin cậy 95\%: \$2,66--2,81 trên 980 chuyến). Con số này chưa gồm thời gian chờ khách.
+
+\begin{figure}[H]\centering
+\includegraphics[width=.95\linewidth]{k6-thunhap.png}
+\caption{Thu nhập mỗi phút có khách theo quận và giờ (dashboard K6)}\label{fig:earn}
+\end{figure}
+
+\subsection{Dashboard thời gian thực}
+\begin{figure}[H]\centering
+\includegraphics[width=.8\linewidth]{k2-bando.png}
+\caption{Lượt đón theo khu vực, tập trung ở Manhattan và sân bay (dashboard K2)}\label{fig:map}
+\end{figure}
+
+\section{Bài học 1: chạy Spark trên cụm ít bộ nhớ}
+\subsection{Vấn đề}
+\begin{itemize}
+  \item \textbf{Bối cảnh:} bốn job batch chạy trên hai worker 2--3~GB, cạnh Kafka và Elasticsearch.
+  \item \textbf{Khó khăn:} job chạy được trên một máy nhưng liên tục thất bại trên cụm, executor bị hệ điều hành dừng vì hết bộ nhớ.
+  \item \textbf{Ảnh hưởng:} lượt batch không hoàn thành, các lượt sau xếp hàng chờ.
+\end{itemize}
+\subsection{Các hướng đã cân nhắc}
+\begin{itemize}
+  \item \textbf{Tăng bộ nhớ cho executor:} không khả thi vì máy ảo đã gần hết RAM.
+  \item \textbf{Chạy lại ở chế độ local trên node1:} đơn giản, nhưng node1 còn gánh Airflow và Kibana nên cũng hết bộ nhớ.
+\end{itemize}
+\subsection{Giải pháp}
+Nguyên nhân gốc là thư mục tạm của shuffle nằm trên \code{tmpfs}. Dữ liệu shuffle vì vậy bị tính vào giới hạn bộ nhớ của container. Nhóm chuyển thư mục này xuống đĩa, giới hạn executor ở 1.536~MB và chạy cả bốn job trên worker. Sau đó, các bước batch hoàn thành trên cụm.
+\subsection{Rút ra}
+\begin{itemize}
+  \item Tìm nguyên nhân trước khi tăng tài nguyên hoặc chạy lại.
+  \item Ước lượng bộ nhớ và chạy thử trên mẫu nhỏ trước một job nặng.
+  \item Worker phải dùng đúng phiên bản code và cấu hình của driver, không dựa vào bản cũ đóng sẵn trong image.
+\end{itemize}
+
+\section{Bài học 2: luồng có bản ghi bị sửa và huỷ}\label{sec:lesson-stream}
+\subsection{Vấn đề}
+\begin{itemize}
+  \item \textbf{Bối cảnh:} khoảng 3\% chuyến được sửa và 0,5\% bị huỷ sau khi đã công bố.
+  \item \textbf{Khó khăn:} cần rút lại đóng góp của bản cũ khỏi cửa sổ thời gian.
+  \item \textbf{Ảnh hưởng:} nếu chỉ cộng dồn, nhu cầu sẽ bị đếm thừa.
+\end{itemize}
+\subsection{Các hướng đã cân nhắc}
+\begin{itemize}
+  \item \textbf{Phép gộp theo cửa sổ có sẵn của Spark:} ngắn gọn, nhưng chỉ cộng thêm khi có bản ghi mới, không tự trừ phiên bản cũ.
+  \item \textbf{Giao dịch Kafka từ đầu đến cuối:} phức tạp hơn, và không giải quyết được việc sửa bản ghi ở nguồn.
+\end{itemize}
+\subsection{Giải pháp}
+Mỗi chuyến được ghi theo khoá \code{trip\_uid} và số phiên bản; bản cũ không thể đè bản mới. Sau đó hệ thống xác định các cửa sổ bị ảnh hưởng và tính lại chúng từ những chuyến còn hiệu lực. Nếu một micro-batch chạy lại sau sự cố, nó ghi lại đúng kết quả cũ. Nhờ vậy, kết quả tương đương xử lý đúng một lần, như số liệu ở Bảng~\ref{tab:c5} cho thấy.
+\subsection{Rút ra}
+\begin{itemize}
+  \item Ghi theo khoá và phiên bản thường đơn giản hơn giao dịch phân tán.
+  \item Có đáp án để đối soát thì mới khẳng định được là không mất dữ liệu.
+\end{itemize}
+
+\section{Bài học 3: bản sao phải được kiểm chứng}
+\subsection{Vấn đề}
+\begin{itemize}
+  \item \textbf{Bối cảnh:} cấu hình cụm ghi mỗi index Elasticsearch có một bản sao.
+  \item \textbf{Khó khăn:} khi tắt thử một node, cụm chuyển \textbf{đỏ} thay vì vàng.
+  \item \textbf{Ảnh hưởng:} dữ liệu của một số index không truy cập được cho tới khi node quay lại.
+\end{itemize}
+\subsection{Các hướng đã cân nhắc}
+\begin{itemize}
+  \item \textbf{Bật bản sao bằng tay cho từng index:} nhanh, nhưng index mới lại thiếu bản sao.
+  \item \textbf{Sửa từ nơi tạo index:} tốn công hơn nhưng giải quyết tận gốc.
+\end{itemize}
+\subsection{Giải pháp}
+Kiểm tra cho thấy biến cấu hình số bản sao không tới được container Airflow, và một số chỗ trong code đặt cứng bằng 0. Nhóm sửa cả hai, đồng thời bật bản sao cho các index đang có. Index batch được ghi xong rồi mới nhân bản để giảm tải khi ghi. Thử lại, cụm chỉ chuyển vàng và số bản ghi ở ba nhóm dữ liệu được kiểm tra không đổi.
+\subsection{Rút ra}
+\begin{itemize}
+  \item Cấu hình đúng trên giấy chưa chắc đã có hiệu lực; cần tắt thử thật.
+  \item Kiểm tra cấu hình bên trong container, không chỉ trong file.
+\end{itemize}
+
+%=====================================================================
+\chapter{Kết luận}
+
+\section{Tổng kết}
+Nhóm đã xây dựng một hệ thống Lambda hoàn chỉnh cho 689 triệu chuyến taxi, từ thu thập bốn nguồn khác giao thức đến dashboard và dự báo. Trên cụm 3 máy ảo, độ trễ trung vị là 4,7 giây, một lượt batch mất khoảng 20 phút, và đối soát không thấy chuyến nào thiếu hoặc thừa. Hệ thống vẫn phục vụ khi mất một broker Kafka, một worker Spark hoặc một node Elasticsearch.
+
+\section{Đối chiếu nội dung môn học}
+\begin{table}[H]\centering\small
+\begin{tabularx}{\linewidth}{l Y}
+\toprule
+\textbf{Chủ đề} & \textbf{Cách dự án áp dụng} \\ \midrule
+Kiến trúc Lambda & Batch và speed dùng chung code làm sạch, hợp nhất theo mốc cutoff \\
+HDFS & Thay bằng object store S3; bronze chỉ ghi thêm, theo mô hình ghi một lần đọc nhiều lần \\
+Kafka & 3 partition, 3 bản sao, producer idempotent, KRaft thay ZooKeeper \\
+MapReduce và Spark & Spark DataFrame cho cả batch và streaming, xử lý trong bộ nhớ \\
+NoSQL và CAP & Kafka ưu tiên nhất quán khi ghi, Elasticsearch ưu tiên sẵn sàng \\
+Spark ML & GBT của MLlib làm mốc so sánh với LightGBM \\
+Hive, Presto & Thay bằng Spark SQL trên silver và gold, Kibana và API cho truy vấn nhanh \\
+Oozie & Thay bằng Airflow \\ \bottomrule
+\end{tabularx}
+\caption{Chủ đề môn học và phần tương ứng trong dự án}\label{tab:course}
+\end{table}
+
+\section{Hạn chế}
+\begin{itemize}
+  \item Ba máy ảo chung một máy vật lý, nên chưa chứng minh được khả năng tăng tốc và chịu lỗi phần cứng.
+  \item Silo, Airflow, Kibana và API chỉ chạy một bản.
+  \item Speed layer chạy Spark ở chế độ local trên node2, chưa phân tán.
+  \item Sai số dự báo 14\% chưa đạt mục tiêu 10\%.
+  \item Trên cụm mới phát lại khoảng một tuần của phần dữ liệu 20\%.
+  \item Chuyến nghi vấn mới được lọc theo luật, chưa có model học máy.
+\end{itemize}
+
+\section{Hướng phát triển}
+\begin{itemize}
+  \item Chuyển sang máy vật lý riêng bằng cách đổi file cấu hình cụm, rồi đo mức tăng tốc.
+  \item Dùng Silo phân tán và thêm bản dự phòng cho API.
+  \item Chỉ ghi phần dữ liệu thay đổi vào Elasticsearch để rút ngắn batch.
+  \item Phát lại cả giai đoạn 2023--2026 để đo tác động của phí vào trung tâm năm 2025.
+  \item Thêm dữ liệu sự kiện cho model.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{tlc} NYC Taxi \& Limousine Commission. \emph{TLC Trip Record Data}. \url{https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page}
+\bibitem{marz} N. Marz, J. Warren. \emph{Big Data: Principles and Best Practices of Scalable Realtime Data Systems}. Manning, 2015.
+\bibitem{kafka} J. Kreps, N. Narkhede, J. Rao. Kafka: a Distributed Messaging System for Log Processing. \emph{NetDB}, 2011.
+\bibitem{spark} M. Zaharia et al. Apache Spark: A Unified Engine for Big Data Processing. \emph{Communications of the ACM}, 59(11), 2016.
+\bibitem{sss} M. Armbrust et al. Structured Streaming: A Declarative API for Real-Time Applications in Apache Spark. \emph{SIGMOD}, 2018.
+\bibitem{lgbm} G. Ke et al. LightGBM: A Highly Efficient Gradient Boosting Decision Tree. \emph{NIPS}, 2017.
+\end{thebibliography}
+\end{document}

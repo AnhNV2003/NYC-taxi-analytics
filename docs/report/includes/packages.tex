@@ -1,0 +1,22 @@
+\usepackage[left=2cm,right=2cm,top=2cm,bottom=2cm,headheight=15pt]{geometry}
+\usepackage{setspace,graphicx,xcolor,caption,float}
+\usepackage{amsmath,amssymb}
+\usepackage{mathpazo}
+\usepackage[no-math]{fontspec}
+% Palatino có đủ dấu tiếng Việt
+\setmainfont{texgyrepagella}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setmonofont{lmmono10-regular.otf}[BoldFont=lmmonolt10-bold.otf,ItalicFont=lmmono10-italic.otf,Scale=0.95]
+\usepackage[vietnamese]{babel}
+\usepackage{fancyhdr,enumitem,tabularx,booktabs,array,ragged2e}
+\usepackage{titlesec}
+\usepackage{listings}
+\usepackage{tikz,pgfplots}
+\pgfplotsset{compat=1.17}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds}
+\usepackage[hidelinks,unicode,bookmarksnumbered]{hyperref}
+\usepackage[Lenny]{fncychap}
+\ChTitleVar{\Huge\scshape\bfseries}
+\ChNameVar{\Large\bfseries}
+\ChNumVar{\fontsize{60}{62}\bfseries}
+\titleformat{\section}{\normalfont\Large\scshape\raggedright}{\thesection}{1em}{}[{\titlerule[1pt]}]
+\titlespacing{\section}{0pt}{12pt}{9pt}
