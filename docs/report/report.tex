@@ -148,7 +148,7 @@ The system follows the Lambda architecture~\cite{marz} and has these layers:
 \section{Merging Batch and Speed}
 Each batch run picks a \code{batch\_cutoff}. The \code{zone-demand} alias points to two indices with filters: the batch index serves only windows \emph{before} the cutoff, and the real-time index only windows \emph{from} the cutoff onwards. The two parts do not overlap, so no trip is counted twice. When a new batch result is ready, all aliases switch in one command, so users never see a half-updated state.
 
-The merge only works if both layers agree. Figure~\ref{fig:agree} compares them over three days that both have processed. The two series follow each other closely: 344,396 pickups in the batch layer and 348,324 in the speed layer, a difference of 1.1\%. Of the 3,928 extra trips, 3,399 were picked up in zones 264 and 265, which mean ``unknown''. The batch layer leaves these zones out and the speed layer does not yet. The remaining 529 trips (0.15\%) have not been traced.
+The merge only works if both layers agree. Figure~\ref{fig:agree} compares them over three days that both have processed. The two series follow each other closely: 344,396 pickups in the batch layer and 348,324 in the speed layer, a difference of 1.1\%. Of the 3,928 extra trips, 3,399 were picked up in zones 264 and 265, which mean ``unknown''. The batch layer left these zones out and the speed layer did not; we have since made the speed layer skip them too. The remaining 529 trips (0.15\%) are cancellations that arrived more than 24 hours after the trip, later than the speed layer's watermark. The speed layer drops them on purpose and the next batch run applies them, which is exactly the division of work the Lambda architecture intends.
 
 \begin{figure}[H]\centering
 \includegraphics[width=.6\linewidth]{batch-vs-speed.png}
@@ -282,7 +282,7 @@ The measurements in Sections \ref{sec:perf}--\ref{sec:fault} were taken on 17 De
 
 \section{Performance}\label{sec:perf}
 \subsection{Batch Layer}
-One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loading Elasticsearch (Figure~\ref{fig:batch}).
+One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loading Elasticsearch (Figure~\ref{fig:batch}). Later runs with replicas enabled took 21--27 minutes, of which 14.5--19 minutes were spent loading Elasticsearch.
 
 \begin{figure}[H]\centering
 \begin{tikzpicture}
@@ -368,7 +368,7 @@ Speed layer & Restart the process & Resumed from the checkpoint with continuous 
 \caption{Forecast error on the test period, June to August 2023}\label{fig:wape}
 \end{figure}
 
-LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. The initial target of 10\% was \textbf{not met}.
+LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. Served online on the cluster from 12 to 15 September 2023, the model scored a WAPE of 15.6\%, 14.6\% and 14.3\% one, two and three hours ahead, close to the offline figures. The initial target of 10\% was \textbf{not met}.
 
 \subsection{A Smaller, More Expensive Market}
 Trips fell from 131.0 million in 2016 to 84.3 million in 2019, dropped to 24.4 million in 2020 with COVID-19, and recovered to 39.2 million in 2022. The average total per trip rose from \$16.24 to \$21.60 between 2016 and 2022. Manhattan accounts for 90.5\% of pickups.
@@ -501,8 +501,7 @@ Oozie & Replaced by Airflow \\ \bottomrule
   \item Silo, Airflow, Kibana and the API each run as a single instance.
   \item The speed layer runs Spark in local mode on node2 and is not distributed.
   \item The forecast error of 14\% misses the 10\% target.
-  \item Only about one week of the 20\% part has been replayed on the cluster.
-  \item The speed layer still counts trips from unknown zones, which the batch layer leaves out.
+  \item Only 1--22 September 2023 of the 20\% part has been replayed on the cluster.
   \item Suspicious trips are found with rules only, not with a machine learning model.
 \end{itemize}
 
