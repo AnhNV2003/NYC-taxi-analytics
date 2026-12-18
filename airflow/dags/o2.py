@@ -100,6 +100,8 @@ with DAG(
             CUTOFF,
             "{{ dag_run.conf.get('evaluate_model', false) }}",
         )
+        # mỗi lần chạy tạo bộ index mới: dọn ngay để không đầy đĩa ES
+        >> task("prune_views", upkeep.prune, False)
     )
 
 with DAG("ml_forecast", schedule=DAY / 24, **OPTIONS) as ml_forecast:
