@@ -29,7 +29,8 @@ def check_bronze():
         dest.write(json.dumps(current).encode())
 
 
-def prune():
+def prune(building: bool = True):
+    """Xoá index batch cũ. `building=False` (cuối DAG batch): bản dựng dở cũng là rác."""
     from serving.handoff import UNIFIED
     from taxi.jobs.b4_publish import VIEWS, alias_targets, creation_dates
 
@@ -39,11 +40,14 @@ def prune():
         if len(targets) != 1:
             continue
         dates = creation_dates(es, f"{spec.alias}-r*")
-        # Giữ bản đang phục vụ, bản trước đó và các bản đang dựng.
+        # Giữ bản đang phục vụ, bản trước đó (rollback) và các bản đang dựng.
         older = sorted(
             (i for i in dates if dates[i] < dates[targets[0]]), key=dates.get, reverse=True
         )
-        for index in older[1:]:
+        stale = older[1:]
+        if not building:
+            stale += [i for i in dates if dates[i] > dates[targets[0]]]
+        for index in stale:
             if not es.indices.get_alias(index=index)[index]["aliases"]:
                 es.indices.delete(index=index)
     for alias, (_, realtime) in UNIFIED.items():
