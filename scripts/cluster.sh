@@ -60,8 +60,13 @@ do_push() {
   pin "$address"
   for p in "${SYNC[@]}"; do [[ -e "$p" ]] && paths+=("$p"); done
   log "$host: đồng bộ code"
-  tar -czf - --exclude=__pycache__ --exclude='*.pyc' --exclude=dataset/sim_store/clock.json "${paths[@]}" \
+  tar -czf - --exclude=__pycache__ --exclude='*.pyc' --exclude=dataset/sim_store "${paths[@]}" \
     | rssh "$address" "mkdir -p $REMOTE && tar -xzf - -C $REMOTE"
+  # kho simulator trên node có thể đã được nối dài (--extend): chỉ chép file còn thiếu
+  if [[ -d dataset/sim_store ]]; then
+    tar -czf - --exclude=clock.json dataset/sim_store \
+      | rssh "$address" "tar -xzf - --skip-old-files -C $REMOTE"
+  fi
   rssh "$address" "umask 077 && cat > $REMOTE/.env" <.env
   rssh "$address" "umask 077 && cat > $REMOTE/.env.cluster" <"$OUT/$host/.env.cluster"
   log "$host: đã chép code, .env, .env.cluster"
