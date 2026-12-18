@@ -1,166 +1,90 @@
-# Kịch bản demo (D3) trên cụm 3 máy
+# Kịch bản demo (14:30, chừa 30 giây)
 
-Thời lượng 12–15 phút. Vai trò máy theo `conf/cluster.yaml` / `docs/CLUSTER_PLAN.md`: node1 (Kafka, ES,
-Kibana, Airflow + Spark master, serving), node2 (Kafka, ES, Spark worker, stream), node3
-(Kafka, ES, Spark worker, simulator, crawler, alerts, forecast); host `vinlap` giữ Silo và web console. Lệnh `scripts/cluster.sh`
-chạy trên `vinlap` trong thư mục repo.
+Câu chuyện: **hỗ trợ điều phối taxi New York**, gồm ba câu hỏi: nhu cầu đang ở đâu, sắp ở đâu, chuyến nào bất thường.
+Kịch bản đã được hai reviewer độc lập rà soát. Nguyên tắc: chỉ làm live những thao tác không thể làm mất dữ liệu
+và không tranh CPU. Phần còn lại chỉ nêu số đã đo.
 
-Tên container theo project compose `nyc-taxi-cluster`: `nyc-taxi-cluster-<service>-1`
-(kiểm lại bằng `docker ps --format '{{.Names}}'` trước buổi demo).
+Mọi lệnh chạy trên `vinlap`, trong thư mục repo, qua `scripts/demo.sh <lệnh>`.
 
-## 0. Checklist trước demo (T−30 phút)
+## 0. Chuẩn bị
 
-- [ ] `venv/bin/python scripts/healthcheck.py` trên vinlap (`--cluster-env deploy/node1/.env.cluster`): mọi dòng `ok`.
-- [ ] ES `green`, 3 node: `curl -s 10.13.31.11:9200/_cat/health?v`.
-- [ ] Kafka: topic `raw.*` replication 3, ISR 3/3 (console thẻ Kafka).
-- [ ] Spark UI `http://10.13.31.11:38080`: 2 worker `ALIVE`.
-- [ ] Airflow: lần chạy cuối của `lambda_recompute`, `ml_forecast` thành công; có `batch_cutoff`
-      (`curl 10.13.31.11:8001/lambda/state`).
-- [ ] Simulator chạy, `SIM_SPEEDUP=40` (1 giờ dữ liệu = 1,5 phút thật). Kho giả lập có dữ liệu tới 2023-09-22 (`SIM_END`), đồng hồ chạy thêm 72 giờ ảo để công bố nốt.
-      Tắt simulator bằng `scripts/cluster.sh down node3 simulator` thì đồng hồ dừng và chạy tiếp khi bật lại;
-      ở 40× còn khoảng 8 giờ thật từ 2023-09-11. Hết dữ liệu thì nối thêm:
-      `python -m simulator.build --extend` (đặt `SIM_END` mới trong `.env`, không xoá dữ liệu cũ).
-- [ ] Tunnel console: `ssh -N -L 8010:127.0.0.1:8010 vinlap` → `http://127.0.0.1:8010`.
-- [ ] Tunnel Kibana (`5601`) và Airflow; mở sẵn tab: console, Kibana K2, K3, K4, K5, Swagger API
-      `http://10.13.31.11:8001/docs`.
-- [ ] `scripts/cluster.sh status all`: mọi vai trò `running`; console tab **Máy** → **Kiểm tra tất cả**.
-- [ ] Ảnh dự phòng `docs/figures/dashboards/k0.png` … `k8.png` mở sẵn.
-- [ ] RAM còn dư trên mỗi máy (`free -m`). Mức đã đo: node1 6,1/8,7 GB; node2 4,5/7,7 GB; node3 4,3/7,7 GB (`free -m`, đủ dịch vụ, không có job batch).
+**T−1 ngày**: tổng duyệt đủ 15 phút trên cụm, quay video dự phòng, chụp lại `docs/figures/dashboards/k*.png`.
 
-## 1. Kịch bản theo thời gian
+**Trong vòng 4 giờ trước demo**: dữ liệu sống có từ 2023-09-22 tới 2023-09-30, ở 40× đủ khoảng 4,8 giờ thật.
 
-| Thời điểm | Phần | Thao tác | Khán giả thấy |
+```bash
+nohup scripts/demo.sh prep > ~/demo-prep.log 2>&1 &
+```
+
+Lệnh `prep` làm ba việc: bật simulator và crawler, chờ một lần `lambda_recompute` thành công (20–27 phút), rồi pause
+DAG. DAG chạy mỗi 36 phút thật; nếu không pause, rất dễ có batch chạy giữa demo, tranh CPU và làm K2 giật.
+
+**T−30 phút**:
+
+- [ ] `scripts/demo.sh check`: mọi vai trò `running`, ES `green`, ISR 3/3, đồng hồ ảo đang tăng, RAM còn dư.
+- [ ] `scripts/demo.sh links`: mở các link Kibana đã đặt sẵn khung giờ ảo (dữ liệu là năm 2023, để "Last 15 minutes" sẽ trống).
+- [ ] Tunnel: `ssh -N -L 5601:10.13.31.11:5601 -L 8010:127.0.0.1:8010 -L 8080:10.13.31.11:8080 vinlap`.
+- [ ] Mở sẵn tab: Kibana K0, K4, K2, K5, K3, K1, K6, K7; Airflow (graph `lambda_recompute`, `ml_forecast`); console cụm.
+- [ ] Terminal trên vinlap, đã `cd` vào repo.
+
+**Sau demo**: `scripts/demo.sh stop`. Tắt simulator thì đồng hồ ảo dừng, lần sau bật lại chạy tiếp từ đó.
+
+## 1. Kịch bản
+
+| Thời gian | Thao tác | Nói (1 câu) | Yêu cầu đề bài |
 |---|---|---|---|
-| 0:00–1:30 | Bài toán + kiến trúc | Slide kiến trúc Lambda | 689,093,408 chuyến; 80% lịch sử (đến 2023-08) ở batch, 20% (từ 2023-09-01) phát lại thành 4 nguồn sống |
-| 1:30–3:00 | Console tổng quan | Console → tab **Tổng quan** | Thẻ Kafka (3 broker), ES (3 node, `green`), Silo, Spark (2 worker), Airflow (4 DAG), Pipeline (đồng hồ simulator, độ trễ crawler/stream/forecast), tự làm mới 10 giây |
-| | | Tab **Máy** | node1–3 từ `conf/cluster.yaml`, trạng thái từng vai trò |
-| 3:00–5:00 | Thu thập → Kafka → stream | Kibana **K4** (crawler & nguồn) | 4 nguồn: REST JSON (Curb), CSV.gz (CMT), SSE XML/JSON (Myle/Helix), HTML (portal); số bản ghi, DLQ, độ trễ crawler |
-| | | Kibana **K2** (real-time), refresh 10 s | Số chuyến zone × giờ tăng theo đồng hồ ảo; bản đồ nhu cầu đổi mỗi phút thật |
-| 5:00–7:00 | Lambda qua `batch_cutoff` | `curl 10.13.31.11:8001/lambda/state`; Kibana **K5** | `batch_cutoff` hiện tại; alias `zone-demand` = batch (`< cutoff`) + realtime (`≥ cutoff`), không đếm trùng |
-| | | Master: `make check-lambda` | Số ô zone–giờ quanh cutoff khớp giữa API và alias |
-| 7:00–9:00 | Dự báo + điều xe (A2/A4) + drift (O6) | Kibana **K3**; `curl '10.13.31.11:8001/dispatch/top'` | Dự báo 1–3 giờ tới mỗi zone, Top 10 zone cần điều xe; WAPE dự báo vs thực tế theo giờ (O6). Nêu số offline: WAPE holdout 13,96% (h+1) so với 18,59% của trung bình 4 tuần |
-| 9:00–13:00 | Chịu lỗi (M7) | Mục 2 | Hệ thống vẫn chạy khi mất từng thành phần |
-| 13:00–14:30 | Chứng minh không mất dữ liệu | Mục 3 | C5 đối soát 0 thiếu / 0 thừa (hoặc giải thích phần lệch), healthcheck xanh |
-| 14:30–15:00 | Kết | Slide tổng kết | |
+| 0:00–0:45 | Slide Problem, Data | Điều phối taxi: nhu cầu đang ở đâu, sắp ở đâu, chuyến nào bất thường. 689 triệu chuyến 2016–2026; 80% lịch sử vào batch, 20% phát lại thành 4 nguồn sống. | P4 bài toán thực tế, P2 Volume |
+| 0:45–2:00 | Slide Lambda, Cluster | Kafka 3 broker RF3. Batch là Spark trên Silo do Airflow lập lịch, speed là Structured Streaming, hai lớp dùng chung module làm sạch. ES alias ghép hai lớp tại `batch_cutoff`, không đếm trùng. | P1, P5 |
+| 2:00–3:15 | Kibana **K0**, rồi `demo.sh raw` | 16 phiên bản schema, 4 định dạng. Đây là JSON lồng nhau (tiền tính bằng cent), XML qua SSE và CSV nén đang chảy vào Kafka. | P2 Variety, P3 |
+| 3:15–4:45 | **K4**, rồi **K2** (refresh 10 s) | 4 crawler, bản ghi hỏng cài sẵn vào DLQ. Khoảng 56 chuyến/giây; số trên K2 đổi mỗi phút thật; độ trễ trung vị khoảng 5 s. | P1 collection và speed, P2 Velocity |
+| 4:45–6:45 | Airflow `lambda_recompute` (run gần nhất), `demo.sh lambda`, **K5** | Trước cutoff phục vụ từ batch, sau cutoff từ realtime. Batch sửa phần lệch khoảng 1% do chuyến bị huỷ tới sau watermark 24 giờ; đó là lý do cần batch layer. | P1 batch, serving, query |
+| 6:45–9:00 | **K3**, `demo.sh dispatch`, graph `ml_forecast` | Dự báo 1–3 giờ cho 263 zone. LightGBM WAPE 13,96% so với baseline 18,59% (MLlib GBT 18,27%); online trên cụm 15,6%. Top 10 zone cần điều xe là quyết định; sai số thực tế vượt ngưỡng thì drift gate tự retrain. | P1 feedback loop, P4 ML |
+| 9:00–10:30 | **K1**, **K6**, (**K7** 15 s) | Phụ phí 2019 làm giảm 10,8% chuyến (DiD, p = 0,0004). JFK 5 giờ sáng cuối tuần cho $2,74/phút (có khoảng tin cậy 95%). Gian lận phát hiện bằng luật, ngày bất thường bằng z-score. | P4 thống kê |
+| 10:30–13:15 | `demo.sh fault-es`, sau đó `demo.sh fault-kafka` | ES mất 1 node: `yellow`, API và Kibana vẫn chạy, bật lại về `green` (đã đo 32 s). Kafka mất 1 broker: ISR 2 ≥ min ISR 2, producer vẫn ghi, bật lại đủ 3. Kafka ưu tiên nhất quán, ES ưu tiên sẵn sàng (CAP). Mất 1 Spark worker đã đo: job vẫn xong 72/72 task. | Chịu lỗi, CAP |
+| 13:15–14:00 | K4, panel đối soát C5 | Đối soát với đáp án: 0 thiếu, 0 thừa ở cả 4 nguồn. | Toàn vẹn dữ liệu |
+| 14:00–14:30 | Slide Limitations | 3 VM trên 1 máy vật lý; P95 30,8 s khi batch tranh CPU (6–8 s khi không có batch); Silo là điểm lỗi đơn; WAPE chưa đạt 10%. | Trung thực |
 
-## 2. Chịu lỗi (M7): mỗi lần tắt 1 thành phần
+Nếu bị cắt giờ, bỏ theo thứ tự: K7, panel C5 (chỉ nói số), `fault-kafka`.
 
-Làm lần lượt, bật lại trước khi tắt cái tiếp theo. Ghi giờ thật mỗi lần tắt/bật để đối soát.
+**Vòng phản hồi, nói thẳng**: danh sách điều xe là quyết định, nhưng trong giả lập quyết định đó không làm thay đổi
+nhu cầu. Vòng được khép bằng việc chấm sai số thực tế so với dự báo; khi sai số vượt ngưỡng thì retrain, và model mới
+chỉ được dùng nếu tốt hơn. Nếu Airflow chưa có run nào chạy tới `o6_trigger_retrain`, giải thích: bước đó bị bỏ qua
+vì WAPE đang dưới ngưỡng.
 
-| # | Tắt | Lệnh tắt (máy) | Khán giả thấy | Bật lại | Vì sao không mất dữ liệu |
-|---|---|---|---|---|---|
-| 1 | 1 broker Kafka | Console tab **Máy** → node2 → Kafka **Tắt** (hoặc `scripts/cluster.sh down node2 kafka`) | Console thẻ Kafka: 2/3 broker, partition thiếu ISR; K2 vẫn cập nhật | node2 → Kafka **Bật** (`scripts/cluster.sh up node2 kafka`) | quorum KRaft tĩnh 3 voter còn 2 (đa số), RF 3, `min.insync.replicas=2`: producer vẫn ghi được, broker bật lại tự bắt kịp ISR |
-| 2 | 1 node ES | node3 → Elasticsearch **Tắt** (`scripts/cluster.sh down node3 elasticsearch`) | ES `yellow`, 2 node; Kibana, API, stream, Airflow vẫn trả lời (client ES dùng cả 3 node qua `ES_HOSTS`; console/healthcheck gọi HTTP thô vào node1 nên vẫn tránh tắt ES node1) | node3 → Elasticsearch **Bật** | 1 replica mỗi index (`ES_REPLICAS=1`), replica được promote; về `green` sau khi node quay lại (đã đo: ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn trả 200; về `green` sau 32 s kể từ lệnh bật) |
-| 3 | 1 Spark worker | node3 → Spark worker **Tắt** (nên làm khi DAG `lambda_recompute` đang chạy, trigger trên Airflow) | Spark UI: worker `DEAD`, task chạy lại trên worker node2; DAG vẫn xong | node3 → Spark worker **Bật** | Spark tự chạy lại task mất; đã thử trên 2 máy: job vẫn đủ 72 partition, cùng checksum (`docs/DATA_INSIGHTS.md`) |
-| 4 | Crawler | node3 → Crawler **Tắt** | Console: độ trễ crawler tăng; K4 đứng; K2 chững lại | node3 → Crawler **Bật** | Crawler lưu vị trí đọc (cursor, file, `Last-Event-ID`) ngoài máy; nguồn giữ dữ liệu: G1 72 giờ ảo, G2 7 ngày ảo, **G3 chỉ 1 giờ ảo** = 1,5 phút thật ở 40× |
+## 2. Không làm live
 
-**Chú ý crawler:** container `crawler` chạy cả 4 crawler (mỗi nguồn một thread), nên tắt nó là tắt cả 4.
-Giữ thời gian tắt **dưới 1,5 phút thật** (giới hạn replay G3 ở `SIM_SPEEDUP=40`); tắt lâu hơn sẽ mất dữ
-liệu Myle/Helix thật, đúng như đặc tả nguồn. Muốn chỉ tắt 1 nguồn thì cần chạy crawler với `--only`.
+| Thao tác | Lý do |
+|---|---|
+| Tắt crawler | Myle/Helix chỉ giữ 1 giờ ảo (1,5 phút thật), dễ mất dữ liệu thật |
+| Restart stream | Mất khoảng 3 phút |
+| Trigger batch, tắt Spark worker khi batch đang chạy | 20–27 phút, ăn CPU, stream trễ |
+| `make reconcile` | Chậm; chỉ cho xem kết quả |
+| Tắt ES node1 | Console và healthcheck gọi thẳng vào node1 |
+| Tắt hai thành phần chồng nhau | Bật xong thành phần trước rồi mới tắt thành phần sau |
 
-Nút **Tắt/Bật** chạy `deploy.sh down|up <vai-trò>` trên máy qua SSH; log ở tab **Thao tác**. Tắt bằng
-`down` xoá container nhưng giữ volume, nên Kafka/ES bật lại giữ dữ liệu. Ghi giờ trong log thao tác để đối soát.
-
-### 2a. Speed layer chịu lỗi: tắt `stream` ~1 giờ ảo rồi bật lại
-
-Chạy trên vinlap (thư mục repo). Ở `SIM_SPEEDUP=40`, 1 giờ ảo = 1,5 phút thật.
-
-```bash
-ES=http://10.13.31.11:9200
-# 0) mốc trước khi tắt: số chuyến, batch_id cuối của s2_speed, giờ ảo
-curl -s "$ES/realtime-trips/_count"
-curl -s "$ES/stream-metrics/_search?size=1&sort=batch_id:desc&q=query:s2_speed&filter_path=hits.hits._source"
-curl -s http://10.13.31.13:8000/clock
-
-# 1) tắt (hoặc Console → node2 → Stream **Tắt**); crawler vẫn ghi vào Kafka
-scripts/cluster.sh down node2 stream
-sleep 90        # ~1 giờ ảo
-# 2) bật lại; Spark đọc checkpoint s3a://<bucket>/checkpoints/s2_speed_wm và đi tiếp từ offset đã commit
-scripts/cluster.sh up node2 stream
-scripts/cluster.sh status node2 stream
-```
-
-Khán giả thấy: console thẻ Pipeline độ trễ stream tăng trong lúc tắt rồi giảm về mức cũ; `batch_id`
-trong `stream-metrics` **tiếp nối** số cũ (không về 0), batch đầu sau khi bật lớn hơn bình thường
-(đọc bù phần Kafka tồn trong lúc tắt).
-
-```bash
-curl -s "$ES/stream-metrics/_search?size=3&sort=batch_id:desc&q=query:s2_speed&filter_path=hits.hits._source"
-```
-
-**Chứng minh không đếm trùng.** Chọn giờ ảo `T0..T1` bao trọn lúc tắt (ví dụ giờ đã đóng ngay trước
-và sau). Hai số dưới phải bằng nhau, trước và sau khi tắt/bật:
-
-```bash
-T0=2023-09-01T10:00:00-04:00; T1=2023-09-01T12:00:00-04:00
-# (a) số chuyến active có pickup trong khoảng (mỗi trip_uid đúng 1 doc)
-curl -s -H 'Content-Type: application/json' "$ES/realtime-trips/_count" -d '{"query":{"bool":{"filter":[
-  {"term":{"record_status":"active"}},
-  {"range":{"pickup_datetime":{"gte":"'$T0'","lt":"'$T1'"}}}]}}}'
-# (b) tổng pickups các cửa sổ 1h trong cùng khoảng
-curl -s -H 'Content-Type: application/json' "$ES/realtime-zone-demand/_search?size=0&filter_path=aggregations" -d '{
-  "query":{"bool":{"filter":[{"term":{"grain":"1h"}},
-    {"range":{"window_start":{"gte":"'$T0'","lt":"'$T1'"}}}]}},
-  "aggs":{"pickups":{"sum":{"field":"pickups"}},"docs":{"value_count":{"field":"zone_id"}}}}'
-# (c) không có cửa sổ trùng: mỗi (grain, zone, window_start) chỉ 1 doc
-curl -s -H 'Content-Type: application/json' "$ES/realtime-zone-demand/_search?size=0&filter_path=aggregations" -d '{
-  "query":{"range":{"window_start":{"gte":"'$T0'","lt":"'$T1'"}}},
-  "aggs":{"dup":{"terms":{"script":"doc[\"grain\"].value+\"-\"+doc[\"zone_id\"].value+\"-\"+doc[\"window_start\"].value","min_doc_count":2,"size":5}}}}'
-```
-
-Kỳ vọng: (a) = (b).pickups, (c) rỗng. Vì sao:
-
-- Checkpoint ở S3 lưu offset Kafka và trạng thái watermark/dedup. Micro-batch đang ghi dở lúc tắt sẽ
-  được **chạy lại** (at-least-once ở sink), nên sink phải idempotent.
-- `realtime-trips`: `_id = trip_uid`, `version = record_version`, `version_type = external_gte`. Ghi
-  lại cùng bản → cùng version, `gte` cho phép ghi đè chính nó (không tạo doc mới); bản cũ hơn đến sau
-  → 409, bị bỏ qua (`ignore_status=(409,)`). Kết quả: mỗi chuyến đúng 1 doc, luôn bản mới nhất.
-- `realtime-zone-demand`: không cộng dồn; mỗi micro-batch **tính lại** cửa sổ bị ảnh hưởng từ
-  `realtime-trips` và ghi đè theo `_id = grain-zone-window_start`. Chạy lại bao nhiêu lần cũng ra
-  cùng số. Alias `zone-demand` chỉ lấy `grain = 1h` nên tổng trên alias không cộng 5m/1h_slide15m.
-
-### 2b. Phân bố shard ES và leader/ISR Kafka
-
-```bash
-# primary (p) / replica (r) của mỗi index nằm trên node khác nhau
-curl -s "$ES/_cat/shards/realtime-*,batch-*,lambda-state?v&h=index,shard,prirep,state,node&s=index"
-```
-
-Kafka trước và sau khi tắt broker node2 (`scripts/cluster.sh down node2 kafka`):
-
-```bash
-ssh -i ~/.ssh/taxi_cluster ubuntu@10.13.31.11 \
-  'docker exec nyc-taxi-cluster-kafka-1 /opt/kafka/bin/kafka-topics.sh \
-     --bootstrap-server 10.13.31.11:9092 --describe --topic raw.curb.api'
-```
-
-Trước: `Leader` rải trên 1/2/3, `Isr: x,y,z` đủ 3. Sau khi tắt node2: partition từng có leader 2
-chuyển leader sang 1 hoặc 3, `Isr` còn 2 phần tử (vẫn ≥ `min.insync.replicas=2`, producer ghi
-được). Bật lại: `Isr` về 3 (leader không tự trả về 2 cho tới khi preferred leader election chạy).
-
-## 3. Chứng minh không mất dữ liệu
-
-1. Đợi crawler bắt kịp (console: độ trễ crawler về mức trước khi tắt).
-2. vinlap: `make reconcile FROM=kafka UNTIL=<giờ ảo hiện tại, ISO>` (C5).
-   Kỳ vọng: mỗi nguồn 0 thiếu, 0 thừa so với ground truth; bản ghi hỏng có chủ đích nằm ở DLQ
-   (`raw.dlq`). Tham chiếu dev: lượt phát lại 00:00–04:00 ngày 01/09/2023 cho 0 thiếu/0 thừa mỗi nguồn,
-   4 chuyến Curb vào DLQ như dự kiến.
-3. `venv/bin/python scripts/healthcheck.py`: Kafka ISR đủ, ES `green`, Spark đủ worker, crawler
-   `/health`, `lambda-state`.
-4. `make check-lambda`: alias và API vẫn khớp quanh `batch_cutoff`.
-
-Kết quả trên cụm: C5 tuần dev 0 thiếu / 0 thừa ở cả 4 nguồn; Kafka đủ ISR lại sau 21 s kể từ lệnh bật;
-ES: ES chuyển `yellow`, số bản ghi không đổi, API và Kibana vẫn trả 200; về `green` sau 32 s kể từ lệnh bật.
-
-## 4. Phương án dự phòng
+## 3. Dự phòng
 
 | Sự cố | Xử lý |
 |---|---|
-| Kibana chậm/không mở | Dùng ảnh `docs/figures/dashboards/k*.png` + `curl` Query API (`/demand`, `/kpi`, `/forecast`, `/dispatch/top`) |
-| K2 không tăng | Kiểm console thẻ Pipeline: đồng hồ simulator; `scripts/cluster.sh status node3 simulator` và `status node2 stream` |
-| Node không quay lại sau khi bật | `scripts/cluster.sh status <node>`; xem `docker logs` trên VM; bỏ qua bước đó, nói kết quả đã kiểm thử trước |
-| ES đỏ (`red`) | Không tắt thêm node; bật lại node vừa tắt rồi đợi `green` |
-| Máy OOM | Tắt `forecast`/`alerts` trên máy đó (`scripts/cluster.sh down <node> forecast alerts`), demo tiếp phần còn lại |
-| Mất mạng tới cụm | Chiếu video quay buổi tổng duyệt (quay ở buổi tổng duyệt, ghi đường dẫn vào đây) |
+| K2/K4 đứng yên | `demo.sh check`; nếu simulator đã hết dữ liệu: dùng ảnh và nói số đã đo |
+| Kibana trống | Mở lại link từ `demo.sh links` (sai khung giờ) |
+| Batch chạy giữa demo | Pause DAG; nếu stream đã chậm thì giải thích đó là batch tranh CPU (P95 30,8 s) |
+| ES không về `green` sau 2 phút | Không tắt thêm gì, nói số đã đo (32 s) rồi chuyển phần |
+| VM thiếu RAM | `scripts/cluster.sh down node3 forecast alerts` rồi demo tiếp |
+| Mất mạng hoặc tunnel | Video tổng duyệt và ảnh `docs/figures/dashboards/k*.png` |
 
-Tổng duyệt trước ngày demo ít nhất 1 lần, ghi lại số đo vào `docs/REPORT.md` mục 10.
+## 4. Câu hỏi hay gặp
+
+1. **Feedback loop nằm ở đâu?** Dự báo → Top 10 điều xe → chấm sai số so với thực tế → `o6_drift_gate` → `ml_retrain`;
+   model mới chỉ dùng khi tốt hơn. Trong giả lập, quyết định điều xe không tác động ngược lên nhu cầu.
+2. **Vì sao Lambda mà không phải Kappa? Làm sao không đếm trùng?** Batch tính lại từ bronze bất biến nên sửa được
+   lỗi logic và dữ liệu đến muộn. Alias lọc batch `< cutoff`, realtime `≥ cutoff`, đổi bằng một lệnh nguyên khối.
+3. **Có exactly-once không? Mất broker có mất dữ liệu không?** Producer idempotent `acks=all`, RF3, min ISR 2;
+   checkpoint Spark trên S3; ghi ES theo `trip_uid` và version nên ghi lại không nhân đôi. Kết quả tương đương
+   exactly-once; đối soát C5 cho 0 thiếu / 0 thừa.
+4. **3 VM trên 1 máy thì chịu lỗi có ý nghĩa gì? P95 30,8 s có còn là real-time?** Đây là chịu lỗi ở mức tiến trình
+   và VM, chưa phải mức phần cứng; đổi `conf/cluster.yaml` là chạy được trên máy thật. P95 là 6–8 s khi không có
+   batch, phần còn lại do tranh CPU.
+5. **Dữ liệu giả lập thì 3V có thật không? Vì sao LightGBM thay vì MLlib?** Bản ghi là dữ liệu TLC thật, chỉ cách
+   phát là giả lập, có lỗi cài sẵn và đáp án để đối soát. MLlib GBT 18,27% gần bằng baseline; LightGBM 13,96%;
+   MLlib được giữ làm đối chứng.
