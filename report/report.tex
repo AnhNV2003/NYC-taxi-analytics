@@ -173,7 +173,7 @@ Applications & Airflow, Kibana & Alerts, forecast, API & Simulator, crawlers \\ 
 \caption{Roles on the cluster}\label{tab:nodes}
 \end{table}
 
-Each machine has 4 virtual CPUs. Every container has a memory limit, and the limits on one machine add up to less than its RAM. A container that runs out of memory is then stopped on its own, instead of the kernel killing an unrelated process (Section~\ref{sec:lesson-memory}).
+Each machine has 4 virtual CPUs. Every container has a memory limit set from its measured peak use. A container that runs out of memory is then stopped on its own, instead of the kernel killing an unrelated process (Section~\ref{sec:lesson-memory}).
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
 \begin{lstlisting}[caption={Excerpt of the cluster configuration (conf/cluster.yaml)}]
