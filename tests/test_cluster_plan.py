@@ -36,10 +36,12 @@ def test_render_static_voters_silo_and_heap():
     assert n2["NODE_ADDRESS"] == n2["BIND_HOST"] == "10.13.31.12"
     assert n2["KAFKA_REPLICATION"] == "3" and n2["KAFKA_MIN_ISR"] == "2"
     assert n2["ES_REPLICAS"] == "1" and n2["ES_INITIAL_MASTERS"] == "node1,node2,node3"
-    assert n2["ES_HEAP"] == "1g" and n2["KAFKA_HEAP"] == "512m"
-    assert n2["SPARK_WORKER_MEMORY"] == "2g" and n2["SPARK_WORKER_CONTAINER_MEMORY"] == "3072m"
-    assert n2["STREAM_DRIVER_MEMORY"] == "1g"
-    assert env["node3"]["ES_HEAP"] == "1536m"
+    assert n2["ES_HEAP"] == "900m" and n2["KAFKA_HEAP"] == "512m"
+    n3 = env["node3"]
+    assert n3["SPARK_WORKER_MEMORY"] == "1280m" and n3["SPARK_WORKER_CONTAINER_MEMORY"] == "2304m"
+    assert "SPARK_WORKER_MEMORY" not in n2
+    assert n2["STREAM_DRIVER_MEMORY"] == "768m"
+    assert env["node3"]["ES_HEAP"] == "1g"
     assert "SPARK_WORKER_MEMORY" not in env["node1"]
     assert n2["SPARK_MASTER_URL"] == "spark://10.13.31.11:37077"
     assert n2["SIM_URL"] == "http://10.13.31.13:8000"
@@ -83,7 +85,7 @@ def test_load_and_cli(tmp_path, capsys):
     capsys.readouterr()
     main(["nodes", str(ROOT / "conf/cluster.yaml")])
     assert capsys.readouterr().out.splitlines()[0] == (
-        "node1 10.13.31.11 kafka,elasticsearch,kibana,airflow,serving"
+        "node1 10.13.31.11 kafka,elasticsearch,kibana,airflow"
     )
 
 

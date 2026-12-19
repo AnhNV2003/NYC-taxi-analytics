@@ -126,7 +126,7 @@ def test_overview_uses_cluster_addresses(client, monkeypatch):
 def test_nodes_come_from_config(client):
     data = client.get("/api/nodes").json()
     assert [n["hostname"] for n in data["nodes"]] == ["node1", "node2", "node3"]
-    assert data["nodes"][1]["roles"][:3] == ["kafka", "elasticsearch", "spark"]
+    assert data["nodes"][1]["roles"][:3] == ["kafka", "elasticsearch", "stream"]
     assert "silo" not in data["roles"]
 
 

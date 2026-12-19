@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ES=${ES:-http://10.13.31.11:9200}
-API=${API:-http://10.13.31.11:8001}
+API=${API:-http://10.13.31.12:8001}
 SIM=${SIM:-http://10.13.31.13:8000}
 KIBANA=${KIBANA:-http://127.0.0.1:5601}
 KEY="$HOME/.ssh/taxi_cluster"

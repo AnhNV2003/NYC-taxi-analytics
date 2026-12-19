@@ -16,31 +16,52 @@ nodes:
   - hostname: node1
     address: 10.13.31.11
     kafka_node_id: 1
-    roles: [kafka, elasticsearch, kibana, airflow, serving]
+    roles: [kafka, elasticsearch, kibana, airflow]
     heap:
-      elasticsearch: 1g
+      elasticsearch: 900m
       kafka: 512m
     env:
-      AIRFLOW_SPARK_DRIVER_MEMORY: 1g
-      BATCH_SPARK_EXECUTOR_MEMORY: 1536m
+      AIRFLOW_SPARK_DRIVER_MEMORY: 768m  # driver nằm trong container airflow
+      BATCH_SPARK_EXECUTOR_MEMORY: 1g  # VM 6 GB: executor 1.5g bị OOM
+      BATCH_SPARK_EXECUTOR_CORES: 1
+      BATCH_SPARK_EXECUTOR_OVERHEAD: 384m
+      # trần RAM container; đỉnh đo được khi batch chạy ~6,4 GB < 6,9 GB của VM
+      MEM_KAFKA: 700m
+      MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
+      MEM_KIBANA: 1200m  # Kibana 9.4+: heap Node = 75% trần container
+      # Airflow ~1,6 GB + driver Spark ~1 GB (standalone không có cluster mode cho Python)
+      MEM_AIRFLOW: 3g
+      MEM_SPARK_MASTER: 384m
 
   - hostname: node2
     address: 10.13.31.12
     kafka_node_id: 2
-    roles: [kafka, elasticsearch, spark, stream]
+    roles: [kafka, elasticsearch, stream, alerts, forecast, serving]  # VM 6 GB: không chạy kèm Spark worker
     heap:
-      elasticsearch: 1g
+      elasticsearch: 900m
       kafka: 512m
-      spark_worker: 2g  # node2 còn chạy stream/simulator/alerts
     env:
       STREAM_SPARK_MASTER: local[2]
-      STREAM_DRIVER_MEMORY: 1g
+      STREAM_DRIVER_MEMORY: 768m
+      # tổng 5,7 GB < 5,9 GB của VM (đo RSS khi chạy)
+      MEM_KAFKA: 700m
+      MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
+      MEM_STREAM: 1900m  # driver 1g + Python + off-heap
+      MEM_ALERTS: 300m
+      MEM_FORECAST: 1200m  # đỉnh ~0,8 GB lúc nạp lịch sử
+      MEM_API: 200m
 
   - hostname: node3
     address: 10.13.31.13
     kafka_node_id: 3
-    roles: [kafka, elasticsearch, spark, simulator, crawler, alerts, forecast]
+    roles: [kafka, elasticsearch, spark, simulator, crawler]
     heap:
-      elasticsearch: 1536m
+      elasticsearch: 1g
       kafka: 512m
-      spark_worker: 3g
+      spark_worker: 1280m  # container = 1280m + 1g (JVM worker, overhead, Python)
+    env:
+      # tổng 5,4 GB < 5,9 GB của VM
+      MEM_KAFKA: 700m
+      MEM_ES: 2g  # Elastic: heap <= 50% RAM container
+      MEM_SIMULATOR: 300m
+      MEM_CRAWLER: 160m

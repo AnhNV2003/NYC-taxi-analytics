@@ -58,7 +58,13 @@ def spark_task(task_id, job):
             "conn_id": "spark_batch",
             "deploy_mode": "client",
             "executor_memory": os.getenv("BATCH_SPARK_EXECUTOR_MEMORY", "2g"),
+            # 1 core/executor: bớt tiến trình Python, vừa trần RAM container worker
+            "executor_cores": int(os.getenv("BATCH_SPARK_EXECUTOR_CORES", "2")),
             "properties_file": "/run/taxi-spark/spark-defaults.conf",
+            # off-heap JVM; bỏ pyspark.memory: PySpark áp RLIMIT_AS (bộ nhớ ảo), gây MemoryError
+            "conf": {
+                "spark.executor.memoryOverhead": os.getenv("BATCH_SPARK_EXECUTOR_OVERHEAD", "512m"),
+            },
             "env_vars": env,
         }
     return SparkSubmitOperator(
