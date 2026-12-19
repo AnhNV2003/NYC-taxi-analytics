@@ -30,6 +30,44 @@ make smoke               # Spark <-> Silo and Kafka, ES, Kibana
 make up-all              # + Airflow
 ```
 
+## Dựng trên host mới (cụm 3 VM)
+
+Host: Ubuntu có NetworkManager, Docker + Compose v2, Multipass, Python ≥ 3.12, Java 17+; khuyến nghị
+≥ 12 CPU, ≥ 28 GB RAM, ≥ 150 GB đĩa trống; cần Internet (dữ liệu TLC, Maven Central, Open-Meteo).
+
+```bash
+git clone https://github.com/AnhNV2003/NYC-taxi-analytics.git nyc-taxi-analytics
+cd nyc-taxi-analytics
+scripts/bootstrap.sh prereq venv env spark vms     # có sudo một lần: bridge localbr + systemd unit
+setsid nohup scripts/bootstrap.sh > bootstrap.log 2>&1 < /dev/null &   # phần còn lại, chạy nền
+```
+
+`scripts/bootstrap.sh` chạy lần lượt các bước, bước nào đã xong thì bỏ qua; lỗi giữa chừng thì chạy lại
+đúng lệnh đó. Chạy riêng một bước: `scripts/bootstrap.sh <bước...>`.
+
+| Bước | Việc | Chạy ở |
+|---|---|---|
+| `prereq` | Kiểm công cụ, CPU, RAM, đĩa | host |
+| `venv` | `python3 -m venv venv` + `requirements-dev.txt` | host |
+| `env` | `.env` từ `.env.example`, mật khẩu sinh ngẫu nhiên, giá trị cho cụm | host |
+| `spark` | `.spark/spark-defaults.conf` (secret mới) + 8 jar connector từ Maven Central (kiểm SHA-1) | host |
+| `vms` | `infra/vm/mkvm.sh`: bridge `localbr`, cho phép forward, khoá SSH, 3 VM, pin host key | host |
+| `silo` | Silo (S3) trên host, tạo bucket | host |
+| `images` | Build `nyc-taxi-app` một lần, chép sang từng VM (`docker save` → `docker load`) | host → VM |
+| `dataset` | Tải 9,7 GB parquet TLC + bảng zone | host |
+| `bronze` | Nạp 92 tháng lịch sử vào Silo `bronze/historical` | host |
+| `simstore` | Build kho simulator `SIM_START → SIM_END`, đẩy truth/portal lên Silo | host |
+| `cluster` | `cluster.sh render`, `push all`, `up all` | VM |
+| `external` | Thời tiết, ngày lễ, zone (X1, X2) | host |
+| `batch` | DAG `lambda_recompute` lần đầu với cutoff = `SIM_START` (B1 → DC6 → B3 → O3 → O4) | VM (Spark) |
+| `model` | Dataset DC7 + train LightGBM A2 | host |
+| `analytics` | EDA, A1, A5, A7, A9 (chỉ tính khi gold chưa có), đẩy lên ES, import 9 dashboard | host |
+| `demo` | `scripts/demo.sh up`: bật cụm, chờ mọi phần cần show sẵn sàng | VM |
+
+Đã kiểm trên cụm hiện có: mọi bước nhận đúng trạng thái và bỏ qua; `venv`, `env`, `spark`, `analytics`
+chạy thật. Chưa chạy trọn một lượt từ host trắng, nên chưa có số đo thời gian cho `dataset`, `bronze`,
+`batch` lần đầu (toàn bộ lịch sử trên 1 Spark worker) và `analytics`.
+
 ## Triển khai nhiều máy
 
 Cụm **tĩnh** 3 VM Multipass (node1–3, bridge `localbr` 10.13.31.0/24), khai báo sẵn trong

@@ -6,6 +6,7 @@
   manifest.json                               số liệu tổng, cấu hình đã dùng
 
 `--extend`: nối thêm từ mốc `end` trong manifest tới SIM_END, giữ nguyên dữ liệu đã có.
+`--upload`: chỉ chép truth/ và portal/ lên Silo `sim_store/` (batch C5, DC6 đọc từ đó).
 
 Tất định: RNG seed = (seed, tháng); build lại 2 lần ra cùng nội dung.
 """
@@ -281,10 +282,32 @@ def build(cfg: SimConfig, extend: bool = False) -> dict:
     return stats
 
 
+def upload(cfg: SimConfig, store=None) -> int:
+    """Chép truth/ và portal/ lên Silo; file cùng kích thước đã có thì bỏ qua."""
+    from taxi.storage import key, object_store
+
+    store = store or object_store()
+    copied = 0
+    for name in ("truth", "portal"):
+        for path in sorted((cfg.store_dir / name).glob("*.parquet")):
+            target = key("sim_store", name, path.name)
+            if store.get_file_info(target).size == path.stat().st_size:
+                continue
+            with path.open("rb") as src, store.open_output_stream(target) as dst:
+                shutil.copyfileobj(src, dst)
+            copied += 1
+    return copied
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--extend", action="store_true", help="nối thêm tới SIM_END, không xoá")
-    stats = build(load_config(), parser.parse_args().extend)
+    parser.add_argument("--upload", action="store_true", help="chỉ chép truth/portal lên Silo")
+    args = parser.parse_args()
+    if args.upload:
+        print(json.dumps({"uploaded": upload(load_config())}))
+        return 0
+    stats = build(load_config(), args.extend)
     print(json.dumps({k: stats[k] for k in ("trips", "records", "start", "end")}))
     return 0
 

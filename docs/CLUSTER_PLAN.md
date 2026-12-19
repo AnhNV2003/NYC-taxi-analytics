@@ -27,15 +27,15 @@ render lại, `push` lại.
 
 ### Spec VM Multipass
 
-```bash
-multipass launch 24.04 --name node1 --cpus 4 --memory 7G --disk 60G --network name=localbr,mode=manual
-multipass launch 24.04 --name node2 --cpus 4 --memory 6G --disk 60G --network name=localbr,mode=manual
-multipass launch 24.04 --name node3 --cpus 4 --memory 6G --disk 60G --network name=localbr,mode=manual
-```
+`infra/vm/mkvm.sh` (gọi từ `scripts/bootstrap.sh vms`) dựng toàn bộ, chạy lại an toàn:
 
-Gán IP tĩnh 10.13.31.11–13 bằng netplan trong VM, cài Docker + Compose v2, thêm public key
-`~/.ssh/taxi_cluster.pub` vào `~ubuntu/.ssh/authorized_keys`, và trên mỗi VM:
-`sudo sysctl -w vm.max_map_count=262144` (ghi vào `/etc/sysctl.d/` để giữ), kiểm `timedatectl` đã sync.
+- Bridge `localbr` (NetworkManager, host 10.13.31.1/24, không gắn card mạng thật) và
+  `localbr-forward.service` mở FORWARD cho bridge (Docker đặt policy DROP).
+- Khoá `~/.ssh/taxi_cluster`; VM Ubuntu 24.04: node1 4 vCPU/7G/40G, node2–3 4 vCPU/6G/35G
+  (đổi bằng `VM_SPEC_<node>="<vCPU> <RAM> <disk>"`).
+- Cloud-init `infra/vm/cloud-init.yaml`: IP tĩnh theo `conf/cluster.yaml` (netplan khớp MAC), Docker +
+  Compose v2, `vm.max_map_count=262144` cho Elasticsearch.
+- Pin host key của VM vào `deploy/known_hosts` qua `multipass exec` (kênh tin cậy), rồi kiểm SSH + Docker.
 
 ## 2. Ràng buộc (`serving.cluster_plan.validate`)
 

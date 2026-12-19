@@ -1,0 +1,27 @@
+#cloud-config
+# mẫu cho infra/vm/mkvm.sh: sed thay các chỗ giữ chỗ host, MAC, địa chỉ, khoá SSH
+hostname: @HOST@
+ssh_authorized_keys:
+  - @KEY@
+package_update: true
+packages: [docker.io, docker-compose-v2, rsync, jq, curl]
+write_files:
+  - path: /etc/netplan/60-localbr.yaml
+    permissions: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          localbr0:
+            match: {macaddress: "@MAC@"}
+            set-name: localbr0
+            addresses: [@ADDRESS@/24]
+  # Elasticsearch cần vm.max_map_count >= 262144
+  - path: /etc/sysctl.d/99-es.conf
+    content: |
+      vm.max_map_count=262144
+runcmd:
+  - netplan apply
+  - sysctl --system
+  - usermod -aG docker ubuntu
+  - systemctl enable --now docker

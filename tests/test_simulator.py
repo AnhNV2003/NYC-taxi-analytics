@@ -11,9 +11,10 @@ import pyarrow.parquet as pq
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from pyarrow import fs
 
 from simulator.app import create_app
-from simulator.build import build, build_period, load_period
+from simulator.build import build, build_period, load_period, upload
 from simulator.clock import VirtualClock
 from simulator.config import DEFAULT_CONFIG, SimConfig
 from simulator.store import load_truth
@@ -173,3 +174,15 @@ def test_clock_resumes_from_pause(tmp_path):
     again = VirtualClock.load_or_start(path, START, end, 60.0)
     assert START <= again.now() < START + timedelta(minutes=5)
     assert "paused_at" not in json.loads(path.read_text())
+
+
+def test_upload_copies_truth_and_portal_once(cfg, tmp_path):
+    from taxi.storage import key
+
+    store = fs.SubTreeFileSystem(str(tmp_path), fs.LocalFileSystem())
+    for name in ("truth", "portal"):
+        store.create_dir(key("sim_store", name))
+    assert upload(cfg, store) == 2
+    copied = store.get_file_info(key("sim_store", "truth", "2023-09.parquet"))
+    assert copied.size == (cfg.store_dir / "truth" / "2023-09.parquet").stat().st_size
+    assert upload(cfg, store) == 0

@@ -16,6 +16,8 @@ say() { printf "\n== %s\n" "$*"; }
 
 # giờ ảo hiện tại (New York, ISO có offset)
 vnow() { curl -fsS "$SIM/clock" | py "import json,sys; print(json.load(sys.stdin)[\"virtual_now\"][:19]+\"-04:00\")"; }
+# số dashboard dự án trong Kibana (K0-K8)
+dashboards() { curl -fsS "http://10.13.31.11:5601/api/saved_objects/_find?type=dashboard&per_page=1" 2>/dev/null | py "import json,sys; print(json.load(sys.stdin)[\"total\"])"; }
 
 case "${1:-}" in
   up)
@@ -26,11 +28,13 @@ case "${1:-}" in
     say "chờ sẵn sàng (tối đa ${UP_TIMEOUT:-900} s)"
     while :; do
       miss=()
-      curl -fsS "$ES/_cat/health?h=status" 2>/dev/null | grep -q green || miss+=(es-green)
+      grep -q green <<<"$(curl -fsS "$ES/_cat/health?h=status" 2>/dev/null)" || miss+=(es-green)
       [ -z "$(kafka kafka-topics.sh --describe --under-replicated-partitions 2>/dev/null)" ] || miss+=(kafka-isr)
       curl -fsS -o /dev/null "$API/lambda/state" 2>/dev/null || miss+=(api)
       curl -fsS -o /dev/null "http://10.13.31.11:5601/api/status" 2>/dev/null || miss+=(kibana)
-      curl -fsS "$SIM/clock" 2>/dev/null | grep -q '"finished":false' || miss+=(clock)
+      # thiếu dashboard thì không tự có: nạp bằng `scripts/bootstrap.sh analytics`
+      [ "$(dashboards)" -ge 9 ] 2>/dev/null || miss+=(dashboards)
+      grep -q '"finished":false' <<<"$(curl -fsS "$SIM/clock" 2>/dev/null)" || miss+=(clock)
       # stream và forecast đã ghi bản mới sau khi bật
       for x in "stream-metrics:@timestamp:stream" "dispatch-recommendations:processed_at:forecast"; do
         IFS=: read -r idx fld name <<<"$x"
@@ -51,8 +55,9 @@ import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\
     bash scripts/cluster.sh status all | grep -v "\"running\"" || true
     say "ES"; curl -s "$ES/_cat/health?v"
     say "Kafka ISR raw.curb.api"; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2
-    say "Đồng hồ ảo"; curl -s "$SIM/clock"; echo
-    say "Lambda"; curl -s "$API/lambda/state"; echo
+    say "Đồng hồ ảo"; curl -fsS "$SIM/clock" 2>/dev/null || echo "simulator đang tắt"; echo
+    say "Lambda"; curl -fsS "$API/lambda/state" 2>/dev/null || echo "API đang tắt"; echo
+    say "Kibana: $(dashboards) dashboard"
     say "RAM"; for n in 11 12 13; do echo "node${n: -1}: $(node $n free -m | awk "/Mem/{print \$3\"/\"\$2\" MB\"}")"; done ;;
   links)
     # dữ liệu là năm 2023 theo giờ ảo: đặt sẵn khung giờ, refresh 10 s
@@ -94,14 +99,15 @@ print(\"phát lúc:\",rows[0].get(\"forecast_made_at\") if rows else None)" ;;
     sleep 5; curl -s "$ES/_cat/health?v"; curl -s -o /dev/null -w "API /lambda/state: %{http_code}\n" "$API/lambda/state"
     read -rp "Enter để bật lại ES node3..."
     t0=$(date +%s); bash scripts/cluster.sh up node3 elasticsearch | tail -1
-    until curl -s "$ES/_cat/health" | grep -q green; do sleep 2; done
+    until grep -q green <<<"$(curl -s "$ES/_cat/health")"; do sleep 2; done
     echo "green sau $(( $(date +%s) - t0 )) s kể từ lệnh bật" ;;
   fault-kafka)
     say "tắt Kafka node2"; bash scripts/cluster.sh down node2 kafka | tail -1
     sleep 5; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2
     read -rp "Enter để bật lại Kafka node2..."
     t0=$(date +%s); bash scripts/cluster.sh up node2 kafka | tail -1
-    until kafka kafka-topics.sh --describe --under-replicated-partitions | grep -q . ; [ $? -ne 0 ]; do sleep 2; done
+    # lệnh chạy được và không còn partition thiếu replica
+    until out=$(kafka kafka-topics.sh --describe --under-replicated-partitions) && [ -z "$out" ]; do sleep 2; done
     echo "ISR đủ 3 sau $(( $(date +%s) - t0 )) s"; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2 ;;
   stop)
     # đồng hồ ảo dừng khi tắt simulator
