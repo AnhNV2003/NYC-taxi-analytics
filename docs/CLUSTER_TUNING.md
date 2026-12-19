@@ -28,6 +28,8 @@ hiện tượng, số đo, nguyên nhân gốc (có dẫn tài liệu chính th�
 | 9 | Driver vẫn bị giết ở bước `dc6`, cgroup Airflow chạm trần 2,4 GB (`memory.max` 12.821 lần) | Các tiến trình Airflow ~1,4–1,9 GB + driver Spark ~1 GB. Spark standalone không chạy driver Python ở cluster mode (`SparkSubmit`: "Cluster deploy mode is currently not supported for python applications on standalone clusters") nên driver phải nằm trong container Airflow | Trần Airflow 3 GB, driver 768m; đỉnh đo được **2.869 MB** |
 | 10 | Stream bị cgroup giết, JVM 1,48 GB trong trần 1,9 GB | `maxOffsetsPerTrigger` 300 message × tới 500 chuyến/message → micro-batch tới 150.000 chuyến khi đuổi theo backlog | `maxOffsetsPerTrigger` 100 (ở 40× chỉ có 10–20 trang/phút), driver 768m |
 | 11 | Run đứng yên 17 phút sau `b1` | DAG bị pause thì scheduler không chạy tiếp task của run đang dở | Chỉ pause sau khi run xong |
+| 12 | Build dữ liệu replay tháng 10/2023 bị cgroup giết ở trần 1,9 GB rồi 2,4 GB | `load_period` nạp cả tháng (3,5 triệu chuyến) vào pandas rồi mới lọc; `build_period` cần ~2,5 GB cho nửa tháng | Lọc trên Arrow trước khi sang pandas, `trip_uid` giữ theo vị trí dòng trong file gốc; build nối từng tuần (5 lần, mỗi lần vài giây) |
+| 13 | Simulator bị cgroup giết ở trần 300 MB khi replay tháng 10 | Cache 8 ngày × (curb ~25 MB + cmt ~9 MB) + nền ~120 MB ≈ 390 MB; cuối tháng 9 có ngày gần trống nên trước đó chưa lộ | Cache 4 ngày (đủ retention 72h của curb), trần 400 MB |
 
 Ghi chú: Airflow dùng SQLite làm metadata DB nên thỉnh thoảng báo `database is locked`
 khi heartbeat; tài liệu Airflow chỉ khuyên SQLite cho môi trường dev. Chưa thấy ảnh hưởng đến task.
@@ -40,7 +42,7 @@ Trần container (`conf/cluster.yaml`) và mức dùng đo bằng `docker stats`
 |---|---|
 | node1 (6.926 MB) | Airflow 3 GB / 1,36 GB (đỉnh khi batch 2.869 MB), ES 1,8 GB / 1,43 GB (heap 900m), Kibana 1,2 GB / 1,0 GB, Kafka 700m / 0,63 GB, Spark master 384m / 0,19 GB |
 | node2 (5.918 MB) | Stream 1,9 GB / 0,80 GB, ES 1,8 GB / 1,48 GB (heap 900m), Forecast 1,2 GB / 0,37 GB, Kafka 700m / 0,52 GB, Alerts 300m / 0,12 GB, API 200m / 0,06 GB |
-| node3 (5.918 MB) | Spark worker 2,3 GB / 0,36 GB (executor 1g + overhead 384m khi batch), ES 2 GB / 1,79 GB (heap 1g), Kafka 700m / 0,60 GB, Simulator 300m / 0,15 GB, Crawler 160m / 0,08 GB |
+| node3 (5.918 MB) | Spark worker 2,3 GB / 0,36 GB (executor 1g + overhead 384m khi batch), ES 2 GB / 1,79 GB (heap 1g), Kafka 700m / 0,60 GB, Simulator 400m / 0,15 GB, Crawler 160m / 0,08 GB |
 
 `free -m` khi không có batch: node1 5.110 / 6.926 MB, node2 3.891 / 5.918 MB, node3 3.237 / 5.918 MB.
 Heap ES giữ ≤ 50% trần container theo khuyến nghị của Elastic.

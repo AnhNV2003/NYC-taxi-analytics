@@ -26,7 +26,8 @@ def decode_cursor(cursor: str) -> tuple[pd.Timestamp, str]:
 class SourceStore:
     """Bản ghi của một nguồn, cache vài ngày gần nhất trong RAM."""
 
-    def __init__(self, root: Path, source: str, cache_days: int = 8):
+    # 4 ngày lịch đủ phủ retention 72h của curb; mỗi ngày curb ~25 MB, cmt ~9 MB
+    def __init__(self, root: Path, source: str, cache_days: int = 4):
         self.dir = root / source
         self.cache_days = cache_days
         self._cache: OrderedDict[str, pd.DataFrame] = OrderedDict()

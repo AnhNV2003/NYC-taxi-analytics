@@ -63,5 +63,5 @@ nodes:
       # tổng 5,4 GB < 5,9 GB của VM
       MEM_KAFKA: 700m
       MEM_ES: 2g  # Elastic: heap <= 50% RAM container
-      MEM_SIMULATOR: 300m
+      MEM_SIMULATOR: 400m  # cache 4 ngày ~140 MB + nền ~120 MB
       MEM_CRAWLER: 160m
