@@ -26,7 +26,7 @@ nodes:
       BATCH_SPARK_EXECUTOR_CORES: 1
       BATCH_SPARK_EXECUTOR_OVERHEAD: 384m
       # trần RAM container; đỉnh đo được khi batch chạy ~6,4 GB < 6,9 GB của VM
-      MEM_KAFKA: 700m
+      MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache
       MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
       MEM_KIBANA: 1200m  # Kibana 9.4+: heap Node = 75% trần container
       # Airflow ~1,6 GB + driver Spark ~1 GB (standalone không có cluster mode cho Python)
@@ -44,7 +44,7 @@ nodes:
       STREAM_SPARK_MASTER: local[2]
       STREAM_DRIVER_MEMORY: 768m
       # tổng 5,7 GB < 5,9 GB của VM (đo RSS khi chạy)
-      MEM_KAFKA: 700m
+      MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache
       MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
       MEM_STREAM: 1900m  # driver 768m + Python + off-heap
       MEM_ALERTS: 300m
@@ -61,7 +61,7 @@ nodes:
       spark_worker: 1280m  # container = 1280m + 1g (JVM worker, overhead, Python)
     env:
       # tổng 5,4 GB < 5,9 GB của VM
-      MEM_KAFKA: 700m
+      MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache
       MEM_ES: 2g  # Elastic: heap <= 50% RAM container
       MEM_SIMULATOR: 400m  # cache 4 ngày ~140 MB + nền ~120 MB
       MEM_CRAWLER: 160m
