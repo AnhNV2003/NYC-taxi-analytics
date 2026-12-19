@@ -8,9 +8,9 @@ render lại, `push` lại.
 
 | VM | IP (bridge `localbr`) | RAM | Vai trò | Heap |
 |---|---|---|---|---|
-| node1 | 10.13.31.11 | 9 GB | `kafka, elasticsearch, kibana, airflow` (+ Spark master), `serving` | ES 1g, Kafka 512m, Spark driver Airflow 1g |
-| node2 | 10.13.31.12 | 8 GB | `kafka, elasticsearch, spark, stream` | ES 1g, Kafka 512m, Spark worker 2g (container 3g), stream `local[2]` 1g |
-| node3 | 10.13.31.13 | 8 GB | `kafka, elasticsearch, spark, simulator, crawler, alerts, forecast` | ES 1536m, Kafka 512m, Spark worker 3g (container 4g) |
+| node1 | 10.13.31.11 | 7 GB | `kafka, elasticsearch, kibana, airflow` (+ Spark master) | ES 900m, Kafka 512m, Spark driver Airflow 768m |
+| node2 | 10.13.31.12 | 6 GB | `kafka, elasticsearch, stream, alerts, forecast, serving` | ES 900m, Kafka 512m, stream `local[2]` 768m |
+| node3 | 10.13.31.13 | 6 GB | `kafka, elasticsearch, spark, simulator, crawler` | ES 1g, Kafka 512m, Spark worker 1280m (container 2304m) |
 | host `host` | 10.13.31.1 | – | **Silo** (project `nyc-taxi-dev`, service `silo`) + web console | – |
 
 - **Silo không phải vai trò VM**: dữ liệu đã có trên host, VM gọi `MINIO_ENDPOINT=http://10.13.31.1:9000`
@@ -22,14 +22,15 @@ render lại, `push` lại.
   1@10.13.31.11:9093,2@10.13.31.12:9093,3@10.13.31.13:9093`, image tự format volume lần đầu. Topic `raw.*`
   tạo lúc `up kafka` đầu tiên với RF 3, `min.insync.replicas=2` (tắt 1 broker vẫn ghi được).
 - Elasticsearch: 3 node master-eligible, `ES_REPLICAS=1` (tắt 1 node: `yellow`, không mất dữ liệu).
-- Spark: master trên node1 (đi cùng `airflow`), worker trên node2, node3.
+- Spark: master trên node1 (đi cùng `airflow`), worker trên node3. Trần RAM từng container và lý do:
+  `docs/CLUSTER_TUNING.md`.
 
 ### Spec VM Multipass
 
 ```bash
-multipass launch 24.04 --name node1 --cpus 4 --memory 9G --disk 60G --network name=localbr,mode=manual
-multipass launch 24.04 --name node2 --cpus 4 --memory 8G --disk 60G --network name=localbr,mode=manual
-multipass launch 24.04 --name node3 --cpus 4 --memory 8G --disk 60G --network name=localbr,mode=manual
+multipass launch 24.04 --name node1 --cpus 4 --memory 7G --disk 60G --network name=localbr,mode=manual
+multipass launch 24.04 --name node2 --cpus 4 --memory 6G --disk 60G --network name=localbr,mode=manual
+multipass launch 24.04 --name node3 --cpus 4 --memory 6G --disk 60G --network name=localbr,mode=manual
 ```
 
 Gán IP tĩnh 10.13.31.11–13 bằng netplan trong VM, cài Docker + Compose v2, thêm public key
@@ -113,10 +114,10 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 |---|---|---|
 | kafka | 9092, 9093 | node1–3 |
 | elasticsearch | 9200, 9300 | node1–3 |
-| kibana / serving | 5601 / 8001 | node1 |
+| kibana / serving | 5601 / 8001 | node1 / node2 |
 | Spark master | 37077, 38080 | node1 |
 | simulator | 8000 | node3 |
-| Spark worker | 37078, 38081 + cổng ngẫu nhiên driver ↔ executor | node2, node3 |
+| Spark worker | 37078, 38081 + cổng ngẫu nhiên driver ↔ executor | node3 |
 | silo | 9000 | host 10.13.31.1 |
 
 ## 7. Kiểm tra sau khi dựng
@@ -126,8 +127,8 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 | Vai trò | `scripts/cluster.sh status all` | mọi dòng `running` |
 | Kafka | `healthcheck.py` (`kafka-cluster`) | 3 broker, topic `raw.*` RF 3, ISR đủ |
 | Elasticsearch | `curl 10.13.31.11:9200/_cat/health?v` | `green`, 3 node |
-| Spark | `http://10.13.31.11:38080` | 2 worker `ALIVE` |
-| RAM | `multipass info --all`, `docker stats` trên VM | node1 6,1/8,7 GB; node2 4,5/7,7 GB; node3 4,3/7,7 GB (`free -m`, đủ dịch vụ, không có job batch) |
+| Spark | `http://10.13.31.11:38080` | 1 worker `ALIVE` |
+| RAM | `multipass info --all`, `docker stats` trên VM | node1 5,1/6,9 GB; node2 3,9/5,9 GB; node3 3,2/5,9 GB (`free -m`, đủ dịch vụ, không có job batch) |
 
 > Ghi chú: simulator + alerts chuyển từ node2 sang node3 vì executor batch trên node2 bị OOM
 > (stream `local[2]` chiếm ~1,75 GB RSS). Executor batch 1536m.
