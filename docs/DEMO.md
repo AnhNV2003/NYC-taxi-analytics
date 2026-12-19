@@ -10,13 +10,14 @@ Mọi lệnh chạy trên `host`, trong thư mục repo, qua `scripts/demo.sh <l
 
 **T−1 ngày**: tổng duyệt đủ 15 phút trên cụm, quay video dự phòng, chụp lại `docs/figures/dashboards/k*.png`.
 
-**Trong vòng 4 giờ trước demo**: dữ liệu sống có từ 2023-09-22 tới 2023-09-30, ở 40× đủ khoảng 4,8 giờ thật.
+**Từ 1,5 tới 4 giờ trước demo**: dữ liệu replay đã nối tới hết tháng 10/2023 (đồng hồ chạy tới 2023-11-04). Ở 40×,
+mỗi giờ thật tiêu 40 giờ ảo; `demo.sh stop` dừng đồng hồ nên phần còn lại để dành cho lần sau.
 
 ```bash
 nohup scripts/demo.sh prep > ~/demo-prep.log 2>&1 &
 ```
 
-Lệnh `prep` làm ba việc: bật simulator và crawler, chờ một lần `lambda_recompute` thành công (20–27 phút), rồi pause
+Lệnh `prep` làm ba việc: bật simulator và crawler, chờ một lần `lambda_recompute` thành công (khoảng 1 giờ trên VM 6 GB), rồi pause
 DAG. DAG chạy mỗi 36 phút thật; nếu không pause, rất dễ có batch chạy giữa demo, tranh CPU và làm K2 giật.
 
 **T−30 phút**:
@@ -57,7 +58,7 @@ vì WAPE đang dưới ngưỡng.
 |---|---|
 | Tắt crawler | Myle/Helix chỉ giữ 1 giờ ảo (1,5 phút thật), dễ mất dữ liệu thật |
 | Restart stream | Mất khoảng 3 phút |
-| Trigger batch, tắt Spark worker khi batch đang chạy | 20–27 phút, ăn CPU, stream trễ |
+| Trigger batch, tắt Spark worker khi batch đang chạy | Khoảng 1 giờ, ăn CPU, stream trễ; cụm chỉ còn 1 worker |
 | `make reconcile` | Chậm; chỉ cho xem kết quả |
 | Tắt ES node1 | Console và healthcheck gọi thẳng vào node1 |
 | Tắt hai thành phần chồng nhau | Bật xong thành phần trước rồi mới tắt thành phần sau |
