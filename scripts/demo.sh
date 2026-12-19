@@ -23,7 +23,7 @@ case "${1:-}" in
     bash scripts/cluster.sh up node3 simulator crawler
     airflow dags unpause lambda_recompute
     start=$(date -u +%FT%TZ)
-    say "chờ 1 run lambda_recompute thành công (20-27 phút)"
+    say "chờ 1 run lambda_recompute thành công (khoảng 1 giờ)"
     until curl -fsS "$ES/batch-runs/_search?size=1&sort=started_at:desc" | py "
 import json,sys
 h=json.load(sys.stdin)[\"hits\"][\"hits\"]; s=h[0][\"_source\"] if h else {}
