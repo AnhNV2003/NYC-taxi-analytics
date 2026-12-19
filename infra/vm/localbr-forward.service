@@ -1,0 +1,12 @@
+[Unit]
+Description=Cho phep forward qua bridge localbr (cum VM taxi)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i localbr -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i localbr -j ACCEPT; iptables -C DOCKER-USER -o localbr -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -o localbr -j ACCEPT'
+
+[Install]
+WantedBy=multi-user.target

@@ -9,12 +9,12 @@ import hmac
 import json
 import os
 import secrets
-import shutil
 import subprocess
 import time
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+MAVEN = "https://repo1.maven.org/maven2"
 UI_KEY = "spark.org.apache.spark.ui.JWSFilter.param.secretKey"
 CONNECTORS = (
     "org.apache.hadoop_hadoop-aws-3.5.0.jar",
@@ -53,16 +53,34 @@ spark.executor.extraClassPath /opt/taxi-spark-jars/*
         )
 
 
-def stage_jars(ivy_jars: Path, output: Path) -> None:
-    missing = [name for name in CONNECTORS if not (ivy_jars / name).is_file()]
-    if missing:
-        raise RuntimeError("Thiếu thư viện trong Ivy cache: " + ", ".join(missing))
+def maven_url(name: str) -> str:
+    # tên file theo dạng Ivy: <group>_<artifact>-<version>.jar
+    group, rest = name.removesuffix(".jar").split("_", 1)
+    artifact, version = rest.rsplit("-", 1)
+    return f"{MAVEN}/{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar"
+
+
+def fetch_jars(output: Path) -> None:
+    """Tải connector từ Maven Central, kiểm SHA-1; file đã có thì bỏ qua."""
     output.mkdir(parents=True, exist_ok=True)
     for name in CONNECTORS:
         target = output / name
+        if target.is_file():
+            continue
+        url = maven_url(name)
+        with urlopen(url + ".sha1", timeout=60) as response:
+            expected = response.read().decode().split()[0]
         temporary = target.with_suffix(".tmp")
-        shutil.copyfile(ivy_jars / name, temporary)
+        digest = hashlib.sha1()
+        with urlopen(url, timeout=600) as response, temporary.open("wb") as file:
+            while chunk := response.read(1 << 20):
+                digest.update(chunk)
+                file.write(chunk)
+        if digest.hexdigest() != expected:
+            temporary.unlink()
+            raise RuntimeError(f"Sai SHA-1: {url}")
         temporary.replace(target)
+        print("đã tải", name)
 
 
 def encoded(data: bytes) -> bytes:
@@ -139,8 +157,7 @@ def main() -> None:
     commands = parser.add_subparsers(dest="action", required=True)
     init_parser = commands.add_parser("init")
     init_parser.add_argument("--config", required=True, type=Path)
-    jars_parser = commands.add_parser("stage-jars")
-    jars_parser.add_argument("--ivy-jars", required=True, type=Path)
+    jars_parser = commands.add_parser("fetch-jars")
     jars_parser.add_argument("--output", required=True, type=Path)
     status_parser = commands.add_parser("status")
     status_parser.add_argument("--config", required=True, type=Path)
@@ -153,8 +170,8 @@ def main() -> None:
     args = parser.parse_args()
     if args.action == "init":
         init(args.config)
-    elif args.action == "stage-jars":
-        stage_jars(args.ivy_jars, args.output)
+    elif args.action == "fetch-jars":
+        fetch_jars(args.output)
     elif args.action == "status":
         print(json.dumps(spark_status(args.master_ui, args.config), indent=2))
     else:
