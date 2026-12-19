@@ -46,7 +46,7 @@ nodes:
       # tổng 5,7 GB < 5,9 GB của VM (đo RSS khi chạy)
       MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache
       MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
-      MEM_STREAM: 1900m  # driver 768m + Python + off-heap
+      MEM_STREAM: 2300m  # đo: JVM 1,49 GB (heap 768m đầy, off-heap 349 MB) + Python ~430 MB
       MEM_ALERTS: 300m
       MEM_FORECAST: 1200m  # đỉnh ~0,8 GB lúc nạp lịch sử
       MEM_API: 200m
