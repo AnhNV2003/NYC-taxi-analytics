@@ -13,7 +13,7 @@ import yaml
 from fastapi.testclient import TestClient
 
 from simulator.app import create_app
-from simulator.build import build, build_period
+from simulator.build import build, build_period, load_period
 from simulator.clock import VirtualClock
 from simulator.config import DEFAULT_CONFIG, SimConfig
 from simulator.store import load_truth
@@ -138,6 +138,18 @@ def test_curb_corrections_are_filtered_before_pagination(cfg):
             break
         params["cursor"] = payload["next_cursor"]
     assert count == len(expected)
+
+
+def test_load_period_keeps_file_position_as_trip_uid(cfg):
+    lo, hi = START + timedelta(hours=6), START + timedelta(hours=12)
+    df, window = load_period(replace(cfg, start=lo, end=hi), "2023-09")
+    pickup = pq.read_table(cfg.dataset_dir / "2023" / "09" / "yellow_tripdata_2023-09.parquet")[
+        "tpep_pickup_datetime"
+    ].to_pandas()
+    rows = np.flatnonzero(((pickup >= lo) & (pickup < hi)).to_numpy())
+    assert window == (lo, hi) and 0 < len(df) < N
+    assert df["trip_uid"].tolist() == [f"202309-{i:09d}" for i in rows]
+    assert (df["pickup_datetime"] == pickup.iloc[rows].reset_index(drop=True)).all()
 
 
 def test_extend_keeps_existing_records(cfg, tmp_path):

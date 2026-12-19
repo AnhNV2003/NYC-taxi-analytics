@@ -95,22 +95,25 @@ def _publish_time(cfg: SimConfig, source: pd.Series, base: pd.Series, rng) -> pd
 def load_period(cfg: SimConfig, period: str) -> tuple[pd.DataFrame, tuple[datetime, datetime]]:
     year, month = period.split("-")
     path = cfg.dataset_dir / year / month / f"yellow_tripdata_{period}.parquet"
-    df = pq.read_table(path).to_pandas()
-    df.columns = [canonical_name(c) or c for c in df.columns]
+    table = pq.read_table(path)
+    table = table.rename_columns([canonical_name(c) or c for c in table.column_names])
+    start = datetime(int(year), int(month), 1)
+    end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    # lọc trên Arrow rồi mới sang pandas: tháng dở không phải nạp cả tháng vào RAM
+    keep = np.ones(table.num_rows, dtype=bool)
+    pickup = table["pickup_datetime"].to_numpy()
+    if cfg.end < end:
+        keep &= pickup < np.datetime64(cfg.end)
+    if cfg.start > start:
+        keep &= pickup >= np.datetime64(cfg.start)
+    rows = np.flatnonzero(keep)
+    df = table.filter(pa.array(keep)).to_pandas()
+    del table
     for col in TRIP_FIELDS:
         if col not in df:
             df[col] = None
-    df["trip_uid"] = (
-        period.replace("-", "") + "-" + pd.Series(np.arange(len(df))).astype(str).str.zfill(9)
-    )
-    start = datetime(int(year), int(month), 1)
-    end = datetime(start.year + (start.month == 12), start.month % 12 + 1, 1)
-    keep = np.ones(len(df), dtype=bool)
-    if cfg.end < end:
-        keep &= (df["pickup_datetime"] < cfg.end).to_numpy()
-    if cfg.start > start:
-        keep &= (df["pickup_datetime"] >= cfg.start).to_numpy()
-    df = df[keep].reset_index(drop=True)
+    # trip_uid theo vị trí dòng trong file gốc, không đổi khi lọc
+    df["trip_uid"] = period.replace("-", "") + "-" + pd.Series(rows).astype(str).str.zfill(9)
     return df, (max(start, cfg.start), min(end, cfg.end))
 
 
