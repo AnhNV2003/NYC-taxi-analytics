@@ -35,3 +35,6 @@ dataset/
 # file render cho cụm + known_hosts đã pin (scripts/cluster.sh)
 deploy/
 .spark/
+
+# script, log vận hành và công cụ riêng trên host
+local/
