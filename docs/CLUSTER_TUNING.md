@@ -67,6 +67,9 @@ Run `scheduled__2026-12-19T03:07`, cutoff mới `2023-10-04T00:00-04:00`, không
 | `o4_handoff`, `o6_evaluate_model`, `prune_views` | 1,5 phút |
 | **Tổng** | **57,7 phút** |
 
+Run thứ hai (`scheduled__2026-12-19T06:21`, cutoff `2023-10-06T01:00-04:00`, stream đang đuổi dữ liệu): b1 4,6 phút,
+dc6 4,2, b3 13,5, nạp ES 41,6, còn lại 2,0; tổng **66 phút**, cũng không có OOM.
+
 Index lớn nhất: `zone_hourly_demand` 12.420.497 doc (4,4 GB), `od_daily` 24.616.374 doc (3,1 GB).
 
 ## 5. Bước tiếp theo (chưa làm)
