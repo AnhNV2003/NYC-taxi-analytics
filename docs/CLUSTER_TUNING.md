@@ -30,6 +30,10 @@ hiện tượng, số đo, nguyên nhân gốc (có dẫn tài liệu chính th�
 | 11 | Run đứng yên 17 phút sau `b1` | DAG bị pause thì scheduler không chạy tiếp task của run đang dở | Chỉ pause sau khi run xong |
 | 12 | Build dữ liệu replay tháng 10/2023 bị cgroup giết ở trần 1,9 GB rồi 2,4 GB | `load_period` nạp cả tháng (3,5 triệu chuyến) vào pandas rồi mới lọc; `build_period` cần ~2,5 GB cho nửa tháng | Lọc trên Arrow trước khi sang pandas, `trip_uid` giữ theo vị trí dòng trong file gốc; build nối từng tuần (5 lần, mỗi lần vài giây) |
 | 13 | Simulator bị cgroup giết ở trần 300 MB khi replay tháng 10 | Cache 8 ngày × (curb ~25 MB + cmt ~9 MB) + nền ~120 MB ≈ 390 MB; cuối tháng 9 có ngày gần trống nên trước đó chưa lộ | Cache 4 ngày (đủ retention 72h của curb), trần 400 MB |
+| 14 | Stream (JVM 1,51 GB) bị cgroup giết ở trần 1,9 GB khi đồng hồ chạy 200× để đuổi dữ liệu | Lượng vào gấp 5 lần lúc 40×; state của `dropDuplicatesWithinWatermark` và cửa sổ nằm trong heap (state store mặc định) | **Chưa sửa.** Stream tự chạy lại từ checkpoint, không mất dữ liệu; ở 40× dùng ~0,8 GB. Hướng sửa: state store RocksDB (Spark docs) nhưng phải kiểm tra tương thích checkpoint trước |
+
+Tổng các trần trên node1 (7.156 MB) và node2 (6.100 MB) vượt RAM VM: trần đặt theo đỉnh của từng
+container, các đỉnh không xảy ra cùng lúc. Lúc batch, node1 đo được đỉnh khoảng 6,4 GB.
 
 Ghi chú: Airflow dùng SQLite làm metadata DB nên thỉnh thoảng báo `database is locked`
 khi heartbeat; tài liệu Airflow chỉ khuyên SQLite cho môi trường dev. Chưa thấy ảnh hưởng đến task.

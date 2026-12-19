@@ -43,7 +43,7 @@ x-spark: &spark
 services:
   # ---- kafka: KRaft broker + controller, quorum tĩnh 3 voter, node id cố định trong conf/cluster.yaml
   kafka:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_KAFKA:-8g}
     <<: *restart
     profiles: ["kafka"]
@@ -82,7 +82,7 @@ services:
 
   # ---- elasticsearch: discovery nhiều node, bảo mật giống dev
   elasticsearch:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_ES:-8g}
     <<: *restart
     profiles: ["elasticsearch"]
@@ -111,7 +111,7 @@ services:
       retries: 60
 
   kibana:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_KIBANA:-8g}
     <<: *restart
     profiles: ["kibana"]
@@ -193,7 +193,7 @@ services:
       retries: 6
 
   airflow:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_AIRFLOW:-8g}
     <<: *restart
     profiles: ["airflow"]
@@ -266,7 +266,7 @@ services:
 
   # ---- simulator: nguồn giả lập, 1 máy
   simulator:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_SIMULATOR:-8g}
     <<: *app
     profiles: ["simulator"]
@@ -285,14 +285,14 @@ services:
 
   # ---- app còn lại: địa chỉ Kafka/ES/Silo/simulator lấy từ .env.cluster
   crawler:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_CRAWLER:-8g}
     <<: *app
     profiles: ["crawler"]
     command: ["python", "-m", "crawler.main"]
 
   stream:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_STREAM:-8g}
     <<: *app
     profiles: ["stream"]
@@ -303,21 +303,21 @@ services:
       SPARK_DRIVER_MEMORY: ${STREAM_DRIVER_MEMORY:-3g}
 
   alerts:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_ALERTS:-8g}
     <<: *app
     profiles: ["alerts"]
     command: ["python", "-m", "taxi.jobs.s3_alerts", "--loop"]
 
   forecast:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_FORECAST:-8g}
     <<: *app
     profiles: ["forecast"]
     command: ["python", "-m", "taxi.jobs.ml_forecast", "--loop"]
 
   api:
-    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
     mem_limit: ${MEM_API:-8g}
     <<: *app
     profiles: ["serving"]
