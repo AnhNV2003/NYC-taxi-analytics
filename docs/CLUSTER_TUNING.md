@@ -31,8 +31,9 @@ hiện tượng, số đo, nguyên nhân gốc (có dẫn tài liệu chính th�
 | 12 | Build dữ liệu replay tháng 10/2023 bị cgroup giết ở trần 1,9 GB rồi 2,4 GB | `load_period` nạp cả tháng (3,5 triệu chuyến) vào pandas rồi mới lọc; `build_period` cần ~2,5 GB cho nửa tháng | Lọc trên Arrow trước khi sang pandas, `trip_uid` giữ theo vị trí dòng trong file gốc; build nối từng tuần (5 lần, mỗi lần vài giây) |
 | 13 | Simulator bị cgroup giết ở trần 300 MB khi replay tháng 10 | Cache 8 ngày × (curb ~25 MB + cmt ~9 MB) + nền ~120 MB ≈ 390 MB; cuối tháng 9 có ngày gần trống nên trước đó chưa lộ | Cache 4 ngày (đủ retention 72h của curb), trần 400 MB |
 | 14 | Stream (JVM 1,51 GB) bị cgroup giết ở trần 1,9 GB khi đồng hồ chạy 200× để đuổi dữ liệu | Lượng vào gấp 5 lần lúc 40×; state của `dropDuplicatesWithinWatermark` và cửa sổ nằm trong heap (state store mặc định) | **Chưa sửa.** Stream tự chạy lại từ checkpoint, không mất dữ liệu; ở 40× dùng ~0,8 GB. Hướng sửa: state store RocksDB (Spark docs) nhưng phải kiểm tra tương thích checkpoint trước |
+| 15 | Kafka node3 `unhealthy`, healthcheck quá 10 s dù ISR đủ | anon 622 MB trong trần 700 MB: page cache bị ép còn ~20 MB, JVM của healthcheck (heap 64m) đẩy cgroup chạm trần | Trần Kafka 900m cả 3 node, tạo lại lần lượt node3, node2, chờ ISR đủ sau mỗi node |
 
-Tổng các trần trên node1 (7.156 MB) và node2 (6.100 MB) vượt RAM VM: trần đặt theo đỉnh của từng
+Tổng các trần trên node1 (7.356 MB) và node2 (6.300 MB) vượt RAM VM: trần đặt theo đỉnh của từng
 container, các đỉnh không xảy ra cùng lúc. Lúc batch, node1 đo được đỉnh khoảng 6,4 GB.
 
 Ghi chú: Airflow dùng SQLite làm metadata DB nên thỉnh thoảng báo `database is locked`
@@ -44,15 +45,14 @@ Trần container (`conf/cluster.yaml`) và mức dùng đo bằng `docker stats`
 
 | Node (RAM VM) | Container: trần / đang dùng |
 |---|---|
-| node1 (6.926 MB) | Airflow 3 GB / 1,36 GB (đỉnh khi batch 2.869 MB), ES 1,8 GB / 1,43 GB (heap 900m), Kibana 1,2 GB / 1,0 GB, Kafka 700m / 0,63 GB, Spark master 384m / 0,19 GB |
-| node2 (5.918 MB) | Stream 1,9 GB / 0,80 GB, ES 1,8 GB / 1,48 GB (heap 900m), Forecast 1,2 GB / 0,37 GB, Kafka 700m / 0,52 GB, Alerts 300m / 0,12 GB, API 200m / 0,06 GB |
-| node3 (5.918 MB) | Spark worker 2,3 GB / 0,36 GB (executor 1g + overhead 384m khi batch), ES 2 GB / 1,79 GB (heap 1g), Kafka 700m / 0,60 GB, Simulator 400m / 0,15 GB, Crawler 160m / 0,08 GB |
+| node1 (6.926 MB) | Airflow 3 GB / 1,36 GB (đỉnh khi batch 2.869 MB), ES 1,8 GB / 1,43 GB (heap 900m), Kibana 1,2 GB / 1,0 GB, Kafka 900m / 0,63 GB, Spark master 384m / 0,19 GB |
+| node2 (5.918 MB) | Stream 1,9 GB / 0,80 GB, ES 1,8 GB / 1,48 GB (heap 900m), Forecast 1,2 GB / 0,37 GB, Kafka 900m / 0,52 GB, Alerts 300m / 0,12 GB, API 200m / 0,06 GB |
+| node3 (5.918 MB) | Spark worker 2,3 GB / 0,36 GB (executor 1g + overhead 384m khi batch), ES 2 GB / 1,79 GB (heap 1g), Kafka 900m / 0,60 GB, Simulator 400m / 0,15 GB, Crawler 160m / 0,08 GB |
 
 `free -m` khi không có batch: node1 5.110 / 6.926 MB, node2 3.891 / 5.918 MB, node3 3.237 / 5.918 MB.
 Heap ES giữ ≤ 50% trần container theo khuyến nghị của Elastic.
 
-Còn cần theo dõi: Kafka dùng 600–630 MB trong trần 700 MB, sát trần; Kafka node1 vẫn
-chạy với trần cũ 900 MB tới lần tạo lại container kế tiếp.
+Kafka: trần 900 MB cả 3 node (mục 15).
 
 ## 4. Kết quả: batch chạy trọn sau khi sửa
 
