@@ -10,15 +10,17 @@ Mọi lệnh chạy trên `host`, trong thư mục repo, qua `scripts/demo.sh <l
 
 **T−1 ngày**: tổng duyệt đủ 15 phút trên cụm, quay video dự phòng, chụp lại `docs/figures/dashboards/k*.png`.
 
-**Từ 1,5 tới 4 giờ trước demo**: dữ liệu replay đã nối tới hết tháng 10/2023 (đồng hồ chạy tới 2023-11-04). Ở 40×,
-mỗi giờ thật tiêu 40 giờ ảo; `demo.sh stop` dừng đồng hồ nên phần còn lại để dành cho lần sau.
+**T−10 phút**: một lệnh bật cả cụm và chờ tới khi mọi thứ cần show đã có dữ liệu mới.
 
 ```bash
-nohup scripts/demo.sh prep > ~/demo-prep.log 2>&1 &
+scripts/demo.sh up
 ```
 
-Lệnh `prep` làm ba việc: bật simulator và crawler, chờ một lần `lambda_recompute` thành công (khoảng 1 giờ trên VM 6 GB), rồi pause
-DAG. DAG chạy mỗi 36 phút thật; nếu không pause, rất dễ có batch chạy giữa demo, tranh CPU và làm K2 giật.
+`up` bật mọi vai trò trên 3 node (đang chạy thì giữ nguyên), giữ DAG `lambda_recompute` ở trạng thái pause, rồi
+kiểm tra tới khi đủ: ES `green`, Kafka đủ ISR, API, Kibana, đồng hồ ảo đang chạy, stream đã xử lý micro-batch mới,
+forecast đã phát Top 10 mới. Đo từ lúc tắt hết: **sẵn sàng sau 290 s**. Không cần chạy batch: cutoff của lần batch
+gần nhất (2023-10-06 01:00) và dữ liệu realtime sau cutoff được giữ nguyên trong ES; đồng hồ ảo chạy tiếp từ chỗ
+`demo.sh stop` đã dừng (hiện là 2023-10-07 23:03). Dữ liệu replay có tới hết 10/2023, ở 40× còn khoảng 16 giờ thật.
 
 **T−30 phút**:
 
