@@ -47,7 +47,7 @@ Replayed as live sources & 09/2023 -- 09/2026 & 136,557,010 & 19.82\% \\ \bottom
 
 \begin{itemize}
   \item \textbf{Volume:} 9.7~GB of compressed Parquet, 689 million rows.
-  \item \textbf{Velocity:} the 20\% part is replayed on a virtual clock that runs faster than real time. At 60 times speed, one hour of data passes in one minute, or about 84 trips per second.
+  \item \textbf{Velocity:} the 20\% part is replayed on a virtual clock that runs faster than real time. The cluster runs it at 40 times speed: one hour of data passes in 1.5 minutes, or about 56 trips per second.
   \item \textbf{Variety:} four sources with four different protocols (Table~\ref{tab:sources}), 16 schema versions in the original Parquet files, plus weather, holidays and zone maps.
 \end{itemize}
 
@@ -164,14 +164,16 @@ The system runs on three Ubuntu virtual machines (Multipass), with services pack
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l Y Y Y}
 \toprule
-& \textbf{node1 (9 GB)} & \textbf{node2 (8 GB)} & \textbf{node3 (8 GB)} \\ \midrule
+& \textbf{node1 (7 GB)} & \textbf{node2 (6 GB)} & \textbf{node3 (6 GB)} \\ \midrule
 Kafka & Broker & Broker & Broker \\
 Elasticsearch & Data node & Data node & Data node \\
-Spark & Master, driver & Worker & Worker \\
-Applications & Airflow, Kibana, API & Stream & Simulator, crawlers, alerts, forecast \\ \bottomrule
+Spark & Master, batch driver & Speed layer (local mode) & Worker \\
+Applications & Airflow, Kibana & Alerts, forecast, API & Simulator, crawlers \\ \bottomrule
 \end{tabularx}
 \caption{Roles on the cluster}\label{tab:nodes}
 \end{table}
+
+Each machine has 4 virtual CPUs. Every container has a memory limit, and the limits on one machine add up to less than its RAM. A container that runs out of memory is then stopped on its own, instead of the kernel killing an unrelated process (Section~\ref{sec:lesson-memory}).
 
 \par\medskip\noindent\begin{minipage}{\linewidth}
 \begin{lstlisting}[caption={Excerpt of the cluster configuration (conf/cluster.yaml)}]
@@ -185,7 +187,7 @@ cluster:
 nodes:
   - hostname: node3
     address: 10.13.31.13
-    roles: [kafka, elasticsearch, spark, simulator, crawler, alerts, forecast]
+    roles: [kafka, elasticsearch, spark, simulator, crawler]
 \end{lstlisting}
 \end{minipage}\par\medskip
 
@@ -278,7 +280,7 @@ From the forecast, the system estimates the taxi shortage in each zone as foreca
 \chapter{Experiments and Lessons}
 
 \section{Test Environment}
-The measurements in Sections \ref{sec:perf}--\ref{sec:fault} were taken on 17 December 2026 on the cluster of three virtual machines. Data was replayed from 1 September 2023 at 60 times speed. The three machines share one physical computer with 16 cores and 30~GB of RAM, so the results \textbf{do not show the speed-up} that real extra machines would bring.
+The measurements in Sections \ref{sec:perf}--\ref{sec:fault} were taken on 17 December 2026, when the three virtual machines had 9, 8 and 8~GB of RAM and two Spark workers. Data was replayed from 1 September 2023 at 60 times speed. On 18 December we reduced the machines to 4 virtual CPUs and 7, 6 and 6~GB, to keep the host computer usable. Section~\ref{sec:lesson-memory} describes the changes this required and the batch run measured afterwards. The three machines share one physical computer with 16 cores and 30~GB of RAM, so the results \textbf{do not show the speed-up} that real extra machines would bring.
 
 \section{Performance}\label{sec:perf}
 \subsection{Batch Layer}
@@ -298,6 +300,8 @@ One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loadin
 
 The first step processes only new data because the historical silver data already existed. We have not measured a full reload of the 80\% history on the cluster. In this run, the first Elasticsearch load failed because of our own index clean-up, and Airflow retried it automatically. Figure~\ref{fig:batch} shows the successful attempt. The batch indices had no replicas at that time, so the load may take longer now that replicas are on.
 
+After the machines were reduced, a full run took \textbf{57.7 minutes}: 3.4 for bronze to silver, 3.5 for the quality gates, 13.3 for silver to gold and 36.0 for loading Elasticsearch. Loading is slower because the single worker has room for only one executor core, and therefore one bulk writer.
+
 \subsection{Speed Layer}
 \begin{table}[H]\centering
 \begin{tabular}{l r}
@@ -316,7 +320,7 @@ Micro-batch duration, P50 / P95 & 3.38 / 16.63 s \\ \bottomrule
 P95 is high because batch and stream share the same physical machine. When no batch is running, P95 is about 6--8 seconds.
 
 \subsection{Crawlers and Resources}
-Over 3.2 hours, the crawlers averaged about 43 trips per second from Curb and 14 from CMT. These rates are set by how fast the sources publish and are not the crawlers' limit. With all services running but no batch job, the three machines use 6.1, 4.5 and 4.3~GB of RAM.
+Over 3.2 hours, the crawlers averaged about 43 trips per second from Curb and 14 from CMT. These rates are set by how fast the sources publish and are not the crawlers' limit. With all services running but no batch job, the three machines used 6.1, 4.5 and 4.3~GB of RAM. After the resize they use 5.1, 3.9 and 3.2~GB of 6.9, 5.9 and 5.9~GB.
 
 \section{Correctness}\label{sec:correct}
 \subsection{Reconciliation with the Original Data}
@@ -345,7 +349,7 @@ For 5--7 September 2023, the speed layer holds 348,324 active trips. The pickups
 \toprule
 \textbf{Component} & \textbf{Test} & \textbf{Result} \\ \midrule
 Kafka & Stop 1 of 3 brokers while writing 600 records & All 600 read back with no duplicates; replicas back in sync 21 s after the start command \\
-Spark & Stop 1 of 2 workers during a 72-task job & The job still completed all 72 tasks \\
+Spark & Stop 1 of 2 workers during a 72-task job & The job still completed all 72 tasks. Measured before the resize; with one worker left, batch jobs now wait for it to return \\
 Elasticsearch & Stop 1 of 3 nodes & Cluster turned yellow, document counts unchanged, API and Kibana still responding; green again 32 s after the start command \\
 Speed layer & Restart the process & Resumed from the checkpoint with continuous micro-batch numbers \\ \bottomrule
 \end{tabularx}
@@ -369,6 +373,8 @@ Speed layer & Restart the process & Resumed from the checkpoint with continuous 
 \end{figure}
 
 LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. Served online on the cluster from 12 to 15 September 2023, the model scored a WAPE of 15.6\%, 14.6\% and 14.3\% one, two and three hours ahead, close to the offline figures. The initial target of 10\% was \textbf{not met}.
+
+The replayed data has a gap: TLC recorded only 4,633 to 5,732 trips a day on 22--24 September 2023, against about 100,000 on normal days. Forecasts for 25--26 September, whose lag features come from those days, had a one-hour WAPE of 25--27\%. The drift check raised alerts for these days and requested retraining.
 
 \subsection{A Smaller, More Expensive Market}
 Trips fell from 131.0 million in 2016 to 84.3 million in 2019, dropped to 24.4 million in 2020 with COVID-19, and recovered to 39.2 million in 2022. The average total per trip rose from \$16.24 to \$21.60 between 2016 and 2022. Manhattan accounts for 90.5\% of pickups.
@@ -472,11 +478,38 @@ The replica setting never reached the Airflow container, and some parts of the c
   \item Check the configuration inside the container, not only in the file.
 \end{itemize}
 
+\section{Lesson 4: Fitting the Cluster into Smaller Machines}\label{sec:lesson-memory}
+\subsection{Problem Description}
+\begin{itemize}
+  \item \textbf{Context:} the virtual machines were reduced from 9, 8 and 8~GB to 7, 6 and 6~GB of RAM, so that the host computer stayed usable.
+  \item \textbf{Challenge:} batch runs failed again and again, each time with a different process killed for lack of memory: Spark executors, Kibana, the forecast service, the speed layer and the Spark driver inside Airflow.
+  \item \textbf{Impact:} no batch run finished for a day, and a crash loop of the speed layer filled the disk of node2.
+\end{itemize}
+\subsection{Approaches}
+\begin{itemize}
+  \item \textbf{Lower one setting after each failure:} quick, but each change moved the failure to another process.
+  \item \textbf{Measure every container and set a memory budget per machine from each tool's documentation:} slower, but it finds the causes.
+\end{itemize}
+\subsection{Final Approach}
+Every container got a memory limit based on its measured use, with the Elasticsearch heap at half of its limit as Elastic recommends. The Spark worker was removed from node2 so that the speed layer, forecast and API fit there. The documentation and source code showed four causes that more memory would not have fixed:
+\begin{itemize}
+  \item Arrow passes 10,000 rows per batch to Python by default. Each raw row is a page of up to 500 trips, so we set the batch to 64 rows.
+  \item \code{spark.executor.pyspark.memory} limits virtual memory, not real memory, and made Python fail while RAM was still free. We removed it.
+  \item Airflow's local executor starts \code{parallelism} worker processes up front, 32 by default at about 140~MB each. We set it to 4.
+  \item Spark copies its jars to \code{/tmp} at every start and only removes them on a normal exit. The crash loop left 23~GB there, so the speed layer now clears it at start.
+\end{itemize}
+After these changes a full batch run finished in 57.7 minutes with no process killed.
+\subsection{Lessons from This Case}
+\begin{itemize}
+  \item Give every container a memory limit, so a failure stays inside one service.
+  \item Read the documentation of the failing tool before changing settings.
+\end{itemize}
+
 %=====================================================================
 \chapter{Conclusion}
 
 \section{Summary}
-We built a complete Lambda system for 689 million taxi trips, from crawling four sources with different protocols to dashboards and forecasts. On a cluster of three virtual machines, median latency is 4.7 seconds, a batch run takes about 20 minutes, and reconciliation found no missing or extra trips. The system keeps serving when it loses one Kafka broker, one Spark worker or one Elasticsearch node.
+We built a complete Lambda system for 689 million taxi trips, from crawling four sources with different protocols to dashboards and forecasts. On a cluster of three virtual machines, median latency is 4.7 seconds and reconciliation found no missing or extra trips. A batch run took about 20 minutes on the original machines and 58 minutes after they were reduced to 7, 6 and 6~GB. The system keeps serving when it loses one Kafka broker or one Elasticsearch node, and with two workers it also survived losing a Spark worker.
 
 \section{Mapping to Course Content}
 \begin{table}[H]\centering\small
@@ -501,7 +534,10 @@ Oozie & Replaced by Airflow \\ \bottomrule
   \item Silo, Airflow, Kibana and the API each run as a single instance.
   \item The speed layer runs Spark in local mode on node2 and is not distributed.
   \item The forecast error of 14\% misses the 10\% target.
-  \item Only 1--22 September 2023 of the 20\% part has been replayed on the cluster.
+  \item Only September and October 2023 of the 20\% part are replayed on the cluster.
+  \item After the resize there is one Spark worker, so a batch job cannot survive losing it.
+  \item Airflow runs in standalone mode with SQLite, which Airflow recommends only for development.
+  \item TLC data for 22--24 September 2023 is nearly empty, which distorts the forecast error around those days.
   \item Suspicious trips are found with rules only, not with a machine learning model.
 \end{itemize}
 
@@ -509,7 +545,7 @@ Oozie & Replaced by Airflow \\ \bottomrule
 \begin{itemize}
   \item Move to separate physical machines by changing the cluster file, then measure the speed-up.
   \item Run Silo in distributed mode and add a standby for the API.
-  \item Load only changed data into Elasticsearch to shorten the batch run.
+  \item Load only changed data into Elasticsearch, with several bulk writers as Elastic recommends, to shorten the batch run.
   \item Replay the whole 2023--2026 period to measure the effect of the 2025 toll.
   \item Add event data to the model.
 \end{itemize}
