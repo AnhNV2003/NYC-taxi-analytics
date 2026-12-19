@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lệnh cho buổi demo (docs/DEMO.md). Chạy trên host trong thư mục repo.
-#   scripts/demo.sh prep|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop
+#   scripts/demo.sh up|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ES=${ES:-http://10.13.31.11:9200}
@@ -18,18 +18,35 @@ say() { printf "\n== %s\n" "$*"; }
 vnow() { curl -fsS "$SIM/clock" | py "import json,sys; print(json.load(sys.stdin)[\"virtual_now\"][:19]+\"-04:00\")"; }
 
 case "${1:-}" in
-  prep)
-    # T-4h trở lại: bật nguồn, chờ 1 lần batch thành công rồi pause DAG để batch không chạy giữa demo
-    bash scripts/cluster.sh up node3 simulator crawler
-    airflow dags unpause lambda_recompute
-    start=$(date -u +%FT%TZ)
-    say "chờ 1 run lambda_recompute thành công (khoảng 1 giờ)"
-    until curl -fsS "$ES/batch-runs/_search?size=1&sort=started_at:desc" | py "
+  up)
+    # một lệnh: bật cả cụm, giữ DAG batch pause, chờ tới khi mọi thứ cần show đã có dữ liệu mới
+    t0=$(date +%s); since=$(date -u +%FT%T)
+    bash scripts/cluster.sh up all
+    until airflow dags pause lambda_recompute >/dev/null; do sleep 5; done
+    say "chờ sẵn sàng (tối đa ${UP_TIMEOUT:-900} s)"
+    while :; do
+      miss=()
+      curl -fsS "$ES/_cat/health?h=status" 2>/dev/null | grep -q green || miss+=(es-green)
+      [ -z "$(kafka kafka-topics.sh --describe --under-replicated-partitions 2>/dev/null)" ] || miss+=(kafka-isr)
+      curl -fsS -o /dev/null "$API/lambda/state" 2>/dev/null || miss+=(api)
+      curl -fsS -o /dev/null "http://10.13.31.11:5601/api/status" 2>/dev/null || miss+=(kibana)
+      curl -fsS "$SIM/clock" 2>/dev/null | grep -q '"finished":false' || miss+=(clock)
+      # stream và forecast đã ghi bản mới sau khi bật
+      for x in "stream-metrics:@timestamp:stream" "dispatch-recommendations:processed_at:forecast"; do
+        IFS=: read -r idx fld name <<<"$x"
+        curl -fsS "$ES/$idx/_search?size=1&sort=$fld:desc&_source=$fld" 2>/dev/null | py "
 import json,sys
-h=json.load(sys.stdin)[\"hits\"][\"hits\"]; s=h[0][\"_source\"] if h else {}
-sys.exit(0 if s.get(\"status\")==\"success\" and s.get(\"started_at\",\"\")>\"$start\" else 1)"; do sleep 60; done
-    airflow dags pause lambda_recompute
-    say "xong: batch mới đã phục vụ, DAG đã pause"; curl -s "$API/lambda/state"; echo ;;
+h=json.load(sys.stdin)[\"hits\"][\"hits\"]
+sys.exit(0 if h and h[0][\"_source\"][\"$fld\"][:19] > \"$since\" else 1)" || miss+=("$name")
+      done
+      ((${#miss[@]} == 0)) && break
+      (( $(date +%s) - t0 > ${UP_TIMEOUT:-900} )) && { echo "QUÁ GIỜ, còn thiếu: ${miss[*]}"; exit 1; }
+      echo "$(date +%T) chờ: ${miss[*]}"; sleep 15
+    done
+    say "SẴN SÀNG sau $(( $(date +%s) - t0 )) s"
+    curl -s "$SIM/clock"; echo; curl -s "$API/lambda/state" | py "
+import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\"])"
+    "$0" links ;;
   check)
     bash scripts/cluster.sh status all | grep -v "\"running\"" || true
     say "ES"; curl -s "$ES/_cat/health?v"
@@ -90,5 +107,5 @@ print(\"phát lúc:\",rows[0].get(\"forecast_made_at\") if rows else None)" ;;
     # đồng hồ ảo dừng khi tắt simulator
     bash scripts/cluster.sh down node3 simulator crawler
     airflow dags pause lambda_recompute; curl -s "$SIM/clock" || echo "simulator đã tắt" ;;
-  *) echo "Dùng: $0 prep|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop" >&2; exit 2 ;;
+  *) echo "Dùng: $0 up|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop" >&2; exit 2 ;;
 esac

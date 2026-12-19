@@ -156,7 +156,13 @@ def main():
             parser.error("--loop dùng giờ simulator")
         last = None
         while True:
-            end = as_utc(virtual_now()).replace(minute=0, second=0, microsecond=0)
+            try:
+                now = virtual_now()
+            except requests.RequestException:
+                # simulator chưa lên (bật cụm theo thứ tự node): chờ thay vì để container chết
+                time.sleep(5)
+                continue
+            end = as_utc(now).replace(minute=0, second=0, microsecond=0)
             if end != last:
                 run(es, min(last or end, end - timedelta(hours=3)), end)
                 last = end
