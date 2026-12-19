@@ -59,6 +59,8 @@ def build_spark_session(
         .config("spark.shuffle.readHostLocalDisk", "false")
         # Parquet ghi timestamp INT64 micros (isAdjustedToUTC) thay INT96: pyarrow đọc đúng múi giờ
         .config("spark.sql.parquet.outputTimestampType", "TIMESTAMP_MICROS")
+        # mỗi dòng raw là trang tới 500 chuyến: batch Arrow mặc định 10.000 dòng làm Python hết RAM
+        .config("spark.sql.execution.arrow.maxRecordsPerBatch", "64")
     )
     if packages:
         builder = builder.config("spark.jars.packages", packages)

@@ -469,7 +469,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trigger", default="10 seconds")
     parser.add_argument("--archive-trigger", default="1 minute")
-    parser.add_argument("--max-offsets", type=int, default=300)
+    # mỗi message là 1 trang tới 500 chuyến: 100 message/micro-batch giữ RAM driver ổn định
+    parser.add_argument("--max-offsets", type=int, default=100)
     parser.add_argument("--watermark", default=DEFAULT_WATERMARK, help="độ trễ tối đa (event time)")
     parser.add_argument("--prefix", default="", help="tiền tố topic/index/checkpoint (bản thử)")
     parser.add_argument("--no-archive", action="store_true")

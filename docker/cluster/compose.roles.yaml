@@ -43,6 +43,8 @@ x-spark: &spark
 services:
   # ---- kafka: KRaft broker + controller, quorum tĩnh 3 voter, node id cố định trong conf/cluster.yaml
   kafka:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_KAFKA:-8g}
     <<: *restart
     profiles: ["kafka"]
     image: ${KAFKA_IMAGE:-apache/kafka:4.4.0}
@@ -80,6 +82,8 @@ services:
 
   # ---- elasticsearch: discovery nhiều node, bảo mật giống dev
   elasticsearch:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_ES:-8g}
     <<: *restart
     profiles: ["elasticsearch"]
     image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-9.5.7}
@@ -107,6 +111,8 @@ services:
       retries: 60
 
   kibana:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_KIBANA:-8g}
     <<: *restart
     profiles: ["kibana"]
     image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-9.5.7}
@@ -179,7 +185,7 @@ services:
       - "38080"
     restart: unless-stopped
     cpus: 1
-    mem_limit: 2g
+    mem_limit: ${MEM_SPARK_MASTER:-2g}
     healthcheck:
       test: ["CMD-SHELL", "grep -qs '[o]rg.apache.spark.deploy.master.Master' /proc/[0-9]*/cmdline"]
       interval: 10s
@@ -187,6 +193,8 @@ services:
       retries: 6
 
   airflow:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_AIRFLOW:-8g}
     <<: *restart
     profiles: ["airflow"]
     build:
@@ -199,6 +207,8 @@ services:
     environment:
       AIRFLOW__API__HOST: 127.0.0.1
       AIRFLOW__API__PORT: ${AIRFLOW_PORT:-8080}
+      # LocalExecutor tạo sẵn đúng `parallelism` worker (mặc định 32, ~140 MB mỗi cái)
+      AIRFLOW__CORE__PARALLELISM: ${AIRFLOW_PARALLELISM:-4}
       AIRFLOW__CORE__LOAD_EXAMPLES: "false"
       AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_ALL_ADMINS: "true"
       AIRFLOW__CORE__DAGS_FOLDER: /opt/project/airflow/dags
@@ -212,6 +222,8 @@ services:
       AIRFLOW_CONN_SPARK_BATCH: '{"conn_type":"spark","host":"${SPARK_MASTER_URL:-spark://127.0.0.1:37077}"}'
       BATCH_SPARK_JOBS: ${BATCH_SPARK_JOBS:-silver,gates,gold,publish}
       BATCH_SPARK_EXECUTOR_MEMORY: ${BATCH_SPARK_EXECUTOR_MEMORY:-2g}
+      BATCH_SPARK_EXECUTOR_CORES: ${BATCH_SPARK_EXECUTOR_CORES:-2}
+      BATCH_SPARK_EXECUTOR_OVERHEAD: ${BATCH_SPARK_EXECUTOR_OVERHEAD:-512m}
       BATCH_SPARK_MASTER: ${SPARK_MASTER_URL:-spark://127.0.0.1:37077}
       BATCH_SPARK_DRIVER_HOST: ${NODE_ADDRESS:-127.0.0.1}
       BATCH_SPARK_ZONE_LOOKUP: s3a://${MINIO_BUCKET:-taxi-data}/reference/taxi_zone_lookup.csv
@@ -254,6 +266,8 @@ services:
 
   # ---- simulator: nguồn giả lập, 1 máy
   simulator:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_SIMULATOR:-8g}
     <<: *app
     profiles: ["simulator"]
     command: ["uvicorn", "simulator.app:app", "--host", "0.0.0.0", "--port", "8000"]
@@ -271,29 +285,40 @@ services:
 
   # ---- app còn lại: địa chỉ Kafka/ES/Silo/simulator lấy từ .env.cluster
   crawler:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_CRAWLER:-8g}
     <<: *app
     profiles: ["crawler"]
     command: ["python", "-m", "crawler.main"]
 
   stream:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_STREAM:-8g}
     <<: *app
     profiles: ["stream"]
-    command: ["python", "-m", "taxi.jobs.stream"]
+    # Spark chỉ dọn /tmp/spark-* khi JVM tắt êm; bị kill thì sót lại trong lớp ghi của container
+    command: ["sh", "-c", "rm -rf /tmp/spark-* && exec python -m taxi.jobs.stream"]
     environment:
       SPARK_MASTER: ${STREAM_SPARK_MASTER:-local[4]}
       SPARK_DRIVER_MEMORY: ${STREAM_DRIVER_MEMORY:-3g}
 
   alerts:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_ALERTS:-8g}
     <<: *app
     profiles: ["alerts"]
     command: ["python", "-m", "taxi.jobs.s3_alerts", "--loop"]
 
   forecast:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_FORECAST:-8g}
     <<: *app
     profiles: ["forecast"]
     command: ["python", "-m", "taxi.jobs.ml_forecast", "--loop"]
 
   api:
+    # trần RAM: tổng các trần trên một node < RAM VM, OOM chỉ giết đúng container
+    mem_limit: ${MEM_API:-8g}
     <<: *app
     profiles: ["serving"]
     command: ["uvicorn", "serving.api:app", "--host", "0.0.0.0", "--port", "8001"]
