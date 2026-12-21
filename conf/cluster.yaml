@@ -16,7 +16,7 @@ nodes:
   - hostname: node1
     address: 10.13.31.11
     kafka_node_id: 1
-    roles: [kafka, elasticsearch, kibana, airflow]
+    roles: [kafka, elasticsearch, logs, kibana, airflow]
     heap:
       elasticsearch: 900m
       kafka: 512m
@@ -28,6 +28,7 @@ nodes:
       # trần RAM container; đỉnh đo được khi batch chạy ~6,4 GB < 6,9 GB của VM
       MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache
       MEM_ES: 1800m  # Elastic: heap <= 50% RAM container
+      MEM_FLUENTBIT: 128m  # Fluent Bit nhận log cả cụm; đo lại khi batch chạy
       MEM_KIBANA: 1200m  # Kibana 9.4+: heap Node = 75% trần container
       # Airflow ~1,6 GB + driver Spark ~1 GB (standalone không có cluster mode cho Python)
       MEM_AIRFLOW: 3g

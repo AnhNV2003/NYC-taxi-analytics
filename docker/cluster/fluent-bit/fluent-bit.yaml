@@ -1,0 +1,43 @@
+# Log tập trung: Docker (driver fluentd) của cả cụm gửi về đây, ghi ES index svc-logs-YYYY.MM.DD.
+# Đệm ra đĩa (storage filesystem): ES tạm lỗi thì giữ lại, gửi tiếp khi ES lên.
+service:
+  flush: 5
+  log_level: warn
+  http_server: on
+  http_listen: 0.0.0.0
+  http_port: 2020
+  storage.path: /buffer
+  storage.sync: normal
+  storage.backlog.mem_limit: 16M
+
+pipeline:
+  inputs:
+    - name: forward
+      listen: 0.0.0.0
+      port: 24224
+      storage.type: filesystem
+      mem_buf_limit: 16M
+      # Docker giữ 1 kết nối/container, có container im lặng lâu: không đóng kết nối rảnh
+      net.io_timeout: 0s
+
+  filters:
+    # tag <node>.<container> -> trường node, service để lọc trên Kibana
+    - name: lua
+      match: "*"
+      script: /fluent-bit/etc/taxi/split.lua
+      call: split
+
+  outputs:
+    - name: es
+      match: "*"
+      host: ${LOG_ES_HOST}
+      port: 9200
+      logstash_format: on
+      logstash_prefix: svc-logs
+      # ES 8+ không còn mapping type
+      suppress_type_name: on
+      # phản hồi bulk lớn theo số bản ghi; 512k mặc định không đủ khi đẩy lô lớn
+      buffer_size: 8M
+      trace_error: on
+      retry_limit: no_limits
+      storage.total_limit_size: 256M

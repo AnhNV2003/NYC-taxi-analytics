@@ -6,7 +6,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-ORDER=(kafka elasticsearch kibana spark airflow simulator crawler stream alerts forecast serving)
+ORDER=(kafka elasticsearch logs kibana spark airflow simulator crawler stream alerts forecast serving)
 CLUSTER_ENV="${CLUSTER_ENV:-$ROOT/.env.cluster}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-600}"
 
@@ -43,6 +43,7 @@ services() {
     spark) echo spark-worker ;;
     airflow) echo spark-master airflow ;;
     serving) echo api ;;
+    logs) echo fluent-bit ;;
     *) echo "$1" ;;
   esac
 }
@@ -96,6 +97,23 @@ echo "[kafka] topic sẵn sàng: $TOPICS (RF $RF, min ISR $ISR)"
 SH
 }
 
+# ILM xoá index log sau 3 ngày + template mapping cho svc-logs-* (idempotent)
+log_index() {
+  local es="http://${LOG_ES_HOST:-127.0.0.1}:9200" json=(-H 'Content-Type: application/json')
+  curl -fsS -X PUT "$es/_ilm/policy/svc-logs" "${json[@]}" -d '{"policy": {"phases": {
+    "hot": {"actions": {}},
+    "delete": {"min_age": "3d", "actions": {"delete": {}}}}}}' >/dev/null
+  curl -fsS -X PUT "$es/_index_template/svc-logs" "${json[@]}" -d '{
+    "index_patterns": ["svc-logs-*"],
+    "template": {
+      "settings": {"index.lifecycle.name": "svc-logs", "number_of_shards": 1},
+      "mappings": {"properties": {
+        "@timestamp": {"type": "date"}, "log": {"type": "text"},
+        "node": {"type": "keyword"}, "service": {"type": "keyword"},
+        "container_name": {"type": "keyword"}, "container_id": {"type": "keyword"},
+        "source": {"type": "keyword"}}}}}' >/dev/null
+}
+
 do_up() {
   local role
   for role in "${ROLES[@]}"; do
@@ -105,6 +123,9 @@ do_up() {
       || die "$role không healthy sau ${WAIT_TIMEOUT}s"
     if [[ "$role" == kafka ]]; then
       kafka_topics || die "tạo topic Kafka lỗi"
+    fi
+    if [[ "$role" == logs ]]; then
+      log_index || die "tạo template ES cho log lỗi"
     fi
     log "$role OK"
   done

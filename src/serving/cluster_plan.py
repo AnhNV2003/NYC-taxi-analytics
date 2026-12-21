@@ -24,6 +24,7 @@ import yaml
 ROLE_ORDER = [
     "kafka",
     "elasticsearch",
+    "logs",
     "kibana",
     "spark",
     "airflow",
@@ -35,7 +36,7 @@ ROLE_ORDER = [
     "serving",
 ]
 # Vai trò chỉ được có đúng một máy
-SINGLETON_ROLES = ("airflow", "kibana", "simulator", "serving")
+SINGLETON_ROLES = ("airflow", "kibana", "logs", "simulator", "serving")
 KAFKA_VOTERS = 3
 MIN_ES_NODES = 3
 # heap trong file cấu hình -> biến môi trường compose
@@ -199,11 +200,14 @@ def render_env(cfg: dict, node: dict) -> str:
         "ES_NODES": str(len(es)),
         "ES_REPLICAS": str(cluster.get("elasticsearch", {}).get("replicas", 1)),
         "ES_NODE_NAME": node["hostname"],
+        # Fluent Bit ghi vào node ES đầu
+        "LOG_ES_HOST": es[0]["address"],
     }
     if "kafka" in node["roles"]:
         env["KAFKA_NODE_ID"] = str(node["kafka_node_id"])
     for role, key, fmt in (
         ("kibana", "KIBANA_URL", "http://{}:5601"),
+        ("logs", "LOG_ADDRESS", "{}:24224"),
         ("simulator", "SIM_URL", "http://{}:8000"),
         ("serving", "QUERY_API_URL", "http://{}:8001"),
         ("airflow", "SPARK_MASTER_URL", f"spark://{{}}:{SPARK_MASTER_PORT}"),

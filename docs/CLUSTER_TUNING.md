@@ -45,7 +45,7 @@ Trần container (`conf/cluster.yaml`) và mức dùng đo bằng `docker stats`
 
 | Node (RAM VM) | Container: trần / đang dùng |
 |---|---|
-| node1 (6.926 MB) | Airflow 3 GB / 1,36 GB (đỉnh khi batch 2.869 MB), ES 1,8 GB / 1,43 GB (heap 900m), Kibana 1,2 GB / 1,0 GB, Kafka 900m / 0,63 GB, Spark master 384m / 0,19 GB |
+| node1 (6.926 MB) | Airflow 3 GB / 1,36 GB (đỉnh khi batch 2.869 MB), ES 1,8 GB / 1,43 GB (heap 900m), Kibana 1,2 GB / 1,0 GB, Kafka 900m / 0,63 GB, Spark master 384m / 0,19 GB, Fluent Bit 128m / 0,02–0,04 GB |
 | node2 (5.918 MB) | Stream 2,3 GB / 1,7 GB, ES 1,8 GB / 1,48 GB (heap 900m), Forecast 1,2 GB / 0,37 GB, Kafka 900m / 0,52 GB, Alerts 300m / 0,12 GB, API 200m / 0,06 GB |
 | node3 (5.918 MB) | Spark worker 2,3 GB / 0,36 GB (executor 1g + overhead 384m khi batch), ES 2 GB / 1,79 GB (heap 1g), Kafka 900m / 0,60 GB, Simulator 400m / 0,15 GB, Crawler 160m / 0,08 GB |
 
