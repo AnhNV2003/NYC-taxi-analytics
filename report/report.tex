@@ -82,33 +82,43 @@ The data is real; only the way it is delivered is simulated. The simulator injec
 \resizebox{\linewidth}{!}{%
 % logo dịch vụ thay cho tên module
 \newcommand{\logo}[2]{\raisebox{-.3\height}{\includegraphics[height=#1]{logos/#2}}}
-\begin{tikzpicture}[font=\small,>=Stealth,node distance=7mm,
-  b/.style={draw,rounded corners=2pt,align=center,minimum height=11mm,minimum width=26mm,fill=white},
-  l/.style={draw,dashed,rounded corners=4pt,inner sep=9pt}]
+\begin{tikzpicture}[font=\normalsize,>={Stealth[length=2.2mm]},semithick,
+  b/.style={draw,rounded corners=2pt,align=center,minimum height=14mm,minimum width=26mm,
+    inner xsep=2.2mm,fill=white},
+  l/.style={draw,dashed,rounded corners=4pt,inner sep=8pt},
+  t/.style={font=\footnotesize\itshape,align=center,inner sep=1.5pt},
+  g/.style={font=\normalsize\bfseries,anchor=south west}]
+  % hàng batch (y = 0), hàng speed (y = -4.4), cột cách 3,3 cm
   \node[b] (hist) at (0,0) {\logo{5mm}{parquet}\\history (80\%)};
-  \node[b] (src) at (0,-4.2) {4 live sources\\(20\%)};
-  \node[b] (cr) at (3.6,-4.2) {Crawler};
-  \node[b] (kf) at (7.2,-4.2) {\logo{8mm}{kafka}\\3 brokers};
-  \node[b] (br) at (5.4,0) {Bronze};
-  \node[b] (si) at (8.7,0) {Silver};
-  \node[b] (go) at (12,0) {Gold};
-  \node[b] (ss) at (12,-4.2) {\logo{7mm}{spark}\\Structured Streaming};
-  \node[b,minimum height=20mm] (es) at (16.6,-2.1) {\logo{5mm}{elasticsearch}\\unified alias\\by cutoff};
-  \node[b] (ui) at (20.6,-1.1) {\logo{6mm}{kibana}\,Kibana};
-  \node[b] (api) at (20.6,-3.1) {\logo{4mm}{fastapi}\\query API};
-  \node[b] (ml) at (16.6,-6.1) {Forecast, dispatch};
-  \node[b] (af) at (8.7,2.5) {\logo{7mm}{airflow}};
+  \node[b] (br) at (3.3,0) {Bronze};
+  \node[b] (si) at (6.6,0) {Silver};
+  \node[b] (go) at (9.9,0) {Gold};
+  \node[b] (src) at (0,-4.4) {4 live sources\\(20\%)};
+  \node[b] (cr) at (3.3,-4.4) {Crawler};
+  \node[b] (kf) at (6.6,-4.4) {\logo{6.5mm}{kafka}\\3 brokers};
+  \node[b] (ss) at (9.9,-4.4) {\logo{6.5mm}{spark}\\Structured\\Streaming};
+  % serving: ES cao bằng 3 hộp bên phải để mũi tên đi ngang từ cạnh
+  \node[b,minimum height=50mm] (es) at (15.2,-2.2) {\logo{5mm}{elasticsearch}\\[1mm]unified alias\\by cutoff};
+  \node[b,minimum width=33mm] (ui) at (19.5,-0.4) {\logo{6mm}{kibana}\,Kibana};
+  \node[b,minimum width=33mm] (api) at (19.5,-2.2) {\logo{5mm}{fastapi}\\query API};
+  \node[b,minimum width=33mm] (ml) at (19.5,-4.0) {Forecast,\\dispatch};
+  \node[b] (af) at (9.9,2.9) {\logo{7mm}{airflow}};
   \begin{scope}[on background layer]
-    \node[l,draw=batchc,fill=batchc!5,fit=(br)(si)(go),label={[text=batchc,font=\small\bfseries]above right:Batch layer \logo{5mm}{spark} on Silo (S3)}] (bl) {};
-    \node[l,draw=speedc,fill=speedc!5,fit=(ss),label={[text=speedc,font=\small\bfseries]below:Speed layer}] (sl) {};
+    \node[l,draw=batchc,fill=batchc!5,fit=(br)(si)(go)] (bl) {};
+    \node[l,draw=speedc,fill=speedc!5,fit=(ss)] (sl) {};
+    \node[l,draw=servec,fill=servec!5,fit=(es)(ui)(api)(ml)] (vl) {};
   \end{scope}
-  \draw[->] (hist)--(br); \draw[->] (src)--(cr); \draw[->] (cr)--(kf); \draw[->] (kf)--(ss);
-  \draw[->] (kf.north) -- ++(0,1.1) -| node[pos=.25,above]{archive} (br.south);
-  \draw[->] (br)--(si); \draw[->] (si)--(go);
-  \draw[->] (go.east) -| (es.north); \draw[->] (ss.east) -| ([xshift=-6mm]es.south);
+  \node[g,text=batchc] at (bl.north west) {Batch layer \logo{4.5mm}{spark} on Silo (S3)};
+  \node[g,text=speedc] at (sl.north west) {Speed layer};
+  \node[g,text=servec] at (vl.north west) {Serving layer};
+  \draw[->] (hist)--(br); \draw[->] (br)--(si); \draw[->] (si)--(go);
+  \draw[->] (src)--(cr); \draw[->] (cr)--(kf); \draw[->] (kf)--(ss);
+  \draw[->] (kf.north) -- ++(0,1.3) -| node[t,pos=.25,above,font=\footnotesize\itshape]{archive} (br.south);
+  \draw[->] (go.east) -- node[t,above,pos=.5]{batch\\views} (go.east-|es.west);
+  \draw[->] (ss.east) -- node[t,below,pos=.5]{real-time\\views} (ss.east-|es.west);
   \draw[->] (es.east|-ui)--(ui); \draw[->] (es.east|-api)--(api);
-  \draw[<->] ([xshift=6mm]es.south)--([xshift=6mm]ml.north);
-  \draw[->,dashed] (af)--(bl);
+  \draw[<->] (es.east|-ml)--(ml);
+  \draw[->,dashed] (af)--(af|-bl.north);
 \end{tikzpicture}}
 \caption{System architecture}\label{fig:arch}
 \end{figure}
