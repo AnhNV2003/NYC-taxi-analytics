@@ -107,6 +107,11 @@ services:
       cluster.initial_master_nodes: ${ES_INITIAL_MASTERS:-es-1}
       xpack.security.enabled: "false"   # giống dev; chỉ mở trong mạng Tailscale/LAN
       ES_JAVA_OPTS: -Xms${ES_HEAP:-2g} -Xmx${ES_HEAP:-2g}
+      # kho snapshot trên Silo (repository S3): endpoint/region là cấu hình node,
+      # access/secret key nằm trong keystore (deploy.sh es_keystore)
+      s3.client.default.endpoint: ${MINIO_ENDPOINT:-http://127.0.0.1:9000}
+      s3.client.default.path_style_access: "true"
+      s3.client.default.region: us-east-1
     ulimits:
       nofile: { soft: 65535, hard: 65535 }
       memlock: { soft: -1, hard: -1 }
