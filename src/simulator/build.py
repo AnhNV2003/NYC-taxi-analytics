@@ -110,6 +110,8 @@ def load_period(cfg: SimConfig, period: str) -> tuple[pd.DataFrame, tuple[dateti
     rows = np.flatnonzero(keep)
     df = table.filter(pa.array(keep)).to_pandas()
     del table
+    if "_tlc_source_row" in df:
+        rows = df.pop("_tlc_source_row").to_numpy()
     for col in TRIP_FIELDS:
         if col not in df:
             df[col] = None

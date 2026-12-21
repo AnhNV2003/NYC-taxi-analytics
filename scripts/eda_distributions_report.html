@@ -1,0 +1,73 @@
+﻿<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E2 • Phân phối chuyến taxi vàng</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#123246;font:15px/1.55 system-ui}
+main{max-width:1120px;margin:auto;padding:32px 4%}h1{font-size:clamp(26px,4vw,40px);line-height:1.2;margin:10px 0}
+small{font-weight:700;letter-spacing:2px;color:#007368}h2{font-size:20px;margin:0 0 12px}
+section{background:white;padding:22px;margin:16px 0;border-radius:14px;overflow:auto;border:1px solid #dfe8ec}
+p{color:#466277;margin:6px 0}select{padding:8px;border-radius:6px;background:white;color:inherit;border:1px solid #a5bdc9;font:inherit}
+nav{display:flex;gap:16px;flex-wrap:wrap;margin:22px 0 0}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:6px 10px;text-align:right;border-bottom:1px solid #edf1f4}
+th{color:#456276;font-size:13px}td:first-child,th:first-child{text-align:left;padding-left:0}
+.bar{width:44%;min-width:120px}i{display:block;height:12px;border-radius:2px;background:#007d73}
+code{font-size:13px}tr:hover{background:#f4fafb}label{font-weight:600}
+</style>
+<main>
+<small>NYC TAXI &nbsp; / &nbsp; TV1–14 &nbsp; / &nbsp; E2</small>
+<h1>Phân phối và ngoại lệ</h1>
+<p id="scope"></p>
+<nav><label>Tháng <select id="month"></select></label><label>Biến <select id="measure"></select></label>
+<label>Độ dài thanh <select id="scale"><option value="log">Logarit</option><option value="linear">Tuyến tính</option></select></label></nav>
+<section><h2 id="title"></h2><p id="detail"></p><table id="hist"></table></section>
+<section><h2>So sánh ngưỡng</h2><p>Tỷ lệ tính trên giá trị có quan sát. Dấu — là không có dữ liệu hoặc chưa có quy tắc riêng.</p>
+<table id="stats"></table><p>Phân vị và IQR dùng để khảo sát. Số dòng theo nghiệp vụ được tính trước khi ghép cặp huỷ.</p></section>
+<section><h2>Nhóm lỗi theo hãng</h2><p>Một chuyến có thể thuộc nhiều nhóm. Chuyến ví dụ có trị tuyệt đối lớn nhất trong nhóm.</p><table id="errors"></table></section>
+</main>
+<script>
+const data=/*DATA*/;
+const get=id=>document.getElementById(id);
+const fmt=x=>x==null?'—':x.toLocaleString('vi-VN',{maximumFractionDigits:6});
+const pct=(x,n)=>x==null||!n?'—':fmt(100*x/n)+'%';
+const months=[...new Set(data.thresholds.map(r=>r.month))].sort();
+const names=[...new Set(data.thresholds.map(r=>r.measure))];
+months.forEach(m=>get('month').add(new Option(m,m)));
+names.forEach(m=>get('measure').add(new Option(m,m)));
+get('measure').value='trip_distance';
+get('scope').textContent=fmt(months.reduce((s,m)=>s+data.thresholds.find(r=>r.month===m).rows,0))+' chuyến gốc · '+months.length+' tháng · '+names.length+' biến · Giờ New York';
+function table(id,heads,rows){
+ const t=get(id); t.replaceChildren();
+ const h=t.createTHead().insertRow();
+ for(const v of heads){const cell=document.createElement('th');cell.textContent=v;h.append(cell)}
+ const body=t.createTBody();
+ for(const values of rows){const row=body.insertRow();for(const v of values){const c=row.insertCell();if(typeof v==='number'){
+ c.className='bar';const i=document.createElement('i');i.style.width=v+'%';c.append(i)
+ }else c.textContent=v}}
+}
+function bucket(s){
+ if(s==='missing')return [Infinity,'Thiếu'];
+ if(s==='zero')return [0,'0'];
+ const x=2**Number(s.slice(1));
+ return s[0]==='-'?[-x,'('+fmt(-2*x)+'; '+fmt(-x)+']']:[x,'['+fmt(x)+'; '+fmt(2*x)+')']
+}
+function render(){
+ const m=get('month').value,k=get('measure').value;
+ const r=data.thresholds.find(d=>d.month===m&&d.measure===k);
+ const hist=data.distributions.filter(d=>d.month===m&&d.measure===k).sort((a,b)=>bucket(a.log2_bucket)[0]-bucket(b.log2_bucket)[0]);
+ const scale=get('scale').value==='log'?Math.log1p:x=>x;
+ const peak=scale(Math.max(...hist.map(x=>x.count)));
+ get('title').textContent=k+' · '+m;
+ get('detail').textContent=fmt(r.observed)+' có dữ liệu · '+fmt(r.rows-r.observed)+' thiếu · Khoảng chia theo luỹ thừa 2';
+ table('hist',['Khoảng','Tần suất','Số dòng','Tỷ lệ'],hist.map(x=>[bucket(x.log2_bucket)[1],100*scale(x.count)/peak,fmt(x.count),pct(x.count,r.rows)]));
+ const range=(l,h)=>l==null?'—':fmt(l)+' đến '+fmt(h);
+ const row=(label,rule,n)=>[label,rule,fmt(n),pct(n,r.observed)];
+ table('stats',['Cách xét','Khoảng giữ lại hoặc điều kiện gắn cờ','Ngoại lệ','Tỷ lệ'],[
+ row('P0,1 – P99,9',range(r.p001,r.p999),r.percentile_outliers),
+ row('1,5 × IQR',range(r.iqr_low,r.iqr_high),r.iqr_outliers),
+ row('Nghiệp vụ',r.business_rule||'—',r.business_outliers)]);
+ const labels={negative_fare:'Fare âm',negative_duration:'Thời lượng âm (phút)',over_24h:'Trên 24 giờ (phút)',extreme_tip:'Tip cực lớn',extreme_distance:'Quãng đường cực lớn'};
+ const groups=data.error_clusters.filter(d=>d.month===m).sort((a,b)=>b.rows-a.rows);
+ table('errors',['Nhóm','Hãng','Số dòng','Nhỏ nhất','Lớn nhất','Chuyến ví dụ'],groups.map(d=>[labels[d.cluster],fmt(d.vendor_id),fmt(d.rows),fmt(d.minimum),fmt(d.maximum),d.example_trip_uid]));
+}
+document.querySelectorAll('select').forEach(x=>x.onchange=render);render();
+</script></html>

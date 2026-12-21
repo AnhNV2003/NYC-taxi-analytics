@@ -583,3 +583,9 @@ Phần chưa có dữ liệu:
   drill-down.
 - Lý do điều xe được suy ra từ các trường của A4. Index chưa có cờ thời tiết
   hay ngày bất thường.
+
+### Tích hợp TV1
+
+- `make sample-tv1 OFFLINE=1` kiểm tra 16 giai đoạn schema trong `dataset/sample-tv1`. Lệnh `make sample` của nhóm giữ nguyên.
+- `make eda-report EDA_LOCAL=1` chạy E1–E7 trên Parquet cục bộ. Xem [kết quả E7](DATA_INSIGHTS.md) và [K0 thử nghiệm](K0.md).
+- Bước gates kiểm tra cân bằng Silver và PSI trước khi chạy DC6 của nhóm. B3 đọc báo cáo theo run_id từ `gold/tv1_dq_report`. DC6 giữ `gold/dq_report`.

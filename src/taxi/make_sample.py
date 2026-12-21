@@ -24,6 +24,11 @@ import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from project_config import DATASET_DIR, PROJECT_ROOT, SIM_START
+from taxi.sample_variants import PERIODS as PERIODS
+from taxi.sample_variants import SAMPLE_ROWS as SAMPLE_ROWS
+from taxi.sample_variants import build_sample as build_sample
+from taxi.sample_variants import checksum as checksum
+from taxi.sample_variants import relative_path as relative_path
 
 PICKUP = "tpep_pickup_datetime"
 

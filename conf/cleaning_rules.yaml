@@ -6,41 +6,48 @@
 #   set         {cột: biểu thức} khi action = fix (hoặc flag kèm sửa)
 #   invalidates các mục đích bị ảnh hưởng: demand, fare, duration, tip
 #   evidence    dẫn chứng EDA (docs/DATA_INSIGHTS.md)
-version: "1.1.0"
+# Tăng phiên bản khi thay đổi kết quả làm sạch để B1 tính lại các tháng đã xử lý.
+version: "1.2.1"
 
 purposes: [demand, fare, duration, tip]
 
 rules:
   # ---- Quarantine: dòng hỏng cấu trúc
+  - id: invalid_cast
+    action: quarantine
+    when: "array_contains(dq_flags, 'cast_error')"
+    evidence: "DC4: giá trị gốc khác null nhưng không ép được về kiểu chuẩn"
   - id: missing_required
     action: quarantine
     when: >-
       pickup_datetime IS NULL OR dropoff_datetime IS NULL
       OR pu_location_id IS NULL OR do_location_id IS NULL
-    evidence: "cột bắt buộc để đếm chuyến theo zone x giờ"
+    evidence: "Thời gian và zone bắt buộc cho tổng hợp chuyến theo giờ (REQUIREMENTS, DC5)"
   - id: pickup_out_of_range
     action: quarantine
-    when: "pickup_datetime < TIMESTAMP'2016-01-01 00:00:00' OR pickup_datetime >= TIMESTAMP'2027-01-01 00:00:00'"
+    when: "pickup_datetime < TIMESTAMP'2016-01-01 00:00:00' OR pickup_datetime >= TIMESTAMP'2026-10-01 00:00:00'"
     evidence: "pickup năm 2001, 2098 (EDA 2)"
 
   # ---- DC2: sửa được
-  - id: fee_not_effective
+  # Chỉ điền 0 khi giá trị gốc null và chuyến đi trước mốc áp dụng phí.
+  - id: congestion_not_effective
     action: fix
-    when: >-
-      (congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00')
-      OR (airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-03-29 00:00:00')
-      OR (cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00')
+    when: "congestion_surcharge IS NULL AND pickup_datetime < $congestion_start"
     set:
-      congestion_surcharge: >-
-        CASE WHEN congestion_surcharge IS NULL AND pickup_datetime < TIMESTAMP'2019-02-01 00:00:00'
-        THEN 0.0 ELSE congestion_surcharge END
-      airport_fee: >-
-        CASE WHEN airport_fee IS NULL AND pickup_datetime < TIMESTAMP'2021-03-29 00:00:00'
-        THEN 0.0 ELSE airport_fee END
-      cbd_congestion_fee: >-
-        CASE WHEN cbd_congestion_fee IS NULL AND pickup_datetime < TIMESTAMP'2025-01-05 00:00:00'
-        THEN 0.0 ELSE cbd_congestion_fee END
-    evidence: "null 100% trước ngày hiệu lực (EDA 1); airport_fee chỉ được ghi từ 2021-03-29 (DC6)"
+      congestion_surcharge: "0.0"
+    evidence: "Phí tắc đường chưa áp dụng trước tháng 02/2019 (EDA 1)"
+  - id: airport_not_effective
+    action: fix
+    when: "airport_fee IS NULL AND pickup_datetime < $airport_start"
+    set:
+      airport_fee: "0.0"
+    evidence: "Phí sân bay trống trước 29/03/2021 (EDA 1)"
+  - id: cbd_not_effective
+    action: fix
+    when: "cbd_congestion_fee IS NULL AND pickup_datetime < $cbd_start"
+    set:
+      cbd_congestion_fee: "0.0"
+    evidence: "Cột phí CBD xuất hiện năm 2025, mốc áp dụng theo TV1-07 (EDA 1)"
   - id: missing_meter_data
     action: flag
     when: "payment_type = 0 OR (passenger_count IS NULL AND ratecode_id IS NULL)"
@@ -50,11 +57,11 @@ rules:
     action: flag
     when: >-
       NOT (payment_type <=> 0) AND (
-        (congestion_surcharge IS NULL AND pickup_datetime >= TIMESTAMP'2019-02-01 00:00:00')
-        OR (airport_fee IS NULL AND pickup_datetime >= TIMESTAMP'2021-03-29 00:00:00')
-        OR (cbd_congestion_fee IS NULL AND pickup_datetime >= TIMESTAMP'2025-01-05 00:00:00'))
+        (congestion_surcharge IS NULL AND pickup_datetime >= $congestion_start)
+        OR (airport_fee IS NULL AND pickup_datetime >= $airport_start)
+        OR (cbd_congestion_fee IS NULL AND pickup_datetime >= $cbd_start))
     invalidates: [fare]
-    evidence: "phí đã hiệu lực nhưng null"
+    evidence: "Phí đã hiệu lực nhưng null ngoài nhóm payment_type = 0 (EDA 1)"
   - id: no_dropoff_time
     action: flag
     when: "vendor_id = 7 AND dropoff_datetime = pickup_datetime"
@@ -62,7 +69,7 @@ rules:
       trip_duration_min: "CAST(NULL AS DOUBLE)"
       avg_speed_mph: "CAST(NULL AS DOUBLE)"
     invalidates: [duration]
-    evidence: "Helix: dropoff = pickup ở 100% dòng (EDA 1)"
+    evidence: "Helix: dropoff = pickup ở 100% dòng (EDA 6)"
 
   # ---- DC4: giá trị bất hợp lý / outlier
   - id: bad_distance
@@ -73,7 +80,7 @@ rules:
   - id: bad_duration
     action: flag
     when: >-
-      NOT (vendor_id = 7 AND dropoff_datetime = pickup_datetime)
+      NOT (vendor_id <=> 7 AND dropoff_datetime = pickup_datetime)
       AND (trip_duration_min <= 1 OR trip_duration_min > 240)
     invalidates: [duration, fare]
     evidence: "p99 = 64 phút; dropoff trước pickup 83k dòng (EDA 2)"
@@ -95,7 +102,7 @@ rules:
     # CMT gộp phí congestion/airport/CBD vào `extra`: chấp nhận tổng không cộng lại bất kỳ tổ hợp
     # nào của 3 phí đó. Nhóm payment_type = 0 để null phí nên đã có cờ missing_meter_data, bỏ qua.
     when: >-
-      NOT (payment_type <=> 0) AND LEAST(
+      NOT (payment_type <=> 0) AND ROUND(LEAST(
         ABS(total_amount - $parts),
         ABS(total_amount - $parts + $cs),
         ABS(total_amount - $parts + $af),
@@ -104,7 +111,7 @@ rules:
         ABS(total_amount - $parts + $cs + $cbd),
         ABS(total_amount - $parts + $af + $cbd),
         ABS(total_amount - $parts + $cs + $af + $cbd)
-      ) > 0.05
+      ), 8) > 0.05
     invalidates: [fare]
     evidence: "CMT: extra = 1.0 + 2.5 (+0.75 CBD) ở 25-30% dòng 2023-2025 (kiểm tra 2023-08, 2025-03)"
   - id: fare_residual_outlier
@@ -112,7 +119,7 @@ rules:
     when: >-
       ratecode_id = 1 AND pickup_datetime >= TIMESTAMP'2022-12-19 00:00:00'
       AND trip_distance > 0 AND trip_duration_min > 0
-      AND ABS(fare_amount - (2.41 + 2.60 * trip_distance + 0.50 * trip_duration_min)) > 5 * 1.33
+      AND ROUND(ABS(fare_amount - $expected_fare), 8) > 5 * $fare_sigma
     evidence: "fare ≈ 2.41 + 2.60 × dặm + 0.50 × phút, σ = 1.33 (EDA 3); ứng viên gian lận, không loại"
   - id: bad_passenger_count
     action: flag
@@ -125,10 +132,16 @@ rules:
   - id: out_of_period
     action: flag
     when: "source_period IS NOT NULL AND date_format(pickup_datetime, 'yyyy-MM') <> source_period"
-    evidence: "pickup ngoài tháng của file: 19,520 dòng"
+    evidence: "Pickup ngoài tháng của file: 19,520 dòng (EDA 6)"
 
-# Biểu thức dùng chung, gọi trong `when` bằng $tên.
+# Biểu thức dùng chung, gọi trong `when` và `set` bằng $tên.
 macros:
+  # EDA v1 cho giá tiêu chuẩn sau đổi cước, chờ E3 hiệu chỉnh.
+  expected_fare: "(2.41 + 2.60 * trip_distance + 0.50 * trip_duration_min)"
+  fare_sigma: "1.33"
+  congestion_start: "TIMESTAMP'2019-02-01 00:00:00'"
+  airport_start: "TIMESTAMP'2021-03-29 00:00:00'"
+  cbd_start: "TIMESTAMP'2025-01-05 00:00:00'"
   parts: >-
     (COALESCE(fare_amount, 0) + COALESCE(extra, 0) + COALESCE(mta_tax, 0)
     + COALESCE(tip_amount, 0) + COALESCE(tolls_amount, 0) + COALESCE(improvement_surcharge, 0)
@@ -137,7 +150,10 @@ macros:
   af: "COALESCE(airport_fee, 0)"
   cbd: "COALESCE(cbd_congestion_fee, 0)"
 
-# Cờ do bước khử trùng / ghép cặp huỷ (DC3, src/taxi/dedupe.py) gắn, khai báo để map sang is_valid_*.
 external_flags:
+  # DC2: đánh dấu trước khi ép giờ địa phương không có offset sang timestamp.
+  dst_gap: [duration]
+  dst_overlap: [duration]
+  # DC3: cờ do bước khử trùng và ghép cặp huỷ gắn.
   duplicate: [demand, fare, duration, tip]
   negative_amount: [fare]

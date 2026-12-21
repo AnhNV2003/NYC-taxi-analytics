@@ -318,3 +318,83 @@ thay vì phân phối tiền.
   với 2+4 core mất **366 giây** khi truy cập Silo qua tunnel. Lượt Standalone
   mất một executor vì heap 1 GiB, Spark thử lại task và hoàn tất. Giữ B3 ở
   local mặc định và chỉ chuyển khi cần dành CPU trên master cho luồng khác.
+
+## E7 · Kết quả kiểm chứng từ tháng 06 đến 09/2023
+
+[Notebook trình bày E1–E6](../notebooks/eda/E7.ipynb) dùng 11.885.273 dòng
+trong bốn file TLC đầy đủ. Tháng 09 là dữ liệu gốc dùng làm đại diện cho
+giai đoạn giả lập. Các thống kê này chưa đo độ bao phủ của crawler.
+
+**Ba kết quả ảnh hưởng trực tiếp đến phân tích.** Tỷ lệ thiếu số khách tăng
+từ 3,02% trong ba tháng đầu lên 4,93% trong tháng 09. Cả bốn tháng đều có
+nhiều lượt đón nhất trong khoảng 18:00–18:59 giờ New York. Zone 132 đứng đầu
+về lượt đón trong từng tháng, nhưng 10 zone lớn nhất cộng lại chỉ chiếm khoảng
+39% lượt sau lọc. Mô hình dự báo cần được đánh giá cả ở những zone ít chuyến.
+
+| Tháng nguồn | Dòng gốc | Pearson fare × dặm | Lượt đón sau lọc | Lượt lúc 18h | Zone 132 | Tỷ trọng 10 zone dẫn đầu |
+|---|---:|---:|---:|---:|---:|---:|
+| 06/2023 | 3.307.234 | 0,9504 | 3.208.005 | 226.542 | 172.475 | 39,28% |
+| 07/2023 | 2.907.108 | 0,9525 | 2.814.414 | 195.574 | 168.356 | 39,35% |
+| 08/2023 | 2.824.209 | 0,9550 | 2.735.317 | 187.558 | 164.644 | 39,30% |
+| 09/2023 | 2.846.722 | 0,9392 | 2.759.524 | 194.401 | 151.512 | 38,70% |
+
+E3 dùng các dòng có fare 0–1.000 USD và quãng đường 0,1–100 dặm theo
+[`correlations_by_month`](../src/taxi/eda/profile.py). E4–E5 dùng
+[`demand`](../src/taxi/eda/report.py) trên 11.517.260 lượt trước khử trùng.
+Điều kiện gồm giờ đón trong tháng nguồn, zone đón 1–263, quãng đường 0–100
+dặm, fare 0–1.000 USD, tổng tiền dương và thời lượng 1–240 phút. Tỷ trọng
+top 10 dùng mẫu số là lượt sau lọc của từng tháng.
+
+| Phân tích | Bằng chứng và quyết định áp dụng |
+|---|---|
+| E1 · Cột | Số khách thiếu trùng với nhóm thanh toán mã 0. DC2 giữ null, K0 theo dõi theo tháng. |
+| E2 · Ngoại lệ | IQR phát hiện quá nhiều ngoại lệ khi phần lớn phí bằng 0. DC4 dùng ngưỡng nghiệp vụ ở mục 2. |
+| E3 · Tương quan | Quãng đường có quan hệ tuyến tính mạnh với fare. Đưa vào A3 và kiểm tra phần dư theo giai đoạn cước. |
+| E4 · Thời gian | Đỉnh 18h lặp lại trong mẫu. A2 cần kiểm tra giờ địa phương và lag 24h, 168h bằng dữ liệu ngoài tập huấn luyện. |
+| E5 · Không gian | Tách sai số A2 theo zone và mức cầu. K0 có thể theo dõi tỷ trọng zone dẫn đầu. |
+| E6 · Chất lượng | 107.933 cặp hoàn tiền cần xử lý ở DC3. DC6 theo dõi PSI và tỷ lệ thiếu theo tháng. |
+
+### Tái lập E7
+
+Từ thư mục gốc trên Linux hoặc WSL, dùng môi trường PySpark của dự án.
+Lệnh mặc định ưu tiên Bronze, đọc các tháng thiếu từ `dataset/parquet/YYYY/MM/`,
+ghi các bảng vào `gold/eda` trên Silo và cập nhật index `eda-column-profile`.
+Chế độ cục bộ chỉ đọc file Parquet trên đĩa và ghi vào `dataset/TV1-E7/gold/eda/`.
+
+```bash
+make eda-report START=2023-06 SPLIT=2023-09 END=2023-09
+make eda-report EDA_LOCAL=1 START=2023-06 SPLIT=2023-09 END=2023-09
+```
+
+Hai cách đều tạo bản JSON ở `dataset/TV1-E7/gold/eda/report/2023-06_2023-09_2023-09.json`
+để notebook đọc. Khi đổi kỳ, đổi tên file trong ô đầu. Nếu chỉ có dữ liệu
+ở một phía của SPLIT, báo cáo vẫn tổng hợp chất lượng từng hãng và để trống
+PSI/KS. Khi đủ dữ liệu, dùng `START=2016-01 SPLIT=2023-09 END=2026-09`.
+
+Trên PowerShell có Docker Desktop và image của nhóm, có thể chạy ngoại tuyến
+với các file đã đặt đúng cấu trúc thư mục.
+
+```powershell
+docker run --rm --network none -e SPARK_LOCAL_IP=127.0.0.1 -e SPARK_DRIVER_MEMORY=2g `
+  -e PYTHONPATH=/opt/project/src -v "${PWD}/src:/opt/project/src:ro" `
+  -v "${PWD}/dataset/parquet:/opt/project/dataset/parquet:ro" `
+  -v "${PWD}/dataset/TV1-E7:/opt/project/dataset/TV1-E7" `
+  nyc-taxi-app:dev python -m taxi.eda.report --local
+```
+
+### Phạm vi của khảo sát EDA v1
+
+Các bảng toàn kỳ bên dưới kế thừa khảo sát DuckDB của nhóm. Phần cập nhật
+Spark có ghi rõ tháng. Số liệu vận hành cuối tài liệu là kết quả thử nghiệm
+hạ tầng riêng. Lệnh EDA không chạy lại các thử nghiệm hạ tầng.
+
+Khảo sát nhanh **toàn bộ 689,093,408 dòng** yellow taxi 2016-01 → 2026-09 (129 file), để làm căn cứ cho
+quy tắc làm sạch (nhóm DC), batch view, dashboard và ML trong `docs/REQUIREMENTS.md`.
+
+- Công cụ: DuckDB, quét trực tiếp các file parquet. Đây là bản khảo sát nhanh; nhóm E (`REQUIREMENTS.md`
+  mục 4.0.1) sẽ làm lại bằng PySpark để tái lập được và đào sâu thêm.
+- "Hợp lệ" trong tài liệu này dùng bộ lọc tạm: quãng đường 0–100 dặm, fare $0–1,000, total > 0, thời lượng
+  1–240 phút, zone đón khác 264/265, pickup nằm trong tháng của file. Còn lại **664,594,187 dòng (96.4%)**.
+- Mỗi mục ghi theo mẫu: **quan sát → số liệu → hệ quả**.
+
+---

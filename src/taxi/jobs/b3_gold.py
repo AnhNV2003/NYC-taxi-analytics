@@ -23,6 +23,7 @@ from pyspark.sql import functions as F
 from project_config import DEFAULT_ZONE_LOOKUP_PATH, SIM_START
 from spark_session import build_spark_session
 from taxi.columns import UNKNOWN_ZONES
+from taxi.jobs.b1_silver import parquet_rows
 from taxi.jobs.b5_enrich import Reference, enrich_daily, enrich_hourly, load_reference
 from taxi.jobs.common import JOB_CONFIGS, default_run_id
 from taxi.storage import GOLD, SILVER_QUARANTINE, SILVER_TRIPS, key, object_store, s3a
@@ -244,29 +245,50 @@ def monthly_trend(sums: DataFrame) -> DataFrame:
 # ---- Chất lượng dữ liệu ----
 
 
-def dq_monthly(silver: DataFrame, quarantine: DataFrame | None = None) -> DataFrame:
+def dq_monthly(
+    silver: DataFrame, quarantine: DataFrame | None = None, checks: DataFrame | None = None
+) -> DataFrame:
     """Tháng (theo partition = tháng của nguồn) × nguồn × cờ: số dòng, tổng dòng, tỷ lệ.
     Dòng quarantine (nếu có) tính vào tổng và có cờ `quarantine:<lý do>`."""
     month = F.make_date(F.col("year"), F.col("month"), F.lit(1)).alias("month")
     no_flags = F.array().cast("array<string>")
-    flags = F.concat(F.coalesce(F.col("dq_flags"), no_flags), F.array(F.lit("_total")))
-    rows = silver.select(month, "source", F.explode(flags).alias("flag"))
+    flags = F.array_union(F.coalesce(F.col("dq_flags"), no_flags), F.array(F.lit("_total")))
+    source = F.coalesce("source", F.lit("unknown")).alias("source")
+    rows = silver.select(month, source, F.explode(flags).alias("flag"))
     if quarantine is not None:
         reason = F.concat(F.lit("quarantine:"), F.col("reject_reason"))
         rows = rows.unionByName(
             quarantine.select(
-                month, "source", F.explode(F.array(reason, F.lit("_total"))).alias("flag")
+                month, source, F.explode(F.array(reason, F.lit("_total"))).alias("flag")
             )
         )
     counts = rows.groupBy("month", "source", "flag").agg(F.count("*").alias("rows"))
     totals = counts.where(F.col("flag") == "_total").select(
         "month", "source", F.col("rows").alias("total_rows")
     )
-    return (
+    result = (
         counts.where(F.col("flag") != "_total")
         .join(totals, ["month", "source"])
         .withColumn("share", ratio(F.col("rows"), F.col("total_rows"), 6))
     )
+    if checks is None:
+        return result
+    # DC6 tính trên toàn tháng, không phải tỷ lệ của từng nguồn.
+    monthly = checks.where(F.col("period").rlike(r"^\d{4}-\d{2}$")).withColumn(
+        "month", F.to_date(F.concat("period", F.lit("-01")))
+    )
+    summary = monthly.groupBy("month").agg(
+        F.count_if(F.col("status") == "warn").alias("month_warnings"),
+        F.count_if(F.col("status") == "error").alias("month_errors"),
+    )
+    limits = monthly.where(F.col("metric").startswith("flag.")).select(
+        "month",
+        F.substring("metric", 6, 100).alias("flag"),
+        F.col("value").alias("month_flag_rate"),
+        F.col("limit").alias("flag_limit"),
+        F.col("status").alias("month_flag_status"),
+    )
+    return result.join(summary, "month", "left").join(limits, ["month", "flag"], "left")
 
 
 # ---- View hồ sơ trên lưới zone × giờ đầy đủ ----
@@ -395,6 +417,7 @@ def build_views(
     weeks: int = DEFAULT_WEEKS,
     quarantine: DataFrame | None = None,
     ref: Reference | None = None,
+    checks: DataFrame | None = None,
 ) -> dict[str, Callable[[], DataFrame]]:
     """{tên view: hàm sinh DataFrame}; chỉ dùng pickup < cutoff.
 
@@ -408,7 +431,7 @@ def build_views(
     grid = hourly_grid(window, zones, start, cutoff).cache()
 
     def month_before(df: DataFrame) -> DataFrame:
-        return df.where(F.make_date("year", "month", F.lit(1)) < ts(cutoff).cast("date"))
+        return df.where(F.make_date("year", "month", F.lit(1)).cast("timestamp") < ts(cutoff))
 
     def enrich(df: DataFrame, how: Callable[[DataFrame, Reference], DataFrame]) -> DataFrame:
         return how(df, ref) if ref is not None else df
@@ -419,7 +442,7 @@ def build_views(
         "od_daily": lambda: od_daily(before, zones),
         "daily_kpi": lambda: enrich(daily_kpi(sums), enrich_daily),
         "monthly_trend": lambda: monthly_trend(sums),
-        "dq_monthly": lambda: dq_monthly(month_before(silver), dq_quarantine),
+        "dq_monthly": lambda: dq_monthly(month_before(silver), dq_quarantine, checks),
         "zone_hour_baseline": lambda: zone_hour_baseline(grid, zones, start, cutoff),
         "zone_profile_168h": lambda: zone_profile_168h(grid, zones, start, cutoff),
         "zone_net_flow": lambda: zone_net_flow(grid, zones, start, cutoff),
@@ -454,11 +477,22 @@ def read_gold_manifest() -> dict:
         return json.loads(handle.read())
 
 
-def run(spark: SparkSession, run_id: str, cutoff: datetime, weeks: int) -> dict:
+def run(
+    spark: SparkSession,
+    run_id: str,
+    cutoff: datetime,
+    weeks: int,
+    *,
+    checks: DataFrame | None = None,
+) -> dict:
     silver = spark.read.parquet(s3a(SILVER_TRIPS))
-    quarantine = spark.read.parquet(s3a(SILVER_QUARANTINE))
+    quarantine = None
+    if parquet_rows(object_store(), key(SILVER_QUARANTINE)):
+        quarantine = spark.read.parquet(s3a(SILVER_QUARANTINE))
     zones = zone_lookup(spark).cache()
-    views = build_views(silver, zones, cutoff, weeks, quarantine, load_reference(spark))
+    views = build_views(
+        silver, zones, cutoff, weeks, quarantine, load_reference(spark), checks=checks
+    )
     manifest = {
         "run_id": run_id,
         "batch_cutoff": iso_ny(cutoff),

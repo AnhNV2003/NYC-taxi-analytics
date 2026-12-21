@@ -1,0 +1,47 @@
+# DC6. Tỷ lệ tính trên trips_clean của từng tháng nguồn, kể cả dòng bị gắn cờ.
+# Các ngưỡng cảnh báo ban đầu dựa trên E1/E6 và docs/DATA_INSIGHTS.md.
+# missing_meter_data theo REQUIREMENTS, payment_type = 0 đạt 26,5% năm 2026.
+required:
+  - trip_uid
+  - pickup_datetime
+  - dropoff_datetime
+  - pu_location_id
+  - do_location_id
+  - source_file
+  - source_row
+  - dq_flags
+  - dq_rule_version
+  - batch_run_id
+flag_max:
+  missing_meter_data: 0.30
+  missing_fee: 0.05
+  no_dropoff_time: 0.10
+  bad_distance: 0.05
+  bad_duration: 0.05
+  implausible_speed: 0.01
+  bad_amount: 0.10
+  inconsistent_total: 0.05
+  fare_residual_outlier: 0.20
+  bad_passenger_count: 0.05
+  unknown_zone: 0.05
+  out_of_period: 0.001
+  dst_gap: 0.005
+  dst_overlap: 0.005
+  duplicate: 0.005
+  negative_amount: 0.05
+levels:
+  flag_rate: warn
+  psi: warn
+psi_limit: 0.2
+# E6, 06–08/2023, 9.038.551 dòng Bronze. Biên trái đóng, biên phải mở.
+# Mỗi mảng có thêm hai khoảng ngoài cùng. Null được kiểm tra riêng.
+baseline:
+  trip_distance:
+    cuts: [0, 0.01, 1, 2, 3, 5, 10, 20, 50, 100]
+    counts: [0, 154691, 1817980, 2893210, 1446633, 1059374, 814968, 737988, 111823, 1477, 407]
+  fare_amount:
+    cuts: [0, 0.01, 5, 10, 15, 20, 30, 50, 100, 200]
+    counts: [93906, 2978, 156494, 2281787, 2626386, 1263804, 1096222, 800901, 680261, 31012, 4800]
+  total_amount:
+    cuts: [0, 0.01, 5, 10, 15, 20, 30, 50, 100, 200]
+    counts: [92721, 1339, 13613, 172356, 1554645, 2286285, 2517330, 1233450, 1028491, 129854, 8467]
