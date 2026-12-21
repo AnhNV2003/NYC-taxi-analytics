@@ -8,7 +8,7 @@ render lại, `push` lại.
 
 | VM | IP (bridge `localbr`) | RAM | Vai trò | Heap |
 |---|---|---|---|---|
-| node1 | 10.13.31.11 | 7 GB | `kafka, elasticsearch, kibana, airflow` (+ Spark master) | ES 900m, Kafka 512m, Spark driver Airflow 768m |
+| node1 | 10.13.31.11 | 7 GB | `kafka, elasticsearch, logs, kibana, airflow` (+ Spark master) | ES 900m, Kafka 512m, Spark driver Airflow 768m |
 | node2 | 10.13.31.12 | 6 GB | `kafka, elasticsearch, stream, alerts, forecast, serving` | ES 900m, Kafka 512m, stream `local[2]` 768m |
 | node3 | 10.13.31.13 | 6 GB | `kafka, elasticsearch, spark, simulator, crawler` | ES 1g, Kafka 512m, Spark worker 1280m (container 2304m) |
 | host `host` | 10.13.31.1 | – | **Silo** (project `nyc-taxi-dev`, service `silo`) + web console | – |
@@ -22,6 +22,7 @@ render lại, `push` lại.
   1@10.13.31.11:9093,2@10.13.31.12:9093,3@10.13.31.13:9093`, image tự format volume lần đầu. Topic `raw.*`
   tạo lúc `up kafka` đầu tiên với RF 3, `min.insync.replicas=2` (tắt 1 broker vẫn ghi được).
 - Elasticsearch: 3 node master-eligible, `ES_REPLICAS=1` (tắt 1 node: `yellow`, không mất dữ liệu).
+- Log tập trung (`logs`): mục 8.
 - Spark: master trên node1 (đi cùng `airflow`), worker trên node3. Trần RAM từng container và lý do:
   `docs/CLUSTER_TUNING.md`.
 
@@ -41,7 +42,7 @@ render lại, `push` lại.
 
 | Ràng buộc | Lý do |
 |---|---|
-| `airflow`, `kibana`, `serving`, `simulator`: đúng 1 máy | Dịch vụ đơn |
+| `airflow`, `kibana`, `logs`, `serving`, `simulator`: đúng 1 máy | Dịch vụ đơn |
 | Đúng 3 máy `kafka`, `kafka_node_id` dương, không trùng | 3 voter KRaft tĩnh |
 | ≥ 3 máy `elasticsearch` | Chịu lỗi 1 máy, giữ quorum master |
 | `1 ≤ min_isr < replication ≤ số broker`; `replicas < số node ES` | Tắt 1 máy vẫn ghi/đọc được |
@@ -88,7 +89,7 @@ Spark), `dataset/reference` và `dataset/sim_store`.
    (`kibana airflow serving`), node2, node3.
 4. Kiểm: `scripts/cluster.sh status all`, healthcheck, web console.
 
-Trong một máy, `deploy.sh` luôn bật theo `kafka → elasticsearch → kibana → spark → airflow → simulator →
+Trong một máy, `deploy.sh` luôn bật theo `kafka → elasticsearch → logs → kibana → spark → airflow → simulator →
 crawler → stream → alerts → forecast → serving`.
 
 ## 5. Web console
@@ -115,6 +116,7 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 | kafka | 9092, 9093 | node1–3 |
 | elasticsearch | 9200, 9300 | node1–3 |
 | kibana / serving | 5601 / 8001 | node1 / node2 |
+| logs (Fluent Bit forward) | 24224 | node1 |
 | Spark master | 37077, 38080 | node1 |
 | simulator | 8000 | node3 |
 | Spark worker | 37078, 38081 + cổng ngẫu nhiên driver ↔ executor | node3 |
@@ -132,3 +134,25 @@ ssh -N -L 8010:127.0.0.1:8010 host             # từ laptop, mở http://127.0.
 
 > Ghi chú: simulator + alerts chuyển từ node2 sang node3 vì executor batch trên node2 bị OOM
 > (stream `local[2]` chiếm ~1,75 GB RSS). Executor batch 1536m.
+
+## 8. Log tập trung (Fluent Bit)
+
+Mọi container trên 3 máy ghi log qua driver `fluentd` của Docker (anchor `x-fluentd` trong
+`docker/cluster/compose.roles.yaml`) về Fluent Bit trên máy vai trò `logs`
+(`LOG_ADDRESS=10.13.31.11:24224`), rồi Fluent Bit ghi vào ES index `svc-logs-YYYY.MM.DD`.
+
+| Thành phần | Cấu hình | Lý do (theo tài liệu) |
+|---|---|---|
+| Driver Docker | `fluentd-async`, `mode: non-blocking`, `max-buffer-size: 4m`, `fluentd-sub-second-precision` | Máy log tắt thì container vẫn chạy; đầy đệm thì bỏ log, không treo ứng dụng |
+| Tag | `<node>.{{.Name}}` → lua `split.lua` tách trường `node`, `service` | Lọc theo máy/dịch vụ trên Kibana |
+| Input forward | `storage.type: filesystem`, `net.io_timeout: 0s` | ES lỗi thì đệm ra đĩa (volume `log-buffer`); không đóng kết nối rảnh của container ít log (mặc định 600s) |
+| Output es | `suppress_type_name`, `buffer_size: 8M`, `retry_limit: no_limits`, `storage.total_limit_size: 256M` | ES 8+ bỏ mapping type; phản hồi bulk lớn theo số bản ghi (512k mặc định không đủ) |
+| ES | ILM `svc-logs` xoá sau 3 ngày, template 1 shard (`deploy.sh` → `log_index`) | Không rollover nên tuổi tính từ ngày tạo index |
+
+- Xem log: Kibana Discover "Log dịch vụ (cả cụm)" (`scripts/demo.sh links`), lọc `service:stream`,
+  `source:stderr`. `docker logs` trên từng máy vẫn dùng được (dual logging của Docker).
+- Đo thực tế: Fluent Bit 13–36 MiB / trần 128 MiB; lúc bật cả cụm ~100 dòng/s (Kafka khởi động), chạy
+  ổn định ~1,5 dòng/s (chủ yếu Airflow), ~130 nghìn dòng ≈ 40 MB/ngày tính cả replica.
+- Restart Fluent Bit: chunk đang ghi dở lúc dừng báo `format check failed` và bị bỏ (vài giây log);
+  chunk đã đóng trên đĩa được gửi tiếp.
+- Container `fluent-bit` tự ghi log bằng `json-file` (không gửi log của chính nó vào chính nó).

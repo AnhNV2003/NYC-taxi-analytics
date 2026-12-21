@@ -76,7 +76,7 @@ Cụm **tĩnh** 3 VM Multipass (node1–3, bridge `localbr` 10.13.31.0/24), khai
 1 replica. Không thêm/gỡ máy tự động: đổi cụm thì sửa file rồi render + push lại. Chi tiết, spec VM và
 thứ tự dựng: [docs/CLUSTER_PLAN.md](docs/CLUSTER_PLAN.md).
 
-Vai trò: `kafka`, `elasticsearch`, `kibana`, `spark` (worker), `airflow` (kèm Spark master), `simulator`,
+Vai trò: `kafka`, `elasticsearch`, `logs` (Fluent Bit gom log mọi container vào ES `svc-logs-*`), `kibana`, `spark` (worker), `airflow` (kèm Spark master), `simulator`,
 `crawler`, `stream`, `alerts`, `forecast`, `serving`. Silo không phải vai trò VM (chạy trên host, đặt
 `SILO_BIND_HOST=10.13.31.1` để VM gọi được).
 

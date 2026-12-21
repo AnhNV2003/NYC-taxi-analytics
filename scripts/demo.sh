@@ -64,7 +64,8 @@ import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\
     to=$(vnow); from=$(py "from datetime import datetime,timedelta; print((datetime.fromisoformat(\"$to\")-timedelta(hours=12)).isoformat())")
     g="_g=(refreshInterval:(pause:!f,value:10000),time:(from:'$from',to:now))"
     for k in 2 3 4 5; do echo "K$k: $KIBANA/app/dashboards#/view/nyc-taxi-k$k?$g"; done
-    for k in 0 1 6 7; do echo "K$k: $KIBANA/app/dashboards#/view/nyc-taxi-k$k"; done ;;
+    for k in 0 1 6 7; do echo "K$k: $KIBANA/app/dashboards#/view/nyc-taxi-k$k"; done
+    echo "Log: $KIBANA/app/discover#/view/nyc-taxi-logs?_g=(time:(from:now-1h,to:now))" ;;
   raw)
     # Variety: bản ghi thô đang chảy vào Kafka
     for t in raw.curb.api raw.mh.push raw.cmt.files; do

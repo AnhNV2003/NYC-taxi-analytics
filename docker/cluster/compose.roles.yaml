@@ -5,8 +5,22 @@
 
 name: nyc-taxi-cluster
 
+# log mọi container gửi về Fluent Bit trên máy vai trò logs (Docker fluentd driver).
+# async: máy log tắt thì container vẫn chạy; non-blocking: đầy bộ đệm thì bỏ log,
+# không treo ứng dụng. `docker logs` vẫn đọc được nhờ cache dual logging của Docker.
+x-fluentd: &fluentd
+  driver: fluentd
+  options:
+    fluentd-address: ${LOG_ADDRESS:-127.0.0.1:24224}
+    fluentd-async: "true"
+    fluentd-sub-second-precision: "true"
+    mode: non-blocking
+    max-buffer-size: 4m
+    tag: "${NODE_HOSTNAME:-local}.{{.Name}}"
+
 x-restart: &restart
   restart: unless-stopped
+  logging: *fluentd
 
 x-env-files: &env-files
   env_file:
@@ -22,6 +36,7 @@ x-app: &app
     dockerfile: docker/app/Dockerfile
   image: nyc-taxi-app:dev
   restart: unless-stopped
+  logging: *fluentd
   volumes:
     - ../../src:/opt/project/src:ro
     - ../../conf:/opt/project/conf:ro
@@ -34,11 +49,7 @@ x-spark: &spark
   volumes:
     - ${SPARK_CLUSTER_CONF:-../../.spark/spark-defaults.conf}:/run/taxi-spark/spark-defaults.conf:ro
     - ${SPARK_CLUSTER_JARS:-../../.spark/jars}:/opt/taxi-spark-jars:ro
-  logging:
-    driver: json-file
-    options:
-      max-size: 10m
-      max-file: "3"
+  logging: *fluentd
 
 services:
   # ---- kafka: KRaft broker + controller, quorum tĩnh 3 voter, node id cố định trong conf/cluster.yaml
@@ -126,6 +137,29 @@ services:
       interval: 15s
       timeout: 10s
       retries: 40
+
+  # ---- logs: Fluent Bit nhận log container cả cụm, ghi ES svc-logs-* (xoá sau 3 ngày)
+  fluent-bit:
+    # trần RAM theo đỉnh đo được: OOM chỉ giết đúng container này
+    mem_limit: ${MEM_FLUENTBIT:-256m}
+    restart: unless-stopped
+    profiles: ["logs"]
+    image: ${FLUENTBIT_IMAGE:-cr.fluentbit.io/fluent/fluent-bit:5.2.2}
+    command: ["-c", "/fluent-bit/etc/taxi/fluent-bit.yaml"]
+    environment:
+      LOG_ES_HOST: ${LOG_ES_HOST:-127.0.0.1}
+    ports:
+      - "${BIND_HOST:-127.0.0.1}:24224:24224"
+      - "127.0.0.1:2020:2020"
+    volumes:
+      - ./fluent-bit:/fluent-bit/etc/taxi:ro
+      - log-buffer:/buffer
+    # log của chính Fluent Bit không gửi vòng về nó
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 
   # ---- spark: worker trỏ về master trên máy airflow
   spark-worker:
@@ -336,3 +370,4 @@ volumes:
   airflow-home:
   spark-ivy:
   spark-scratch:
+  log-buffer:

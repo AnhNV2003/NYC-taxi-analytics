@@ -2331,6 +2331,44 @@ def objects():
         if time_field:
             attrs["timeFieldName"] = time_field
         yield {"type": "index-pattern", "id": view_id(index), "attributes": attrs, "references": []}
+    yield from log_objects()
+
+
+# Log container cả cụm (Fluent Bit -> svc-logs-*): mở trong Discover, lọc theo service/node
+LOG_VIEW = "svc-logs-*"
+LOG_SEARCH = "nyc-taxi-logs"
+
+
+def log_objects():
+    yield {
+        "type": "index-pattern",
+        "id": view_id(LOG_VIEW),
+        "attributes": {"title": LOG_VIEW, "name": "svc-logs", "timeFieldName": "@timestamp"},
+        "references": [],
+    }
+    source = {
+        "query": {"language": "kuery", "query": ""},
+        "filter": [],
+        "indexRefName": "kibanaSavedObjectMeta.searchSourceJSON.index",
+    }
+    yield {
+        "type": "search",
+        "id": LOG_SEARCH,
+        "attributes": {
+            "title": "Log dịch vụ (cả cụm)",
+            "description": "Log stdout/stderr mọi container; lọc service, node, source:stderr",
+            "columns": ["node", "service", "source", "log"],
+            "sort": [["@timestamp", "desc"]],
+            "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps(source)},
+        },
+        "references": [
+            {
+                "name": "kibanaSavedObjectMeta.searchSourceJSON.index",
+                "type": "index-pattern",
+                "id": view_id(LOG_VIEW),
+            }
+        ],
+    }
 
 
 # ẩn banner thu thập số liệu và toast cảnh báo bảo mật của Kibana khi chụp

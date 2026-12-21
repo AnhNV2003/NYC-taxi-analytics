@@ -85,7 +85,7 @@ def test_load_and_cli(tmp_path, capsys):
     capsys.readouterr()
     main(["nodes", str(ROOT / "conf/cluster.yaml")])
     assert capsys.readouterr().out.splitlines()[0] == (
-        "node1 10.13.31.11 kafka,elasticsearch,kibana,airflow"
+        "node1 10.13.31.11 kafka,elasticsearch,logs,kibana,airflow"
     )
 
 

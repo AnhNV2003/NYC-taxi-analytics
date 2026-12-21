@@ -28,6 +28,7 @@ ROLE_LABELS = {
     "kafka": "Kafka broker",
     "elasticsearch": "Elasticsearch",
     "kibana": "Kibana",
+    "logs": "Log tập trung (Fluent Bit)",
     "spark": "Spark worker",
     "airflow": "Airflow + Spark master",
     "simulator": "Simulator",
