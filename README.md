@@ -59,6 +59,7 @@ setsid nohup scripts/bootstrap.sh > bootstrap.log 2>&1 < /dev/null &   # phần 
 | `simstore` | Build kho simulator `SIM_START → SIM_END`, đẩy truth/portal lên Silo | host |
 | `cluster` | `cluster.sh render`, `push all`, `up all` | VM |
 | `external` | Thời tiết, ngày lễ, zone (X1, X2) | host |
+| `snapshot` | Đăng ký repo snapshot ES trên Silo + SLM hằng đêm; ES trống mà Silo có snapshot thì khôi phục (các bước `batch`, `analytics` sau đó tự bỏ qua) | host |
 | `batch` | DAG `lambda_recompute` lần đầu với cutoff = `SIM_START` (B1 → DC6 → B3 → O3 → O4) | VM (Spark) |
 | `model` | Dataset DC7 + train LightGBM A2 | host |
 | `analytics` | EDA, A1, A5, A7, A9 (chỉ tính khi gold chưa có), đẩy lên ES, import 9 dashboard | host |
@@ -67,6 +68,10 @@ setsid nohup scripts/bootstrap.sh > bootstrap.log 2>&1 < /dev/null &   # phần 
 Đã kiểm trên cụm hiện có: mọi bước nhận đúng trạng thái và bỏ qua; `venv`, `env`, `spark`, `analytics`
 chạy thật. Chưa chạy trọn một lượt từ host trắng, nên chưa có số đo thời gian cho `dataset`, `bronze`,
 `batch` lần đầu (toàn bộ lịch sử trên 1 Spark worker) và `analytics`.
+
+Chuyển sang host mới mà không tính lại: chép volume Silo `nyc-taxi-dev_silo-data` (có bronze và
+snapshot ES trong `taxi-data/es-snapshots`) rồi chạy `bootstrap.sh`. Cụm cũ còn chạy thì đặt
+`ES_SNAPSHOT_READONLY=1` (chỉ một cụm được ghi repo). Cách này chưa chạy thử trên host khác.
 
 ## Triển khai nhiều máy
 

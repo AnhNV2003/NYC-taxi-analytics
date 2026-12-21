@@ -156,3 +156,31 @@ Mọi container trên 3 máy ghi log qua driver `fluentd` của Docker (anchor `
 - Restart Fluent Bit: chunk đang ghi dở lúc dừng báo `format check failed` và bị bỏ (vài giây log);
   chunk đã đóng trên đĩa được gửi tiếp.
 - Container `fluent-bit` tự ghi log bằng `json-file` (không gửi log của chính nó vào chính nó).
+
+## 9. Snapshot Elasticsearch lên Silo
+
+Repository `silo` kiểu `s3` trỏ vào `s3://taxi-data/es-snapshots` (`src/taxi/jobs/es_snapshot.py`).
+
+| Thành phần | Cấu hình | Lý do (theo tài liệu Elastic) |
+|---|---|---|
+| Client S3 | `s3.client.default.endpoint/region/path_style_access` trong env ES (compose) | Cấu hình node, phải restart; Silo cần region đặt tay và path style |
+| Khoá | `access_key`, `secret_key` ghi keystore trong container, `reload_secure_settings` (`deploy.sh` → `es_keystore`) | Secure setting reloadable, không restart; container tạo lại thì `up elasticsearch` ghi lại |
+| Kiểm Silo | `es_snapshot analyze` (repository analysis bản nhỏ) | Elastic chỉ hỗ trợ kho tương thích S3 đầy đủ, kiểm bằng API này |
+| SLM `nightly` | 19:00 UTC (02:00 VN), index dự án (`*,-.*,-ilm-history-*,-svc-logs-*`), global state + feature `kibana`, giữ 7 ngày (2–7 bản) | Saved objects Kibana nằm trong system index, chỉ lấy qua feature state |
+
+```bash
+python -m taxi.jobs.es_snapshot take             # chụp ngay theo policy
+python -m taxi.jobs.es_snapshot list
+python -m taxi.jobs.es_snapshot restore --test   # khôi phục sang restored-*, so số doc, rồi xoá
+python -m taxi.jobs.es_snapshot restore          # cụm mới/trống: index + alias + template + Kibana
+```
+
+- `--test` không lấy alias (alias khôi phục sẽ trỏ thêm vào `restored-*`), replica 0, mặc định bỏ
+  `batch-od_daily-*`, `batch-zone_hourly_demand-*` (lớn nhất) cho nhẹ đĩa; đổi bằng `--indices`.
+- Không lấy index/data stream nội bộ (tên bắt đầu `.`, `ilm-history-*`): cụm mới tự tạo, restore sẽ báo
+  trùng tên index đang mở. Saved objects Kibana đi qua feature state `kibana`.
+- Snapshot không chứa keystore và file cấu hình node; cụm mới dựng bằng `cluster.sh` trước rồi mới restore.
+- Chỉ một cụm được ghi một repository; cụm thứ hai đăng ký `setup --readonly`.
+- Đo ngày 21/12/2026: repository analysis đạt; snapshot đầu 9,7 GB mất 3,1 phút, các lần sau
+  (incremental, 55 index) 1 s; restore thử 37 index nhỏ (2,94 triệu doc) 9 s, `batch-zone_hourly_demand`
+  12,4 triệu doc 58 s, số doc khớp. Restore toàn bộ lên cụm mới chưa chạy thử.

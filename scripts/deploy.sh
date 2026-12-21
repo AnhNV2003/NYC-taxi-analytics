@@ -114,6 +114,19 @@ log_index() {
         "source": {"type": "keyword"}}}}}' >/dev/null
 }
 
+# Khoá Silo cho repository snapshot S3: ghi keystore trong container rồi nạp lại
+# (secure setting reloadable, không cần restart). Container tạo lại thì chạy lại.
+es_keystore() {
+  local name var
+  for name in access_key secret_key; do
+    var="MINIO_${name^^}"
+    printf '%s' "${!var:?thiếu $var trong .env}" | compose exec -T elasticsearch \
+      bin/elasticsearch-keystore add -x -f -s "s3.client.default.$name"
+  done
+  grep -q '"failed":0' <<<"$(compose exec -T elasticsearch curl -fsS -X POST \
+    'http://127.0.0.1:9200/_nodes/_local/reload_secure_settings?filter_path=_nodes')"
+}
+
 do_up() {
   local role
   for role in "${ROLES[@]}"; do
@@ -123,6 +136,9 @@ do_up() {
       || die "$role không healthy sau ${WAIT_TIMEOUT}s"
     if [[ "$role" == kafka ]]; then
       kafka_topics || die "tạo topic Kafka lỗi"
+    fi
+    if [[ "$role" == elasticsearch ]]; then
+      es_keystore || die "nạp khoá Silo vào keystore ES lỗi"
     fi
     if [[ "$role" == logs ]]; then
       log_index || die "tạo template ES cho log lỗi"

@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 ALL=(prereq venv env spark vms silo images dataset bronze simstore cluster external
-  batch model analytics demo)
+  snapshot batch model analytics demo)
 KEY="${CLUSTER_SSH_KEY:-$HOME/.ssh/taxi_cluster}"
 PY=venv/bin/python
 APP_IMAGE=nyc-taxi-app:spark-4.3.0
@@ -177,6 +177,24 @@ step_external() {
     "$PY" -m taxi.jobs.x1_external
   fi
   if es zones/_count >/dev/null 2>&1; then skip "zone"; else "$PY" -m taxi.jobs.x2_zones; fi
+}
+
+step_snapshot() {
+  host_env
+  # repo + SLM hằng đêm. Cụm cũ còn chạy và ghi cùng repo thì đặt ES_SNAPSHOT_READONLY=1
+  # (Elastic: chỉ một cụm được ghi một repository)
+  "$PY" -m taxi.jobs.es_snapshot setup ${ES_SNAPSHOT_READONLY:+--readonly}
+  if es lambda-state/_doc/zone-demand >/dev/null 2>&1; then
+    skip "dữ liệu ES"
+    return
+  fi
+  if grep -q ' SUCCESS ' <<<"$("$PY" -m taxi.jobs.es_snapshot list)"; then
+    # khôi phục thay cho chạy lại batch/analytics; Kibana nạp lại saved objects sau khi restore
+    "$PY" -m taxi.jobs.es_snapshot restore
+    node_ssh "$(role_addr kibana)" "docker restart nyc-taxi-cluster-kibana-1" >/dev/null
+  else
+    log "chưa có snapshot trên Silo, dựng ES bằng batch"
+  fi
 }
 
 step_batch() {
