@@ -24,6 +24,7 @@ nodes:
       AIRFLOW_SPARK_DRIVER_MEMORY: 768m  # driver nằm trong container airflow
       BATCH_SPARK_EXECUTOR_MEMORY: 1g  # VM 6 GB: executor 1.5g bị OOM
       BATCH_SPARK_EXECUTOR_CORES: 1
+      BATCH_SPARK_PUBLISH_CORES: 2  # bước nạp ES: 2 luồng bulk (worker node3 có 2 core)
       BATCH_SPARK_EXECUTOR_OVERHEAD: 384m
       # trần RAM container; đỉnh đo được khi batch chạy ~6,4 GB < 6,9 GB của VM
       MEM_KAFKA: 900m  # heap 512m + non-heap ~110 MB + JVM healthcheck + page cache

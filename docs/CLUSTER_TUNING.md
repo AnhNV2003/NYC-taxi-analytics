@@ -11,7 +11,7 @@ hiện tượng, số đo, nguyên nhân gốc (có dẫn tài liệu chính th�
 | VM | 5 vCPU, RAM 9 / 8 / 8 GB | 4 vCPU, RAM 7 / 6 / 6 GB (node1 / node2 / node3) |
 | Máy chủ | 16 core, 30 GB, bị swap khi 3 VM dùng 25 GB | còn 4 vCPU cho máy chủ |
 | Spark worker | node2 (2 GB) và node3 (3 GB) | chỉ node3 (1280 MB), 1 executor 1 core |
-| Batch | 21–27 phút, nạp ES 14,5–19 phút | 58 phút, nạp ES 36 phút (mục 4) |
+| Batch | 21–27 phút, nạp ES 14,5–19 phút | 58 phút, nạp ES 36 phút (mục 4); 2 luồng bulk: 43 phút, nạp ES 16 phút (mục 5) |
 
 ## 2. Các lỗi và cách sửa
 
@@ -72,15 +72,28 @@ dc6 4,2, b3 13,5, nạp ES 41,6, còn lại 2,0; tổng **66 phút**, cũng khô
 
 Index lớn nhất: `zone_hourly_demand` 12.420.497 doc (4,4 GB), `od_daily` 24.616.374 doc (3,1 GB).
 
-## 5. Bước tiếp theo (chưa làm)
+## 5. Nạp ES bằng 2 luồng bulk
 
 Bước nạp ES chậm gấp đôi trước vì chỉ còn **1 luồng gửi bulk** (executor 1 core; publish chia
 `coalesce(4)` partition nhưng chạy lần lượt). Theo tài liệu Elastic "Tune for indexing speed",
 một luồng gửi bulk khó dùng hết khả năng ghi của cụm; nên tăng số luồng tới khi CPU hoặc I/O
 bão hoà. Theo "Size your shards", mỗi shard nên 10–50 GB, nên index 3–4 GB giữ **1 shard**.
 
-Thử nghiệm dự kiến: `BATCH_SPARK_EXECUTOR_CORES=2` trên node3 (2 luồng bulk), đo RAM container
-worker và thời gian `o3_swap_views` so với 36,0 phút ở trên; giữ nếu nhanh hơn rõ và không vượt trần.
+Đã làm: `BATCH_SPARK_PUBLISH_CORES: 2` (`conf/cluster.yaml`), chỉ bước publish dùng 2 core; các bước khác giữ 1 core
+vì tốn RAM. Đối chứng ngày 23/12, cùng dữ liệu gold, cụm rảnh, index tạm không replica:
+
+| View | Số doc | 1 luồng | 2 luồng |
+|---|---:|---:|---:|
+| `zone_hourly_demand` | 12.440.902 | 9,32 phút | 5,96 phút |
+| `od_daily` | 24.652.724 | 14,62 phút | 9,27 phút |
+| **Tổng** | 37.093.626 | **23,9 phút** | **15,2 phút** (nhanh hơn 1,57 lần) |
+
+Cả DAG với 2 luồng (21/12, simulator tắt): b1 4,9, dc6 5,8, b3 15,6, nạp ES 16,1, tổng **42,6 phút**; worker đỉnh
+1,61/2,25 GiB khi nạp, không OOM. Không so thẳng với 58 và 66 phút ở mục 4 vì hai lần đó stream đang chạy.
+
+**RocksDB state store: không làm.** State khử trùng của stream chỉ khoảng 3,4 MB (8 partition, snapshot mới nhất),
+nên chuyển state ra ngoài JVM không giảm được RAM đáng kể. Tài liệu Spark đã đọc không nói có đổi provider trên
+checkpoint đang có được không.
 
 ## Tài liệu tham khảo
 
