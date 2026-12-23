@@ -128,3 +128,22 @@ def test_search_panel_points_to_data_view(docs):
     assert search
     source = json.loads(search[0]["attributes"]["kibanaSavedObjectMeta"]["searchSourceJSON"])
     assert source["indexRefName"] == search[0]["references"][0]["name"]
+
+
+def test_crawler_source_is_plain_keyword():
+    """Template ES khai `source` là keyword, không có trường con `.keyword` (panel sẽ rỗng)."""
+    urls = [json.dumps(p.spec) for b in ks.DASHBOARDS for p in b.panels if p.spec]
+    assert not [u for u in urls if "crawler-metrics" in u and "source.keyword" in u]
+
+
+def test_handoff_chart_uses_one_query():
+    """Hai lớp có truy vấn ES riêng trên cùng trục thời gian làm Kibana báo lỗi."""
+    spec = ks.handoff_chart()
+    assert spec["data"]["url"]["index"] == "zone-demand"
+    assert all("data" not in layer for layer in spec["layer"])
+
+
+def test_wape_panel_only_one_hour_ahead():
+    k3 = next(b for b in ks.DASHBOARDS if b.number == 3)
+    spec = next(p.spec for p in k3.panels if p.title.startswith("Sai số WAPE"))
+    assert {"term": {"horizon": 1}} in spec["data"]["url"]["body"]["query"]["bool"]["filter"]
