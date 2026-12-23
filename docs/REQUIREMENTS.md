@@ -18,7 +18,7 @@ việc **chạy song song** được để chia người.
 | P2 | Dữ liệu thoả mãn tối thiểu 3V | **Volume**: 689 triệu chuyến, 9.7 GB parquet (80% lưu trữ lịch sử). **Velocity**: 20% mới nhất phát ra liên tục từ các nguồn giả lập theo đồng hồ ảo, crawler kéo về không ngừng. **Variety**: 4 nguồn, mỗi nguồn một giao thức và một cấu trúc (REST JSON lồng nhau, file CSV, push stream XML/JSON lines, trang HTML), có trường rác, đổi schema giữa chừng, cộng parquet lịch sử, zone CSV + shapefile, thời tiết/ngày lễ |
 | P3 | Dashboard trực quan giúp hiểu tổng quan dữ liệu | Kibana, dashboard-as-code: nhóm **business** (thị trường & chính sách, real-time, điều phối & dự báo, tài xế & tip, gian lận) và nhóm **hệ thống** (dữ liệu & 3V, crawler, Lambda pipeline) (mục 4.8) |
 | P4 | Phân tích: tối thiểu thống kê, khuyến khích ML/AI, giải quyết bài toán thực tế | EDA chi tiết (mục 4.0.1); thống kê xu hướng, ngày bất thường, tác động chính sách, thu nhập tài xế; ML bắt buộc: dự báo nhu cầu (A2) phục vụ khuyến nghị điều xe (A4) và decision feedback loop; ML tuỳ chọn: gian lận, phân cụm zone, hành vi tip (mục 4.6) |
-| P5 | Công nghệ gợi ý: Kafka; GG bucket / Elasticsearch / MongoDB; Spark; Kibana | Kafka, Silo (S3, fork Silo), Elasticsearch, Spark, Kibana, Airflow |
+| P5 | Công nghệ gợi ý: Kafka; GG bucket / Elasticsearch / MongoDB; Spark; Kibana | Kafka, Silo (S3, fork của MinIO), Elasticsearch, Spark, Kibana, Airflow |
 
 **Bài toán thực tế chọn làm trọng tâm**: *Hỗ trợ điều phối taxi*: biết nhu cầu đang ở đâu (real-time),
 sẽ ở đâu (dự báo), và chuyến nào bất thường (gian lận/lỗi đồng hồ).
@@ -817,7 +817,7 @@ Mỗi biểu đồ phải ghi rõ: loại chart, index, trường dữ liệu, v
   field cho K2; nếu không, Kibana lọc "15 phút gần nhất" theo giờ thật sẽ không thấy dữ liệu năm 2023–2026.
 - Index `events` cho annotation: COVID, tăng cước 2022-12, phí 2019/2025, mốc 80/20, ngày lễ, ngày bất
   thường (A5).
-- Index `trips-sample` (khoảng 1% chuyến + toàn bộ chuyến bị gắn cờ) để Discover và drill-down. ES không
+- **Chưa làm**: index `trips-sample` (khoảng 1% chuyến + toàn bộ chuyến bị gắn cờ) để Discover và drill-down. ES không
   chứa toàn bộ 689M dòng thô.
 - Quy ước chung: bộ lọc dùng chung (thời gian, borough, zone, cụm zone, hãng, nguồn), màu cố định cho từng
   hãng và nguồn, đơn vị ghi trong tiêu đề, panel markdown "nhận xét chính" ở mỗi dashboard.

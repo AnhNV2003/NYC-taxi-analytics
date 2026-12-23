@@ -50,6 +50,7 @@ Replayed as live sources & 09/2023 -- 09/2026 & 136,557,010 & 19.82\% \\ \bottom
   \item \textbf{Velocity:} the 20\% part is replayed on a virtual clock that runs faster than real time. The cluster runs it at 40 times speed: one hour of data passes in 1.5 minutes, or about 56 trips per second.
   \item \textbf{Variety:} four sources with four different protocols (Table~\ref{tab:sources}), 16 schema versions in the original Parquet files, plus weather, holidays and zone maps.
 \end{itemize}
+Two further Vs matter in practice. \textbf{Veracity:} the records contain errors such as trips dated 2098, so every trip is checked against cleaning rules and flagged (Section~\ref{sec:cleaning}). \textbf{Value:} the results support a concrete decision, where to send taxis in the next hour.
 
 \begin{table}[H]\centering\small
 \begin{tabularx}{\linewidth}{l l Y Y}
@@ -119,6 +120,9 @@ The data is real; only the way it is delivered is simulated. The simulator injec
   \draw[->] (es.east|-ui)--(ui); \draw[->] (es.east|-api)--(api);
   \draw[<->] (es.east|-ml)--(ml);
   \draw[->,dashed] (af)--(af|-bl.north);
+  % vòng phản hồi như hình của đề: phân tích -> nguồn
+  \draw[->,dashed] (ml.south) -- ++(0,-1.9) -| node[t,pos=.25,above,font=\normalsize\itshape]
+    {decision-making feedback loop: forecast, dispatch, score, retrain} (src.south);
 \end{tikzpicture}}
 \caption{System architecture}\label{fig:arch}
 \end{figure}
@@ -145,8 +149,15 @@ The system follows the Lambda architecture~\cite{marz} and has these layers:
     \item \textbf{Elasticsearch 9.5:} stores both batch and real-time results and unifies them through an alias.
     \item \textbf{Kibana and the Query API:} 9 dashboards, and queries for applications.
   \end{itemize}
+  \item \textbf{Query layer}
+  \begin{itemize}
+    \item \textbf{Spark SQL:} ad-hoc queries on the full silver and gold tables, in the role of Hive or Impala.
+    \item \textbf{Kibana and the Query API:} fast queries on results already loaded into Elasticsearch.
+  \end{itemize}
   \item \textbf{Machine learning:} LightGBM forecasts demand, with Spark MLlib GBT as a comparison.
 \end{itemize}
+
+The dashed line at the bottom of Figure~\ref{fig:arch} is the decision-making feedback loop. Every virtual hour the system forecasts demand, recommends 10 zones and scores the forecast against what happened; a large error triggers retraining. Because the live sources replay recorded trips, a dispatch decision cannot change later demand here. The loop therefore improves the model, not the simulated city.
 
 \section{Pipeline}
 \begin{itemize}
@@ -180,7 +191,7 @@ The system runs on three Ubuntu virtual machines (Multipass), with services pack
 Kafka & Broker & Broker & Broker \\
 Elasticsearch & Data node & Data node & Data node \\
 Spark & Master, batch driver & Speed layer (local mode) & Worker \\
-Applications & Airflow, Kibana & Alerts, forecast, API & Simulator, crawlers \\ \bottomrule
+Applications & Airflow, Kibana, Fluent Bit & Alerts, forecast, API & Simulator, crawlers \\ \bottomrule
 \end{tabularx}
 \caption{Roles on the cluster}\label{tab:nodes}
 \end{table}
@@ -223,16 +234,16 @@ self.producer = Producer({
 The read position of each source (cursor, file name or last event ID) is kept in the object store instead of on a local disk, so a crawler can move to another machine and continue from the same place. Records that cannot be parsed go to the \code{raw.dlq} topic with the reason.
 
 \section{Batch Layer}
-\subsection{Data Cleaning}
+\subsection{Data Cleaning}\label{sec:cleaning}
 The cleaning rules are in \code{conf/cleaning\_rules.yaml} and are shared by batch and streaming. Dirty data is \textbf{not deleted} but flagged, so each analysis can decide which rows to leave out. Only structurally broken rows are set aside.
 
 We use business thresholds instead of the usual IQR rule. They flag about 1\% of rows per rule; for example, 1.21\% of trips have a distance outside 0--100 miles. The IQR rule would remove 5--12\%, including many valid airport trips.
 
 \subsection{Processing Steps}
 \begin{itemize}
-  \item \textbf{Bronze to silver:} convert 16 schema versions to one standard, deduplicate and flag. For August 2023, 2,824,209 rows went in, 2,824,202 came out and 7 were set aside, so no row was lost.
+  \item \textbf{Bronze to silver:} convert 16 schema versions to one standard, deduplicate and flag. Historical months that have not changed are skipped; new crawled data is always processed again. For August 2023, 2,824,209 rows went in, 2,824,202 came out and 7 were set aside, so no row was lost.
   \item \textbf{Quality gates:} check flag rates, missing values and distribution shift. If an error threshold is exceeded, the DAG stops and the previous results stay in service.
-  \item \textbf{Silver to gold:} build 9 aggregate tables. The largest are demand by zone and hour (12,334,611 rows) and daily origin--destination flows (24,469,834 rows).
+  \item \textbf{Silver to gold:} rebuild all 9 aggregate tables from the full silver data. The largest are demand by zone and hour (12,440,902 rows) and daily origin--destination flows (24,652,724 rows).
   \item \textbf{Publishing:} load into a new index, compare row counts, then switch the alias.
 \end{itemize}
 
@@ -286,7 +297,34 @@ From the forecast, the system estimates the taxi shortage in each zone as foreca
   \item \textbf{A health check} covers Kafka, Elasticsearch, Silo, Spark, Airflow and the delay of each component.
   \item \textbf{A web console} shows the cluster status and can start or stop each service.
   \item \textbf{Technical dashboards} K4 and K5 track the crawlers, data quality and Lambda state.
+  \item \textbf{Central logs.} Every container sends its standard output and error through the Docker
+    \code{fluentd} logging driver to one Fluent Bit on node1, which writes them to Elasticsearch with the
+    node and service names. Logs are kept for 3 days and can still be searched in Kibana after a
+    container is removed. The driver runs in asynchronous, non-blocking mode, so a stopped node1 does not
+    stop the other services. Fluent Bit uses 13--36 MiB of memory.
+  \item \textbf{Backups.} A nightly snapshot policy copies the project indices and the Kibana saved
+    objects to Silo through the Elasticsearch S3 repository and keeps them for 7 days. The first
+    snapshot of 9.7 GB took 3.1 minutes; later ones take about 1 second because snapshots are
+    incremental. A test restore under new names of an index with 12.4 million documents took 58 s, with
+    the same document count as the original.
 \end{itemize}
+
+Figure~\ref{fig:dispatch} shows the dispatch dashboard and Figure~\ref{fig:handoff} shows how the two layers meet. Dashboard titles are in Vietnamese because they were built for a Vietnamese audience.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.86\linewidth]{dashboard-dispatch.png}
+\caption{Dashboard K3 on the cluster: expected shortage by zone, the ten zones to send taxis to with reasons, forecast against actual demand, precision@10 and WAPE per hour}
+\label{fig:dispatch}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.95\linewidth]{dashboard-handoff.png}
+\caption{Dashboard K5: trips per hour served by the batch layer (blue) and the speed layer (red), 2--8 October 2023. The dashed line is the batch cutoff}
+\label{fig:handoff}
+\end{figure}
+
 
 %=====================================================================
 \chapter{Experiments and Lessons}
@@ -296,7 +334,7 @@ The measurements in Sections \ref{sec:perf}--\ref{sec:fault} were taken on 17 De
 
 \section{Performance}\label{sec:perf}
 \subsection{Batch Layer}
-One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loading Elasticsearch (Figure~\ref{fig:batch}). Later runs with replicas enabled took 21--27 minutes, of which 14.5--19 minutes were spent loading Elasticsearch.
+On the original machines, one \code{lambda\_recompute} run took about 20 minutes, two thirds of it loading Elasticsearch (Figure~\ref{fig:batch}). Later runs with replicas enabled took 21--27 minutes, of which 14.5--19 minutes were spent loading Elasticsearch.
 
 \begin{figure}[H]\centering
 \begin{tikzpicture}
@@ -307,12 +345,25 @@ One \code{lambda\_recompute} run takes about 20 minutes, two thirds of it loadin
 \addplot[fill=batchc!75,draw=none] coordinates {(0.92,Bronze to silver)[55 s] (0.70,Quality gates)[42 s] (4.80,Silver to gold)[4 min 48 s] (13.35,Elasticsearch load)[13 min 21 s]};
 \end{axis}
 \end{tikzpicture}
-\caption{Duration of each step of a batch run on the cluster}\label{fig:batch}
+\caption{Duration of each step of a batch run on the original machines, 17 December 2026}\label{fig:batch}
 \end{figure}
 
 The first step processes only new data because the historical silver data already existed. We have not measured a full reload of the 80\% history on the cluster. In this run, the first Elasticsearch load failed because of our own index clean-up, and Airflow retried it automatically. Figure~\ref{fig:batch} shows the successful attempt. The batch indices had no replicas at that time, so the load may take longer now that replicas are on.
 
-After the machines were reduced, a full run took \textbf{57.7 minutes}: 3.4 for bronze to silver, 3.5 for the quality gates, 13.3 for silver to gold and 36.0 for loading Elasticsearch. Loading is slower because the single worker has room for only one executor core, and therefore one bulk writer.
+After the machines were reduced, a full run took \textbf{57.7 minutes}, of which 36.0 were spent loading Elasticsearch. The single worker ran one executor core, and therefore one bulk writer. Elastic notes that one writer rarely uses the full indexing capacity of a cluster, so we gave the loading step a second core. Table~\ref{tab:writers} isolates the effect: with the same data on an otherwise idle cluster, two writers load the two largest tables \textbf{1.57 times faster}.
+
+\begin{table}[H]\centering
+\begin{tabular}{l r r r}
+\toprule
+\textbf{Table} & \textbf{Documents} & \textbf{1 writer} & \textbf{2 writers} \\ \midrule
+Demand by zone and hour & 12,440,902 & 9.3 min & 6.0 min \\
+Daily origin--destination flows & 24,652,724 & 14.6 min & 9.3 min \\ \midrule
+Total & 37,093,626 & 23.9 min & 15.2 min \\ \bottomrule
+\end{tabular}
+\caption{Loading Elasticsearch with one and two bulk writers, 23 December 2026}\label{tab:writers}
+\end{table}
+
+A full run with two writers took \textbf{42.6 minutes}: 4.9 for bronze to silver, 5.8 for the quality gates, 15.6 for silver to gold and 16.1 for loading, with no process killed. The live sources were paused during this run, while they were active in the 57.7-minute run, so only Table~\ref{tab:writers} compares like with like.
 
 \subsection{Speed Layer}
 \begin{table}[H]\centering
@@ -384,9 +435,9 @@ Speed layer & Restart the process & Resumed from the checkpoint with continuous 
 \caption{Forecast error on the test period, June to August 2023}\label{fig:wape}
 \end{figure}
 
-LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. Served online on the cluster from 12 to 15 September 2023, the model scored a WAPE of 15.6\%, 14.6\% and 14.3\% one, two and three hours ahead, close to the offline figures. The initial target of 10\% was \textbf{not met}.
+LightGBM~\cite{lgbm} cuts the error from 18.59\% to 13.96\% one hour ahead. Spark MLlib GBT reaches 18.27\%, close to the baseline, so we serve LightGBM. Served online on the cluster, the model scored 15.6\%, 14.6\% and 14.3\% one, two and three hours ahead for 12--14 September 2023, and 15.7\%, 16.1\% and 16.7\% for 5--7 October, where the baseline scored 25.1\%. The initial target of 10\% was \textbf{not met}.
 
-The replayed data has a gap: TLC recorded only 4,633 to 5,732 trips a day on 22--24 September 2023, against about 100,000 on normal days. Forecasts for 25--26 September, whose lag features come from those days, had a one-hour WAPE of 25--27\%. The drift check raised alerts for these days and requested retraining.
+The replayed data has a gap: TLC recorded only 4,633 to 5,732 trips a day on 22--24 September 2023, against about 100,000 on normal days. Forecasts for 25--26 September, whose lag features come from those days, had a one-hour WAPE of 25--27\%. The drift check raised alerts for these days and requested retraining. The first replayed week, 1--7 September, is worse: a one-hour WAPE of 81.8\%. The first batch run had not finished yet, so Elasticsearch held no history and the lag features were empty. Forecasts are only usable once a batch run has loaded the history.
 
 \subsection{A Smaller, More Expensive Market}
 Trips fell from 131.0 million in 2016 to 84.3 million in 2019, dropped to 24.4 million in 2020 with COVID-19, and recovered to 39.2 million in 2022. The average total per trip rose from \$16.24 to \$21.60 between 2016 and 2022. Manhattan accounts for 90.5\% of pickups.
@@ -521,7 +572,7 @@ After these changes a full batch run finished in 57.7 minutes with no process ki
 \chapter{Conclusion}
 
 \section{Summary}
-We built a complete Lambda system for 689 million taxi trips, from crawling four sources with different protocols to dashboards and forecasts. On a cluster of three virtual machines, median latency is 4.7 seconds and reconciliation found no missing or extra trips. A batch run took about 20 minutes on the original machines and 58 minutes after they were reduced to 7, 6 and 6~GB. The system keeps serving when it loses one Kafka broker or one Elasticsearch node, and with two workers it also survived losing a Spark worker.
+We built a complete Lambda system for 689 million taxi trips, from crawling four sources with different protocols to dashboards and forecasts. On a cluster of three virtual machines, median latency is 4.7 seconds and reconciliation found no missing or extra trips. A batch run took about 20 minutes on the original machines and 58 minutes after they were reduced to 7, 6 and 6~GB; a second bulk writer brought it to 43 minutes with the live sources paused. The system keeps serving when it loses one Kafka broker or one Elasticsearch node, and with two workers it also survived losing a Spark worker.
 
 \section{Mapping to Course Content}
 \begin{table}[H]\centering\small
@@ -532,7 +583,7 @@ Lambda architecture & Batch and speed share the cleaning code and are merged at 
 HDFS & Replaced by an S3 object store; bronze is append-only, following write once, read many \\
 Kafka & 3 partitions, 3 replicas, idempotent producer, KRaft instead of ZooKeeper \\
 MapReduce and Spark & Spark DataFrames for both batch and streaming, processed in memory \\
-NoSQL and CAP & Kafka favours consistency for writes, Elasticsearch favours availability \\
+NoSQL and CAP & Both stores prefer consistency for writes: Kafka needs 2 replicas in sync, and Elasticsearch rejects writes without an elected master. Elasticsearch still answers reads, which may be stale \\
 Spark ML & MLlib GBT as a comparison for LightGBM \\
 Hive, Presto & Replaced by Spark SQL on silver and gold, with Kibana and the API for fast queries \\
 Oozie & Replaced by Airflow \\ \bottomrule
@@ -544,6 +595,7 @@ Oozie & Replaced by Airflow \\ \bottomrule
 \begin{itemize}
   \item The three virtual machines share one physical computer, so neither speed-up nor hardware fault tolerance has been shown.
   \item Silo, Airflow, Kibana and the API each run as a single instance.
+  \item Snapshots are stored on Silo, on the same physical computer, so they do not protect against losing that computer. A full restore onto a new cluster has not been tested.
   \item The speed layer runs Spark in local mode on node2 and is not distributed.
   \item The forecast error of 14\% misses the 10\% target.
   \item Only September and October 2023 of the 20\% part are replayed on the cluster.
@@ -557,7 +609,7 @@ Oozie & Replaced by Airflow \\ \bottomrule
 \begin{itemize}
   \item Move to separate physical machines by changing the cluster file, then measure the speed-up.
   \item Run Silo in distributed mode and add a standby for the API.
-  \item Load only changed data into Elasticsearch, with several bulk writers as Elastic recommends, to shorten the batch run.
+  \item Load only changed data into Elasticsearch to shorten the batch run further.
   \item Replay the whole 2023--2026 period to measure the effect of the 2025 toll.
   \item Add event data to the model.
 \end{itemize}
