@@ -44,6 +44,10 @@ def spark_task(task_id, job):
     }
     if BATCH_MASTER and job in BATCH_JOBS:
         host = os.environ["BATCH_SPARK_DRIVER_HOST"]
+        cores = os.getenv("BATCH_SPARK_EXECUTOR_CORES", "2")
+        if job == "publish":
+            # nạp ES ít tốn RAM: thêm core = thêm luồng bulk (Elastic: 1 luồng khó dùng hết sức ghi)
+            cores = os.getenv("BATCH_SPARK_PUBLISH_CORES") or cores
         env = {
             "SPARK_MASTER": BATCH_MASTER,
             "SPARK_DRIVER_HOST": host,
@@ -59,7 +63,7 @@ def spark_task(task_id, job):
             "deploy_mode": "client",
             "executor_memory": os.getenv("BATCH_SPARK_EXECUTOR_MEMORY", "2g"),
             # 1 core/executor: bớt tiến trình Python, vừa trần RAM container worker
-            "executor_cores": int(os.getenv("BATCH_SPARK_EXECUTOR_CORES", "2")),
+            "executor_cores": int(cores),
             "properties_file": "/run/taxi-spark/spark-defaults.conf",
             # off-heap JVM; bỏ pyspark.memory: PySpark áp RLIMIT_AS (bộ nhớ ảo), gây MemoryError
             "conf": {
