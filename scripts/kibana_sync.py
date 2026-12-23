@@ -39,7 +39,7 @@ DATA_VIEWS = {
     "dispatch-recommendations": "processed_at",
     "ml-demand-forecast": "processed_at",
     "ml-forecast-error": "processed_at",
-    "ml-drift-alerts*": "window_start",
+    "ml-drift-alerts*": "processed_at",
     "crawler-metrics": "@timestamp",
     "crawler-gaps": "@timestamp",
     "crawler-reconcile": "run_at",
@@ -191,22 +191,26 @@ def flat(path, **fields):
     return steps
 
 
-def annotate(spec, events=EVENTS):
-    """Thêm đường dọc + nhãn các mốc sự kiện lên biểu đồ thời gian."""
+def annotate(spec, marks=None):
+    """Thêm đường dọc + nhãn các mốc lên biểu đồ thời gian.
+
+    marks: `data`/`transform` cho ra cột `date`, `label`; mặc định là EVENTS.
+    """
     base = {k: v for k, v in spec.items() if k != "$schema"}
-    events = {"values": [{"date": d, "label": label} for d, label in events]}
+    if marks is None:
+        marks = {"data": {"values": [{"date": d, "label": label} for d, label in EVENTS]}}
     x = {"field": "date", "type": "temporal"}
     return {
         "$schema": SCHEMA,
         "layer": [
             base,
             {
-                "data": events,
+                **marks,
                 "mark": {"type": "rule", "strokeDash": [4, 3], "color": "#7f7f7f"},
-                "encoding": {"x": x, "tooltip": [{"field": "label"}, {"field": "date"}]},
+                "encoding": {"x": x, "tooltip": [n("label", "Mốc"), t("date")]},
             },
             {
-                "data": events,
+                **marks,
                 "mark": {
                     "type": "text",
                     "angle": 90,
@@ -216,7 +220,7 @@ def annotate(spec, events=EVENTS):
                     "fontSize": 9,
                     "color": "#555",
                 },
-                "encoding": {"x": x, "y": {"value": 2}, "text": {"field": "label"}},
+                "encoding": {"x": x, "y": {"value": 2}, "text": n("label", "Mốc")},
             },
         ],
     }
@@ -236,6 +240,50 @@ def monthly(metric, title, scale=1.0, fmt=",.1f"):
             [{"calculate": f"datum.metric.value / {scale}", "as": "value"}],
         )
     )
+
+
+def pooled_share():
+    """Tỷ lệ cờ của tháng gộp mọi nguồn; mỗi nguồn chỉ góp tổng dòng một lần vào mẫu số."""
+    source = {"calculate": src("source"), "as": "source"}
+    per_source = {"joinaggregate": [{"op": "count", "as": "k"}], "groupby": ["month", "source"]}
+    part = {"calculate": f"{src('total_rows')} / datum.k", "as": "part"}
+    total_rows = {
+        "joinaggregate": [{"op": "sum", "field": "part", "as": "total"}],
+        "groupby": ["month"],
+    }
+    rows = {"calculate": f"{src('rows')} / datum.total * 100", "as": "share"}
+    pct = {
+        "aggregate": [{"op": "sum", "field": "share", "as": "pct"}],
+        "groupby": ["month", "flag"],
+    }
+    return [source, per_source, part, total_rows, rows, pct]
+
+
+def handoff_chart():
+    """Chuyến/giờ của 6 ngày giờ ảo mới nhất theo tầng phục vụ, vạch tại giờ đầu của real-time.
+
+    Dùng một truy vấn cho mọi lớp: Vega của Kibana báo lỗi khi hai lớp có truy vấn ES riêng cùng
+    chia sẻ trục thời gian.
+    """
+    hours = {"terms": {"field": "window_start", "size": 144, "order": {"_key": "desc"}}}
+    hours["aggs"] = {"layer": terms("layer", 2, m=total("pickups"))}
+    where = [term("grain", "1h"), {"range": {"pickups": {"gt": 0}}}]
+    enc = {
+        "x": t("key", "Giờ ảo (múi giờ trình duyệt)"),
+        "y": q("value", "Chuyến/giờ", ",.0f"),
+        "color": color("layer", "Tầng", ["batch", "realtime"]),
+        "tooltip": [t("key"), n("layer", "Tầng"), q("value", "Chuyến", ",.0f")],
+    }
+    cutoff = [
+        {"filter": "datum.layer === 'realtime'"},
+        {"aggregate": [{"op": "min", "field": "key", "as": "first"}], "groupby": ["layer"]},
+        {"calculate": "toDate(datum.first)", "as": "date"},
+        {"calculate": "'batch_cutoff'", "as": "label"},
+    ]
+    spec = annotate({"mark": "bar", "encoding": enc}, {"transform": cutoff})
+    spec["data"] = data(es("zone-demand", {"chart": hours}, time=False, where=where))
+    spec["transform"] = flat("layer.buckets", layer="datum.b.key", value="datum.b.m.value")
+    return spec
 
 
 def bars(url, title, value="datum.doc_count", group="Nhóm", colors=None, label="datum.key"):
@@ -546,7 +594,7 @@ K0 = Dashboard(
             "**Variety**: 4 nguồn giả lập: Curb REST JSON (`curb`), CMT CSV.gz file drop (`cmt`),"
             " Myle/Helix SSE XML + JSON lines (`mh`), TLC portal HTML (`portal`).",
             "",
-            "**Velocity**: simulator chạy `SIM_SPEEDUP=60` (1 phút thật = 1 giờ ảo); throughput"
+            "**Velocity**: simulator phát nhanh hơn thời gian thật 40–60 lần; throughput"
             " từng micro-batch ở panel bên cạnh.",
             "",
             "**Chất lượng**: tỷ lệ dòng bị gắn cờ DQ theo tháng (batch) và cờ theo nguồn (speed).",
@@ -582,21 +630,20 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Bản ghi đã crawl theo nguồn (bản ghi)",
+            "Chuyến đã nhận theo nguồn, speed layer",
             "Nguồn/định dạng nào phát nhiều nhất (variety)?",
             bars(
-                es("crawler-metrics", {"chart": terms("source.keyword", 10, m=total("records"))}),
-                "Bản ghi",
-                "datum.m.value",
-                "Nguồn",
-                ["curb", "cmt", "mh", "portal"],
+                es("realtime-trips", {"chart": terms("source", 10)}),
+                "Chuyến",
+                group="Nguồn",
+                colors=["curb", "cmt", "mh"],
             ),
         ),
         Panel(
             "Throughput speed layer (chuyến/giây mỗi micro-batch)",
             "Speed layer có xử lý kịp tốc độ phát của simulator không?",
             line(
-                es("stream-metrics", size=1000, sort=[{"@timestamp": "asc"}]),
+                es("stream-metrics", size=1000, sort=[{"@timestamp": "desc"}]),
                 "_source.@timestamp",
                 "rate",
                 "Chuyến/giây",
@@ -608,7 +655,7 @@ K0 = Dashboard(
             "Dòng bị gắn cờ DQ theo tháng, batch (%)",
             "Cờ chất lượng nào tăng/giảm theo thời gian?",
             heatmap(
-                data(es("batch-dq_monthly", size=3000, source=["month", "flag", "share"]), HITS),
+                data(es("batch-dq_monthly", size=3000), HITS),
                 ("month", "Tháng"),
                 ("flag", "Cờ DQ"),
                 "pct",
@@ -616,7 +663,7 @@ K0 = Dashboard(
                 [
                     {"calculate": f"substring({src('month')}, 0, 7)", "as": "month"},
                     {"calculate": src("flag"), "as": "flag"},
-                    {"calculate": f"{src('share')} * 100", "as": "pct"},
+                    *pooled_share(),
                 ],
                 scheme="reds",
             ),
@@ -1011,7 +1058,7 @@ K2 = Dashboard(
             "Độ trễ pipeline speed layer (giây)",
             "Pipeline có đang chậm không?",
             line(
-                es("stream-metrics", size=1000, sort=[{"@timestamp": "asc"}], context=False),
+                es("stream-metrics", size=1000, sort=[{"@timestamp": "desc"}], context=False),
                 "_source.@timestamp",
                 "_source.lag_s",
                 "Độ trễ (giây)",
@@ -1198,16 +1245,21 @@ K3 = Dashboard(
             ),
         ),
         Panel(
-            "Sai số WAPE theo giờ ảo, h+1 (%)",
+            "Sai số WAPE theo giờ ảo, h+1 (%, cắt ở 100)",
             "Sai số mô hình có vượt ngưỡng retrain không (O6)?",
             line(
-                es("ml-forecast-error", size=500, sort=[{"window_start": "asc"}]),
+                es(
+                    "ml-forecast-error",
+                    size=1000,
+                    sort=[{"processed_at": "desc"}],
+                    where=[term("horizon", 1)],
+                ),
                 "_source.window_start",
                 "wape",
                 "WAPE (%)",
                 HITS,
                 [
-                    {"calculate": f"{src('wape')} * 100", "as": "wape"},
+                    {"calculate": f"min({src('wape')} * 100, 100)", "as": "wape"},
                     {"calculate": src("model_name"), "as": "model"},
                 ],
                 series="model",
@@ -1217,7 +1269,7 @@ K3 = Dashboard(
             "Cảnh báo drift O6: WAPE trượt 24 giờ (%)",
             "Model dự báo có đang xuống cấp?",
             line(
-                es("ml-drift-alerts*", size=500, sort=[{"window_start": "asc"}]),
+                es("ml-drift-alerts*", size=500, sort=[{"processed_at": "desc"}]),
                 "_source.window_start",
                 "wape",
                 "WAPE 24h (%)",
@@ -1244,17 +1296,17 @@ K4 = Dashboard(
             "- Sửa/huỷ (C7): bản ghi `voided` và bản có `record_version` > 1 ở speed layer.",
         ),
         Panel(
-            "Throughput crawl theo nguồn (bản ghi/giờ)",
+            "Chuyến nhận được theo nguồn (chuyến/giờ)",
             "Nguồn nào đang phát nhiều nhất, có nguồn nào ngừng?",
             chart(
                 data(
                     es(
-                        "crawler-metrics",
+                        "realtime-trips",
                         {
                             "chart": histogram(
-                                "@timestamp",
+                                "processed_at",
                                 "hour",
-                                s=terms("source.keyword", 5, r=total("records")),
+                                s=terms("source", 5),
                             )
                         },
                     )
@@ -1262,11 +1314,11 @@ K4 = Dashboard(
                 {"type": "line"},
                 {
                     "x": t("key", "Giờ thật"),
-                    "y": q("value", "Bản ghi/giờ", ",.0f"),
-                    "color": color("source", "Nguồn", SOURCES),
-                    "tooltip": [t("key"), n("source", "Nguồn"), q("value", "Bản ghi", ",.0f")],
+                    "y": q("value", "Chuyến/giờ", ",.0f"),
+                    "color": color("source", "Nguồn", SOURCES[:3]),
+                    "tooltip": [t("key"), n("source", "Nguồn"), q("value", "Chuyến", ",.0f")],
                 },
-                flat("s.buckets", source="datum.b.key", value="datum.b.r.value"),
+                flat("s.buckets", source="datum.b.key", value="datum.b.doc_count"),
             ),
             width=32,
         ),
@@ -1279,7 +1331,7 @@ K4 = Dashboard(
                         "crawler-metrics",
                         {
                             "chart": terms(
-                                "source.keyword",
+                                "source",
                                 5,
                                 e429=total("errors_429"),
                                 e5xx=total("errors_5xx"),
@@ -1316,7 +1368,7 @@ K4 = Dashboard(
                             "chart": histogram(
                                 "@timestamp",
                                 "hour",
-                                s=terms("source.keyword", 5, m=mean("crawl_lag_seconds")),
+                                s=terms("source", 5, m=mean("crawl_lag_seconds")),
                             )
                         },
                     )
@@ -1346,7 +1398,7 @@ K4 = Dashboard(
                                 "@timestamp",
                                 "hour",
                                 s=terms(
-                                    "source.keyword",
+                                    "source",
                                     5,
                                     m={"max": {"field": "catchup_backlog_seconds"}},
                                 ),
@@ -1557,40 +1609,7 @@ K5 = Dashboard(
         Panel(
             "Chuyến mỗi giờ quanh batch_cutoff theo tầng phục vụ",
             "Bàn giao batch → real-time có liền mạch không?",
-            annotate(
-                chart(
-                    data(
-                        es(
-                            "zone-demand",
-                            {
-                                "chart": histogram(
-                                    "window_start",
-                                    "hour",
-                                    layer=terms("layer", 2, m=total("pickups")),
-                                )
-                            },
-                            time=False,
-                            where=[
-                                term("grain", "1h"),
-                                {
-                                    "range": {
-                                        "window_start": {"gte": "2023-08-29", "lt": "2023-09-04"}
-                                    }
-                                },
-                            ],
-                        )
-                    ),
-                    "bar",
-                    {
-                        "x": t("key", "Giờ (New York)"),
-                        "y": q("value", "Chuyến/giờ", ",.0f"),
-                        "color": color("layer", "Tầng", ["batch", "realtime"]),
-                        "tooltip": [t("key"), n("layer", "Tầng"), q("value", "Chuyến", ",.0f")],
-                    },
-                    flat("layer.buckets", layer="datum.b.key", value="datum.b.m.value"),
-                ),
-                [("2023-09-01", "batch_cutoff")],
-            ),
+            handoff_chart(),
             width=32,
         ),
         Panel(
@@ -2371,6 +2390,7 @@ def log_objects():
     }
 
 
+NY = "America/New_York"
 # ẩn banner thu thập số liệu và toast cảnh báo bảo mật của Kibana khi chụp
 HIDE_CHROME = """() => {
   document.querySelectorAll('.euiGlobalToastList').forEach(e => e.remove());
@@ -2390,7 +2410,7 @@ PANEL_ERRORS = """() => [...document.querySelectorAll('[data-test-subj="embeddab
   .map(([title, err]) => (title ? title.innerText : '?') + ': ' + err.innerText.trim())"""
 
 
-def screenshot(base, since):
+def screenshot(base, since, until, boards):
     """Chụp PNG từng dashboard bằng Playwright, nén palette (< 300 KB); trả về panel lỗi."""
     from PIL import Image
     from playwright.sync_api import sync_playwright
@@ -2399,12 +2419,12 @@ def screenshot(base, since):
     problems = {}
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1600, "height": 1000})
-        for board in DASHBOARDS:
+        page = browser.new_page(viewport={"width": 1600, "height": 1000}, timezone_id=NY)
+        for board in (b for b in DASHBOARDS if not boards or b.number in boards):
             page.set_viewport_size({"width": 1600, "height": 1000})
             page.goto(
                 f"{base}/app/dashboards#/view/nyc-taxi-k{board.number}"
-                f"?_g=(time:(from:'{since}',to:now))",
+                f"?_g=(time:(from:'{since}',to:'{until}'))",
                 wait_until="networkidle",
                 timeout=120_000,
             )
@@ -2435,6 +2455,8 @@ def main():
     parser.add_argument(
         "--since", default="2016-01-01T00:00:00.000Z", help="mốc thời gian khi chụp"
     )
+    parser.add_argument("--until", default="now", help="mốc cuối khi chụp")
+    parser.add_argument("--boards", type=int, nargs="*", help="số K cần chụp, mặc định tất cả")
     args = parser.parse_args()
     base = args.url.rstrip("/")
     if args.action == "generate":
@@ -2444,7 +2466,7 @@ def main():
         )
         return
     if args.action == "screenshot":
-        problems = screenshot(base, args.since)
+        problems = screenshot(base, args.since, args.until, args.boards)
         for number, errors in problems.items():
             print(f"K{number}:", *errors, sep="\n  ")
         raise SystemExit(1 if problems else 0)
