@@ -94,13 +94,18 @@ def test_manifest_and_monthly_balance(monkeypatch):
     monkeypatch.setattr(b, "parquet_rows", lambda *_: 3)
     monkeypatch.setattr(b, "silver_counts", lambda *_: (2, 1))
     monkeypatch.setattr(b, "read_manifest", lambda *_: manifest)
-    dc.reconcile_history(None, "2023-08", "2023-08")
+    dc.reconcile_history(None, "2023-08", "2023-08", "run")
     manifest["rows_silver"] = 1
     with pytest.raises(RuntimeError, match="rows_silver"):
-        dc.reconcile_history(None, "2023-08", "2023-08")
+        dc.reconcile_history(None, "2023-08", "2023-08", "run")
+    manifest.update(rows_silver=2, rows_bronze=4, rows_deferred=1, run_id="run")
+    monkeypatch.setattr(b, "parquet_rows", lambda *_: 4)
+    dc.reconcile_history(None, "2023-08", "2023-08", "run")
+    with pytest.raises(RuntimeError, match="dòng chờ"):
+        dc.reconcile_history(None, "2023-08", "2023-08", "other")
     manifest.clear()
     with pytest.raises(RuntimeError, match="manifest"):
-        dc.reconcile_history(None, "2023-08", "2023-08")
+        dc.reconcile_history(None, "2023-08", "2023-08", "run")
 
 
 @pytest.mark.parametrize(

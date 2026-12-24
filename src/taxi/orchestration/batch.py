@@ -4,8 +4,6 @@ import argparse
 import hashlib
 from datetime import datetime
 
-from pyarrow import fs
-
 from project_config import HISTORICAL_START, SIM_START
 from serving.handoff import UNIFIED, alias_actions
 from spark_session import build_spark_session
@@ -14,32 +12,18 @@ from taxi.jobs import b1_silver as b1
 from taxi.jobs import b3_gold as b3
 from taxi.jobs import b4_publish as b4
 from taxi.jobs import dc6_gates as dc6
-from taxi.storage import BRONZE_CRAWL, GOLD, key, object_store, s3a
-
-
-def history_end(cutoff):
-    return min(SIM_START[:7], cutoff[:7])
+from taxi.jobs.bronze_to_silver import history_end
+from taxi.jobs.bronze_to_silver import run as run_b1
+from taxi.storage import GOLD, object_store, s3a
 
 
 def silver(spark, run_id, cutoff):
-    from taxi.adapters.spark import parse_values, trips_of
-
-    rows = b1.run_historical(spark, HISTORICAL_START[:7], history_end(cutoff), run_id)
-    totals = {k: sum(r[k] for r in rows) for k in ("rows_bronze", "rows_silver", "rows_quarantine")}
-    files = object_store().get_file_info(
-        fs.FileSelector(key(BRONZE_CRAWL), recursive=True, allow_not_found=True)
-    )
-    since = b3.parse_cutoff(SIM_START)
-    edge = b3.parse_cutoff(cutoff)
-    if edge > since and any(f.path.endswith(".parquet") for f in files):
-        trips = trips_of(parse_values(spark.read.parquet(s3a(BRONZE_CRAWL))))
-        crawl = b1.write_crawl(spark, trips, run_id, cutoff)
-        totals.update({f"crawl_{k}": v for k, v in crawl.items()})
+    totals = run_b1(spark, run_id, cutoff)
     esu.client().update(index="batch-runs", id=run_id, doc={"rows": totals}, retry_on_conflict=5)
 
 
 def gates(spark, run_id, cutoff):
-    dc6.reconcile_history(object_store(), HISTORICAL_START[:7], history_end(cutoff))
+    dc6.reconcile_history(object_store(), HISTORICAL_START[:7], history_end(cutoff), run_id)
     report = None
     since = b3.parse_cutoff(SIM_START)
     edge = b3.parse_cutoff(cutoff)

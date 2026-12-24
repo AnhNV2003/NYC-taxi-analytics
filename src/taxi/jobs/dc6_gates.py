@@ -278,7 +278,7 @@ def write_report(checks: list[dict], run_id: str, cutoff: str | None) -> dict:
     return summary
 
 
-def reconcile_history(store, start, end):
+def reconcile_history(store, start, end, run_id):
     """Đối chiếu manifest với footer Parquet, không đọc lại nội dung Silver."""
     periods = b1.bronze_periods(store, start, end)
     if not periods:
@@ -289,7 +289,10 @@ def reconcile_history(store, start, end):
             raise RuntimeError(f"{period}: thiếu manifest B1 hoặc sai tháng")
         bronze = b1.parquet_rows(store, path)
         silver, quarantine = b1.silver_counts(store, period)
-        b1.check_counts(period, bronze, silver, quarantine)
+        deferred = manifest.get("rows_deferred", 0)
+        if deferred and manifest.get("run_id") != run_id:
+            raise RuntimeError(f"{period}: manifest còn dòng chờ từ lần chạy trước")
+        b1.check_counts(period, bronze, silver + deferred, quarantine)
         for field, count in (
             ("rows_bronze", bronze),
             ("rows_silver", silver),
