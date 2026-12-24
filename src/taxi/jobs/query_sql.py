@@ -18,29 +18,40 @@ LIMIT 10
 """
 
 
+TABLES = {
+    "trips_clean": SILVER_TRIPS,
+    "trips_quarantine": SILVER_QUARANTINE,
+    **{name: f"{GOLD}/{name}" for name in VIEWS},
+}
+
+
+def register_tables(spark, selected, root=None):
+    """Đăng ký view trong phiên Spark từ Silo hoặc thư mục Parquet cục bộ."""
+    if missing := set(selected) - TABLES.keys():
+        raise ValueError(f"Bảng không hỗ trợ: {sorted(missing)}")
+    for name in selected:
+        path = TABLES[name]
+        uri = (Path(root) / path).resolve().as_uri() if root else s3a(path)
+        spark.read.parquet(uri).createOrReplaceTempView(name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     query = parser.add_mutually_exclusive_group()
     query.add_argument("--sql")
     query.add_argument("--file", type=Path)
-    parser.add_argument("--table", action="append", help="Chỉ nạp bảng được nêu, có thể lặp lại")
+    parser.add_argument("--table", action="append", choices=TABLES, help="Có thể lặp lại")
+    parser.add_argument("--root", type=Path, help="Thư mục cục bộ chứa silver và gold")
     parser.add_argument("--limit", type=int, default=20)
     args = parser.parse_args()
     if args.limit < 1:
         parser.error("--limit cần là số nguyên dương")
     statement = args.file.read_text(encoding="utf-8") if args.file else args.sql or DEFAULT_QUERY
-    tables = {
-        "trips_clean": s3a(SILVER_TRIPS),
-        "trips_quarantine": s3a(SILVER_QUARANTINE),
-        **{name: s3a(GOLD, name) for name in VIEWS},
-    }
     selected = args.table or ["zone_hourly_demand"]
-    if missing := set(selected) - tables.keys():
-        parser.error(f"Bảng không hỗ trợ: {sorted(missing)}")
-    spark = build_spark_session("nyc-taxi-sql")
+    options = {"packages": None, "master": "local[2]"} if args.root else {}
+    spark = build_spark_session("nyc-taxi-sql", **options)
     try:
-        for name in selected:
-            spark.read.parquet(tables[name]).createOrReplaceTempView(name)
+        register_tables(spark, selected, args.root)
         spark.sql(statement).show(args.limit, truncate=False)
     finally:
         spark.stop()
