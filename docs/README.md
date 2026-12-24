@@ -6,6 +6,27 @@ Tài liệu chính của project:
 - [`ASSIGNMENTS.md`](ASSIGNMENTS.md): việc cụ thể của từng thành viên.
 - [`DATA_INSIGHTS.md`](DATA_INSIGHTS.md): kết quả khám phá dữ liệu (EDA v1).
 
+## Chuyển sang rulebook 1.2.1 sau demo
+
+Thay phiên bản rulebook làm mất hiệu lực manifest B1 cũ. Dự trù thời gian
+chạy lại toàn bộ lịch sử và tạo lại Gold trước khi chuyển dịch vụ.
+Bước đọc Parquet đánh dấu giờ không tồn tại hoặc lặp khi New York đổi giờ mùa hè.
+Các dòng có cờ `cast_error` được cách ly với lý do `invalid_cast`. DC4 áp dụng ngưỡng
+theo mục đích phân tích trong [rulebook](../conf/cleaning_rules.yaml).
+
+B1 tách riêng các chuyến chưa tới mốc bàn giao. DC6 đối chiếu từng tháng
+theo công thức `Bronze = Silver + quarantine + rows_deferred` và từ chối
+manifest còn dòng chờ của lần chạy khác.
+
+### Kiểm chứng DC3 và DC4
+
+Khi `src` nằm trên `PYTHONPATH`, chạy `python scripts/verify_dc3.py dataset/parquet`
+để đếm cặp huỷ và dòng trùng theo tháng. Chỉ trỏ tới thư mục dữ liệu gốc.
+Chạy `python scripts/verify_dc4.py dataset/parquet` để đối chiếu tỷ lệ hợp lệ
+cho từng mục đích. Cờ bất thường về cước cần được đọc cùng mã giá và thời
+gian áp dụng. Một dòng có thể dùng được cho dự báo nhu cầu dù không phù hợp
+để tính giá cước.
+
 ## 1. Cài đặt
 
 ```bash
