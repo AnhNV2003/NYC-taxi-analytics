@@ -178,3 +178,7 @@ spark-smoke: ## Thử Spark Standalone: STAGE=join|drain|loss hoặc MONTH=YYYY-
 spark-airflow: ## Bật Airflow trên master với B1/B3 dùng Spark Standalone
 	$(COMPOSE) --env-file "$(SPARK_CLUSTER_ENV)" -f docker/compose.airflow-spark.yaml \
 		--profile orchestration up -d --wait airflow
+
+.PHONY: eda-report
+eda-report: ## E1–E7 (START/SPLIT/END=YYYY-MM, EDA_LOCAL=1 để chạy ngoại tuyến)
+	$(PY) -m taxi.eda.report $(if $(START),--start $(START)) $(if $(SPLIT),--split $(SPLIT)) $(if $(END),--end $(END)) $(if $(filter 1,$(EDA_LOCAL)),--local,--publish)
