@@ -23,6 +23,7 @@ from pyspark.sql import functions as F
 from project_config import DEFAULT_ZONE_LOOKUP_PATH, SIM_START
 from spark_session import build_spark_session
 from taxi.columns import UNKNOWN_ZONES
+from taxi.jobs.b1_silver import parquet_rows
 from taxi.jobs.b5_enrich import Reference, enrich_daily, enrich_hourly, load_reference
 from taxi.jobs.common import JOB_CONFIGS, default_run_id
 from taxi.storage import GOLD, SILVER_QUARANTINE, SILVER_TRIPS, key, object_store, s3a
@@ -249,13 +250,14 @@ def dq_monthly(silver: DataFrame, quarantine: DataFrame | None = None) -> DataFr
     Dòng quarantine (nếu có) tính vào tổng và có cờ `quarantine:<lý do>`."""
     month = F.make_date(F.col("year"), F.col("month"), F.lit(1)).alias("month")
     no_flags = F.array().cast("array<string>")
-    flags = F.concat(F.coalesce(F.col("dq_flags"), no_flags), F.array(F.lit("_total")))
-    rows = silver.select(month, "source", F.explode(flags).alias("flag"))
+    flags = F.array_union(F.coalesce(F.col("dq_flags"), no_flags), F.array(F.lit("_total")))
+    source = F.coalesce("source", F.lit("unknown")).alias("source")
+    rows = silver.select(month, source, F.explode(flags).alias("flag"))
     if quarantine is not None:
         reason = F.concat(F.lit("quarantine:"), F.col("reject_reason"))
         rows = rows.unionByName(
             quarantine.select(
-                month, "source", F.explode(F.array(reason, F.lit("_total"))).alias("flag")
+                month, source, F.explode(F.array(reason, F.lit("_total"))).alias("flag")
             )
         )
     counts = rows.groupBy("month", "source", "flag").agg(F.count("*").alias("rows"))
@@ -456,7 +458,9 @@ def read_gold_manifest() -> dict:
 
 def run(spark: SparkSession, run_id: str, cutoff: datetime, weeks: int) -> dict:
     silver = spark.read.parquet(s3a(SILVER_TRIPS))
-    quarantine = spark.read.parquet(s3a(SILVER_QUARANTINE))
+    quarantine = None
+    if parquet_rows(object_store(), key(SILVER_QUARANTINE)):
+        quarantine = spark.read.parquet(s3a(SILVER_QUARANTINE))
     zones = zone_lookup(spark).cache()
     views = build_views(silver, zones, cutoff, weeks, quarantine, load_reference(spark))
     manifest = {

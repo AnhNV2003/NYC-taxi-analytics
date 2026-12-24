@@ -1,5 +1,6 @@
 import pytest
 
+from taxi.jobs import dc6_gates as dc
 from taxi.jobs.dc6_gates import evaluate, load_rules, psi
 
 RULES = {
@@ -84,3 +85,29 @@ def test_source_overrides_and_min_rows():
     }
     checks = evaluate(profiles, rules)
     assert levels(checks, "2023-09", "flag:bad_amount") == ["ok", "warn"]
+
+
+def test_manifest_and_monthly_balance(monkeypatch):
+    b = dc.b1
+    manifest = dict(period="2023-08", rows_bronze=3, rows_silver=2, rows_quarantine=1)
+    monkeypatch.setattr(b, "bronze_periods", lambda *_: {"2023-08": "file"})
+    monkeypatch.setattr(b, "parquet_rows", lambda *_: 3)
+    monkeypatch.setattr(b, "silver_counts", lambda *_: (2, 1))
+    monkeypatch.setattr(b, "read_manifest", lambda *_: manifest)
+    dc.reconcile_history(None, "2023-08", "2023-08")
+    manifest["rows_silver"] = 1
+    with pytest.raises(RuntimeError, match="rows_silver"):
+        dc.reconcile_history(None, "2023-08", "2023-08")
+    manifest.clear()
+    with pytest.raises(RuntimeError, match="manifest"):
+        dc.reconcile_history(None, "2023-08", "2023-08")
+
+
+@pytest.mark.parametrize(
+    ("missing", "wrong", "levels"), [(0, 1, ["ok", "warn"]), (1, 0, ["error", "ok"])]
+)
+def test_c5_levels(spark, missing, wrong, levels):
+    df = spark.createDataFrame([(missing, wrong)], "missing long, wrong_final_version long")
+    checks = dc.reconcile_crawl(df)
+    assert [c["level"] for c in checks] == levels
+    assert checks[1]["check"] == "c5.wrong_final_version"

@@ -71,6 +71,7 @@ def write_partitions(df: DataFrame, path: str, rows: int) -> None:
         df.repartitionByRange(n_files, "year", "month", "pickup_datetime")
         .sortWithinPartitions("year", "month", "pickup_datetime")
         .write.mode("overwrite")
+        .option("partitionOverwriteMode", "dynamic")
         .option("compression", "zstd")
         .partitionBy("year", "month")
         .parquet(path)
@@ -141,6 +142,43 @@ def check_counts(label: str, bronze: int, silver: int, quarantine: int) -> None:
         )
 
 
+def write_silver(full: DataFrame, s3: fs.FileSystem, expected: dict[str, int]) -> tuple[int, int]:
+    """Đối soát từng tháng trước và sau ghi. Bên gọi đã lưu tạm full."""
+    groups = (
+        full.groupBy("year", "month")
+        .agg(
+            F.count_if(F.col("quarantine_reason").isNull()).alias("clean"),
+            F.count_if(F.col("quarantine_reason").isNotNull()).alias("rejected"),
+        )
+        .collect()
+    )
+    counts = {f"{r.year:04d}-{r.month:02d}": (r.clean, r.rejected) for r in groups}
+    if counts.keys() - expected.keys():
+        raise RuntimeError("Có tháng nằm ngoài phạm vi ghi Silver")
+    for period, rows in expected.items():
+        check_counts(period, rows, *counts.setdefault(period, (0, 0)))
+
+    totals = []
+    outputs = zip(split_quarantine(full), (SILVER_TRIPS, SILVER_QUARANTINE), strict=True)
+    for i, (df, prefix) in enumerate(outputs):
+        n = sum(pair[i] for pair in counts.values())
+        totals.append(n)
+        if n:
+            write_partitions(df, s3a(prefix), n)
+        # Dynamic overwrite bỏ qua partition không có dòng mới.
+        for period, pair in counts.items():
+            if not pair[i]:
+                path = partition_key(prefix, period)
+                if s3.get_file_info(path).type == fs.FileType.Directory:
+                    s3.delete_dir_contents(path)
+
+    for period, pair in counts.items():
+        actual = silver_counts(s3, period)
+        if actual != pair:
+            raise RuntimeError(f"{period}: số dòng đã ghi {actual}, dự kiến {pair}")
+    return totals[0], totals[1]
+
+
 # ---- Lịch sử ----
 
 
@@ -152,6 +190,8 @@ def bronze_periods(s3: fs.S3FileSystem, start: str, end: str) -> dict[str, str]:
         if info.type == fs.FileType.File and info.path.endswith(".parquet"):
             period = period_of(info.path)
             if start <= period <= end:
+                if period in out:
+                    raise ValueError(f"Nhiều file Bronze cùng tháng {period}")
                 out[period] = info.path
     return dict(sorted(out.items()))
 
@@ -165,19 +205,9 @@ def process_period(
     # persist trước khi tách để không chạy lại window khử trùng cho mỗi đầu ra
     full = with_period(prepare(df, rules), period, run_id).persist(StorageLevel.DISK_ONLY)
     try:
-        clean, quarantine = split_quarantine(full)
-        n_clean, n_quarantine = clean.count(), quarantine.count()
-        check_counts(period, bronze, n_clean, n_quarantine)
-        write_partitions(clean, s3a(SILVER_TRIPS), n_clean)
-        if n_quarantine:
-            write_partitions(quarantine, s3a(SILVER_QUARANTINE), n_quarantine)
-        else:
-            s3.delete_dir_contents(partition_key(SILVER_QUARANTINE, period), missing_dir_ok=True)
+        silver, quar = write_silver(full, s3, {period: bronze})
     finally:
         full.unpersist()
-    # kiểm lại trên dữ liệu đã ghi
-    silver, quar = silver_counts(s3, period)
-    check_counts(f"{period} (đã ghi)", bronze, silver, quar)
     return {
         "period": period,
         "source_file": "s3a://" + path,
@@ -261,13 +291,12 @@ def write_crawl(
     rules = load_rules()
     full = prepare_crawl(crawl_df, run_id, rules, cutoff).persist(StorageLevel.DISK_ONLY)
     try:
-        latest = full.count()
-        clean, quarantine = split_quarantine(full)
-        n_clean, n_quarantine = clean.count(), quarantine.count()
-        check_counts("crawl", latest, n_clean, n_quarantine)
-        write_partitions(clean, s3a(SILVER_TRIPS), n_clean)
-        if n_quarantine:
-            write_partitions(quarantine, s3a(SILVER_QUARANTINE), n_quarantine)
+        expected = {
+            f"{r.year:04d}-{r.month:02d}": r["count"]
+            for r in full.groupBy("year", "month").count().collect()
+        }
+        latest = sum(expected.values())
+        n_clean, n_quarantine = write_silver(full, object_store(), expected)
     finally:
         full.unpersist()
     return {"rows_latest": latest, "rows_silver": n_clean, "rows_quarantine": n_quarantine}
