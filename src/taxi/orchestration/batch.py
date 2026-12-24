@@ -5,7 +5,6 @@ import hashlib
 from datetime import datetime
 
 from pyarrow import fs
-from pyspark.sql import functions as F
 
 from project_config import HISTORICAL_START, SIM_START
 from serving.handoff import UNIFIED, alias_actions
@@ -40,12 +39,8 @@ def silver(spark, run_id, cutoff):
 
 
 def gates(spark, run_id, cutoff):
-    store = object_store()
-    periods = b1.bronze_periods(store, HISTORICAL_START[:7], history_end(cutoff))
-    if not periods:
-        raise RuntimeError("Thiếu dữ liệu bronze lịch sử")
-    for period, path in periods.items():
-        b1.check_counts(period, b1.parquet_rows(store, path), *b1.silver_counts(store, period))
+    dc6.reconcile_history(object_store(), HISTORICAL_START[:7], history_end(cutoff))
+    report = None
     since = b3.parse_cutoff(SIM_START)
     edge = b3.parse_cutoff(cutoff)
     if edge > since:
@@ -55,10 +50,7 @@ def gates(spark, run_id, cutoff):
         report = trip_report(
             parse_values(read_raw(spark, "bronze")), read_truth(spark, "truth"), edge, since
         )
-        if report.where(F.col("missing") > 0).limit(1).count():
-            raise RuntimeError("C5 còn thiếu dữ liệu crawl trước cutoff, chưa đổi batch view")
-    # DC6: tỉ lệ cờ, null cột bắt buộc, PSI; lỗi mức error thì dừng DAG
-    dc6.run(spark, run_id, cutoff)
+    dc6.run(spark, run_id, cutoff, crawl=report)
 
 
 def gold(spark, run_id, cutoff):

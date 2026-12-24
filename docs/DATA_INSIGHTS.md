@@ -11,6 +11,27 @@ quy tắc làm sạch (nhóm DC), batch view, dashboard và ML trong `docs/REQUI
 
 ---
 
+## Đối soát dữ liệu batch
+
+Khi nạp Bronze, file mới được kiểm tra kích thước và SHA-256. File đã có chỉ
+được kiểm tra kích thước, trừ khi chạy `python -m taxi.jobs.upload_bronze --verify-all`.
+B1 từ chối hai file cùng tháng và đối soát từng phân vùng sau khi ghi.
+DC6 so sánh manifest với số dòng trong footer Parquet trước khi dùng lại
+profile Silver. PSI dùng ba tháng trước cùng nguồn theo [cấu hình DC6](../conf/dq_gates.yaml).
+C5 chặn công bố khi thiếu chuyến và cảnh báo nếu đã nhận sai phiên bản cuối.
+
+Bảng `dq_monthly` tính tỷ lệ theo tháng nguồn và nhà cung cấp, kể cả các
+dòng cách ly trong mẫu số. Một chuyến có thể mang nhiều cờ. B3 vẫn chạy
+khi không có dòng cách ly hoặc báo cáo kiểm tra riêng. Đọc số dòng của
+mỗi cờ qua alias `batch-dq_monthly` theo khóa `month × source × flag`.
+Khi đối chiếu với K0, chọn đúng khoảng tháng và nguồn. Tổng số lượt gắn
+cờ có thể lớn hơn số chuyến.
+
+B1 ghi đè theo tháng, sắp xếp theo giờ đón trong từng file Parquet và
+dùng nén ZSTD. Nếu một đầu ra trở thành rỗng, B1 dọn dữ liệu cũ của
+riêng phân vùng đó. Dùng `pytest tests/test_dc5.py tests/test_b2_report.py`
+để kiểm tra ghi lặp và cách tính báo cáo.
+
 ## 1. Profiling cột (E1)
 
 **Null có lý do** (tỷ lệ null theo năm):

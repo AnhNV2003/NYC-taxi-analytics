@@ -25,6 +25,7 @@ from pyspark.sql import functions as F
 from project_config import PROJECT_ROOT, SIM_START
 from spark_session import build_spark_session
 from taxi import es as esu
+from taxi.jobs import b1_silver as b1
 from taxi.storage import GOLD, SILVER_TRIPS, key, object_store, s3a
 
 KEYS = ["year", "month", "source"]
@@ -277,9 +278,55 @@ def write_report(checks: list[dict], run_id: str, cutoff: str | None) -> dict:
     return summary
 
 
-def run(spark, run_id: str, cutoff: str | None = None, rules: dict | None = None) -> dict:
+def reconcile_history(store, start, end):
+    """Đối chiếu manifest với footer Parquet, không đọc lại nội dung Silver."""
+    periods = b1.bronze_periods(store, start, end)
+    if not periods:
+        raise RuntimeError("Thiếu dữ liệu Bronze lịch sử")
+    for period, path in periods.items():
+        manifest = b1.read_manifest(store, period)
+        if not manifest or manifest.get("period") != period:
+            raise RuntimeError(f"{period}: thiếu manifest B1 hoặc sai tháng")
+        bronze = b1.parquet_rows(store, path)
+        silver, quarantine = b1.silver_counts(store, period)
+        b1.check_counts(period, bronze, silver, quarantine)
+        for field, count in (
+            ("rows_bronze", bronze),
+            ("rows_silver", silver),
+            ("rows_quarantine", quarantine),
+        ):
+            if manifest.get(field) != count:
+                raise RuntimeError(f"{period}: {field} không khớp manifest B1")
+
+
+def reconcile_crawl(report):
+    """Chặn chuyến thiếu, chỉ cảnh báo khi đã nhận nhưng sai phiên bản cuối."""
+    counts = report.agg(F.sum("missing"), F.sum("wrong_final_version")).first()
+    return [
+        dict(
+            period="crawl",
+            source="crawler",
+            check="c5." + name,
+            value=float(n or 0),
+            warn=0.0 if severity == "warn" else None,
+            error=0.0 if severity == "error" else None,
+            level=severity if n else "ok",
+            note="",
+        )
+        for name, n, severity in (
+            ("missing", counts[0], "error"),
+            ("wrong_final_version", counts[1], "warn"),
+        )
+    ]
+
+
+def run(
+    spark, run_id: str, cutoff: str | None = None, rules: dict | None = None, *, crawl=None
+) -> dict:
     rules = rules or load_rules()
     checks = evaluate(refresh_profiles(spark, rules), rules)
+    if crawl is not None:
+        checks.extend(reconcile_crawl(crawl))
     summary = write_report(checks, run_id, cutoff)
     if summary["error"]:
         worst = [c for c in checks if c["level"] == "error"][:5]
