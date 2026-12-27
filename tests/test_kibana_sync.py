@@ -86,7 +86,7 @@ def test_maps_annotations_and_dispatch_reasons(docs):
     names = ("Pickup map", "Live pickup map", "Expected shortage")
     maps = [title for title in specs if title.startswith(names)]
     assert len(maps) >= 3
-    assert sum("CBD toll" in state for state in specs.values()) >= 4
+    assert sum("COVID-19" in state for state in specs.values()) >= 4
     top10 = next(state for title, state in specs.items() if title.startswith("Top 10"))
     assert "airport" in top10 and "dispatch-recommendations" in top10
 
@@ -148,3 +148,17 @@ def test_wape_panel_only_one_hour_ahead():
     k3 = next(b for b in ks.DASHBOARDS if b.number == 3)
     spec = next(p.spec for p in k3.panels if p.title.startswith("Forecast error"))
     assert {"term": {"horizon": 1}} in spec["data"]["url"]["body"]["query"]["bool"]["filter"]
+
+
+def test_events_after_replay_not_drawn():
+    # mốc 2025 sẽ kéo dài trục thời gian quá phần có dữ liệu
+    spec = ks.annotate({"mark": "bar", "encoding": {}})
+    labels = [v["label"] for v in spec["layer"][1]["data"]["values"]]
+    assert "Live replay starts" in labels and "CBD toll" not in labels
+
+
+def test_corrected_trips_exclude_cancelled():
+    k4 = next(b for b in ks.DASHBOARDS if b.number == 4)
+    spec = next(p.spec for p in k4.panels if p.title.startswith("Corrected"))
+    fixed = spec["data"]["url"]["body"]["aggs"]["chart"]["aggs"]["fixed"]["filter"]["bool"]
+    assert fixed["must_not"] == {"term": {"record_status": "voided"}}

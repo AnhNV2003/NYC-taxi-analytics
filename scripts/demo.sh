@@ -15,7 +15,6 @@ py() { python3 -c "$1"; }
 say() { printf "\n== %s\n" "$*"; }
 
 # giờ ảo hiện tại (New York, ISO có offset)
-vnow() { curl -fsS "$SIM/clock" | py "import json,sys; print(json.load(sys.stdin)[\"virtual_now\"][:19]+\"-04:00\")"; }
 # số dashboard dự án trong Kibana (K0-K8)
 dashboards() { curl -fsS "http://10.13.31.11:5601/api/saved_objects/_find?type=dashboard&per_page=1" 2>/dev/null | py "import json,sys; print(json.load(sys.stdin)[\"total\"])"; }
 
@@ -60,10 +59,10 @@ import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\
     say "Kibana: $(dashboards) dashboard"
     say "RAM"; for n in 11 12 13; do echo "node${n: -1}: $(node $n free -m | awk "/Mem/{print \$3\"/\"\$2\" MB\"}")"; done ;;
   links)
-    # dữ liệu là năm 2023 theo giờ ảo: đặt sẵn khung giờ, refresh 10 s
-    to=$(vnow); from=$(py "from datetime import datetime,timedelta; print((datetime.fromisoformat(\"$to\")-timedelta(hours=12)).isoformat())")
-    g="_g=(refreshInterval:(pause:!f,value:10000),time:(from:'$from',to:now))"
-    for k in 2 3 4 5; do echo "K$k: $KIBANA/app/dashboards#/view/nyc-taxi-k$k?$g"; done
+    # khung giờ lọc theo giờ xử lý thật; refresh 10 s
+    link() { echo "K$1: $KIBANA/app/dashboards#/view/nyc-taxi-k$1?_g=(refreshInterval:(pause:!f,value:10000),time:(from:$2,to:now))"; }
+    link 2 now-15m; link 4 now-3h
+    link 3 "'2016-01-01T00:00:00.000Z'"; link 5 "'2016-01-01T00:00:00.000Z'"
     for k in 0 1 6 7; do echo "K$k: $KIBANA/app/dashboards#/view/nyc-taxi-k$k"; done
     echo "Log: $KIBANA/app/discover#/view/nyc-taxi-logs?_g=(time:(from:now-1h,to:now))" ;;
   raw)
