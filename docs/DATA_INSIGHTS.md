@@ -247,7 +247,7 @@ Hệ quả: ML chỉ học từ sau 2022-12 (cùng chế độ giá), A7 đo tá
 
 ### 7.5 Không gian (E5 → K5, A4)
 
-- Tập trung cao: Gini 0.82–0.86; 10% zone đầu chiếm 33–39% số chuyến; 50% zone đầu chiếm khoảng 90–97%.
+- Tập trung cao: Gini 0.82–0.86; 10 zone đông nhất chiếm 33–39% số chuyến; 50 zone đông nhất chiếm khoảng 90–97%.
   Từ 2025 nhu cầu dàn đều hơn (Gini 0.86 → 0.82).
 - Manhattan chiếm khoảng 90% lượt đón nhưng chỉ 80% doanh thu; sân bay chiếm 5–8% lượt đón nhưng 15–20% doanh thu
   (khoảng $50/chuyến so với $14–17).

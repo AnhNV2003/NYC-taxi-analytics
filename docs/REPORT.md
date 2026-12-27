@@ -118,7 +118,7 @@ Chi tiết: `docs/A2_EXPERIMENTS.md`. Train 12/2021–11/2022, chọn cấu hìn
 **A1 xu hướng thị trường** (alias `analytics-trend`, phần lịch sử 2016–2023-08): số chuyến/năm
 131.0M (2016) → 84.3M (2019) → 24.4M (2020) → 39.2M (2022); giá trung bình/chuyến (`avg_total`) $16.24
 (2016) → $21.60 (2022) → $28.55 (2023, 8 tháng). Manhattan chiếm 90.5% lượt đón, sân bay 5.5%. Độ tập
-trung cao: Gini 0.82–0.86, 10% zone đầu chiếm 33–39% chuyến (E7).
+trung cao: Gini 0.82–0.86, 10 zone đông nhất chiếm 33–39% chuyến (E7).
 
 **A5 ngày/giờ bất thường** (alias `events`): 449,823 sự kiện |z| ≥ 3 so với cùng khung giờ 8 tuần trước
 (419,871 theo giờ, 29,952 theo ngày). Ở mức ngày–zone: 23,918 chưa giải thích, 3,192 thời tiết xấu,
