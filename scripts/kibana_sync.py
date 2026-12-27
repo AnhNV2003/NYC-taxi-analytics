@@ -1143,9 +1143,6 @@ K1 = Dashboard(
         notes(
             "- **90.5%** of trips start in Manhattan and 5.5% at airports.",
             "- In August 2023, trips were still only **46%** of August 2019.",
-            "- 2019 surcharge: trips within Manhattan fell **10.8%** against trips outside it"
-            " (p < 0.001).",
-            "- 2025 CBD toll: not measured yet; the replay has not reached 2025.",
             "- Dashed lines mark policy changes and COVID-19.",
         ),
         Panel(
@@ -1387,58 +1384,6 @@ K1 = Dashboard(
             ),
             width=12,
             height=22,
-        ),
-        Panel(
-            "Policy impact (difference-in-differences)",
-            "Did the fees change trips, fares or speed?",
-            table(
-                data(es("analytics-policy", size=50, where=[term("view", "a7_policy_did")]), HITS),
-                [
-                    ("policy", "Policy", 24),
-                    ("metric", "Metric", 18),
-                    ("effect", "Effect", 11, "right"),
-                    ("p", "p-value", 13, "right"),
-                    ("trend", "Parallel trends", 17),
-                    ("status", "Status", 21),
-                ],
-                [
-                    {
-                        "calculate": "{congestion_2019: '2019 surcharge',"
-                        " cbd_2025: '2025 CBD toll'}"
-                        f"[{src('policy')}] || {src('policy')}",
-                        "as": "policy",
-                    },
-                    {
-                        "calculate": "{trips: 'Trips', avg_fare: 'Average fare',"
-                        f" avg_speed_mph: 'Average speed'}}[{src('metric')}] || '—'",
-                        "as": "metric",
-                    },
-                    {
-                        "calculate": f"isValid({src('effect_pct')})"
-                        f" ? format({src('effect_pct')}, '+.1f') + '%' : '—'",
-                        "as": "effect",
-                    },
-                    {
-                        "calculate": f"isValid({src('p_value')})"
-                        f" ? ({src('p_value')} < 0.001 ? '< 0.001'"
-                        f" : format({src('p_value')}, '.3f')) : '—'",
-                        "as": "p",
-                    },
-                    {
-                        "calculate": f"isValid({src('parallel_trends')})"
-                        f" ? ({src('parallel_trends')} ? 'yes' : 'no') : '—'",
-                        "as": "trend",
-                    },
-                    {
-                        "calculate": f"{src('status')} === 'insufficient_data' ? 'not enough data'"
-                        f" : {src('status')}",
-                        "as": "status",
-                    },
-                ],
-                sort=[{"field": "policy"}, {"field": "metric"}],
-            ),
-            width=48,
-            height=9,
         ),
     ],
 )
