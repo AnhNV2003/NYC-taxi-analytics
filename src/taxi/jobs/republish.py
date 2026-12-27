@@ -24,7 +24,7 @@ GROUPS = {
         for n in ("a1_monthly", "a1_yearly", "a1_seasonality", "a1_zones", "a1_area", "a1_vendor")
     },
     "events": {"a5_anomalies": "a5_anomalies"},
-    "analytics-policy": {n: n for n in ("a7_policy_weekly", "a7_policy_did")},
+    "analytics-policy": {"a7_policy_did": "a7_policy_did"},
     "analytics-earnings": {"a9_earnings_ci": "a9_earnings_ci"},
     "eda": {n: f"eda/{n}" for n in PUBLISHED},
 }

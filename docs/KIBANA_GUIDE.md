@@ -168,18 +168,14 @@ Toàn cảnh:
 - **Cách đọc:** % chuyến bắt đầu ngoài Manhattan, theo năm.
 - **Điều rút ra:** Tăng từ khoảng 8% lên 11%, chủ yếu ở Queens.
 
-### 2019 surcharge: weekly trips (average before the surcharge = 100)
-
-<img src="figures/dashboards/panels/k1-10.png" width="720" alt="2019 surcharge: weekly trips (average before the surcharge = 100)">
-
-- **Cách đọc:** Hai đường đưa về mốc 100 trước khi thu phí. Cam là vùng bị thu phí, xanh là vùng đối chứng.
-- **Điều rút ra:** Sau vạch đứt, đường cam tụt xuống dưới đường xanh.
-
 ### Policy impact (difference-in-differences)
 
-<img src="figures/dashboards/panels/k1-11.png" width="720" alt="Policy impact (difference-in-differences)">
+<img src="figures/dashboards/panels/k1-10.png" width="720" alt="Policy impact (difference-in-differences)">
 
-- **Cách đọc:** "Effect" là mức thay đổi so với vùng đối chứng. p-value dưới 0,05 là đáng tin.
+- **Cách đọc:** "Effect" là mức thay đổi của chuyến đón và trả trong Manhattan, sau khi trừ mức thay đổi của
+  chuyến đón và trả ngoài Manhattan (nhóm đối chứng), ±26 tuần quanh 01/02/2019. p-value dưới 0,05 là đáng tin.
+- **Lưu ý:** Phụ phí tính cho chuyến chạm vào Manhattan phía nam đường 96. Mẫu 3 triệu chuyến tháng 3/2019: 97%
+  nhóm trong Manhattan bị thu, nhóm đối chứng 1%. "Average fare" giảm chủ yếu do giá nhóm đối chứng tăng.
 - **Điều rút ra:** Chuyến giảm 10,8%, có ý nghĩa thống kê. Tốc độ +4,1% thì chưa chắc chắn (p = 0,219). Phí CBD 2025 chưa đủ dữ liệu.
 
 ## 4. K2: Real-Time Demand

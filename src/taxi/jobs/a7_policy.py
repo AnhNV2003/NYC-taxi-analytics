@@ -57,8 +57,8 @@ POLICIES = {
     "congestion_2019": Policy(
         "congestion_2019",
         date(2019, 2, 1),
-        "chuyến nội Manhattan",
-        "chuyến không chạm Manhattan",
+        "chuyến đón và trả trong Manhattan",
+        "chuyến đón và trả ngoài Manhattan",
     ),
     "cbd_2025": Policy(
         "cbd_2025",
@@ -216,7 +216,7 @@ def main() -> None:
     for name, frame in views.items():
         save(name, frame)
     if args.publish:
-        publish("analytics-policy", views)
+        publish("analytics-policy", {"a7_policy_did": views["a7_policy_did"]})
 
 
 if __name__ == "__main__":

@@ -126,7 +126,7 @@ còn lại trùng ngày lễ (Thanksgiving 598, Christmas 400, …). Mức toàn
 thường = 47 ngày lễ + 35 ngày mưa ≥ 20 mm/tuyết + 192 chưa giải thích.
 
 **A7 tác động chính sách (DiD)** (alias `analytics-policy`), phụ phí tắc nghẽn 2019-02-01, nhóm xử lý
-chuyến nội Manhattan, đối chứng chuyến không chạm Manhattan, ±26 tuần:
+chuyến đón và trả trong Manhattan, đối chứng chuyến đón và trả ngoài Manhattan, ±26 tuần:
 
 | Chỉ số | Tác động | KTC 95% (DiD) | p | Xu hướng song song |
 |---|---:|---|---:|---|

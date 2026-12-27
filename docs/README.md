@@ -264,7 +264,7 @@ chuẩn HC1, kiểm tra xu hướng song song bằng độ dốc chênh lệch g
 
 | Chính sách | Nhóm xử lý / đối chứng | Chỉ số | DiD | 95% CI | p | Xu hướng song song (p) |
 |---|---|---|---|---|---|---|
-| Phụ phí congestion 2019-02-01 | nội Manhattan / không chạm Manhattan | số chuyến | -10.8% | [-16.2%, -4.9%] | 0.0004 | có (0.11) |
+| Phụ phí congestion 2019-02-01 | đón và trả trong / ngoài Manhattan | số chuyến | -10.8% | [-16.2%, -4.9%] | 0.0004 | có (0.11) |
 | | | giá TB | -$1.02 | [-1.36, -0.67] | <0.001 | có (0.12) |
 | | | tốc độ TB | +0.38 mph | [-0.23, 0.99] | 0.22 | có (0.07) |
 | Phí CBD 2025-01-05 | đón/trả trong 38 zone CBD / còn lại | — | chưa đủ dữ liệu | | | |

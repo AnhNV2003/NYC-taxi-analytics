@@ -1143,7 +1143,8 @@ K1 = Dashboard(
         notes(
             "- **90.5%** of trips start in Manhattan and 5.5% at airports.",
             "- In August 2023, trips were still only **46%** of August 2019.",
-            "- 2019 surcharge: trips within Manhattan fell **10.8%** (p < 0.001).",
+            "- 2019 surcharge: trips within Manhattan fell **10.8%** against trips outside it"
+            " (p < 0.001).",
             "- 2025 CBD toll: not measured yet; the replay has not reached 2025.",
             "- Dashed lines mark policy changes and COVID-19.",
         ),
@@ -1388,73 +1389,6 @@ K1 = Dashboard(
             height=22,
         ),
         Panel(
-            "2019 surcharge: weekly trips (average before the surcharge = 100)",
-            "Did trips within Manhattan fall against the control group?",
-            chart(
-                data(
-                    es(
-                        "analytics-policy",
-                        size=500,
-                        where=[term("view", "a7_policy_weekly")],
-                    ),
-                    HITS,
-                ),
-                None,
-                {},
-                [
-                    {"calculate": src("week"), "as": "week"},
-                    {"calculate": src("trips"), "as": "trips"},
-                    {
-                        "calculate": f"{src('group')} === 'treated' ? 'Within Manhattan (charged)'"
-                        " : 'Outside Manhattan (control)'",
-                        "as": "group",
-                    },
-                    {"filter": f"{src('policy')} === 'congestion_2019'"},
-                    {"calculate": "datum.week < 0 ? datum.trips : null", "as": "before"},
-                    {
-                        "joinaggregate": [{"op": "mean", "field": "before", "as": "base"}],
-                        "groupby": ["group"],
-                    },
-                    {"calculate": "100 * datum.trips / datum.base", "as": "index"},
-                ],
-                layer=[
-                    {
-                        "mark": {"type": "line", "point": {"size": 10}},
-                        "encoding": {
-                            "x": {
-                                **q("week", "Weeks from the start of the surcharge (dashed line)"),
-                                "scale": {"nice": False},
-                            },
-                            "y": {
-                                **q("index", "Index (before = 100)"),
-                                "scale": {"zero": False},
-                            },
-                            "color": {
-                                **palette(
-                                    "group",
-                                    None,
-                                    "Outside Manhattan (control)",
-                                    "Within Manhattan (charged)",
-                                ),
-                                "legend": {"orient": "top", "labelLimit": 240},
-                            },
-                            "tooltip": [
-                                n("group", "Group"),
-                                {"field": "week"},
-                                q("index", "Index", ".1f"),
-                                q("trips", "Trips", ",.0f"),
-                            ],
-                        },
-                    },
-                    {
-                        "mark": {"type": "rule", "strokeDash": [4, 3], "color": MUTED},
-                        "encoding": {"x": {"datum": 0}},
-                    },
-                ],
-            ),
-            width=24,
-        ),
-        Panel(
             "Policy impact (difference-in-differences)",
             "Did the fees change trips, fares or speed?",
             table(
@@ -1503,7 +1437,8 @@ K1 = Dashboard(
                 ],
                 sort=[{"field": "policy"}, {"field": "metric"}],
             ),
-            width=24,
+            width=48,
+            height=9,
         ),
     ],
 )
