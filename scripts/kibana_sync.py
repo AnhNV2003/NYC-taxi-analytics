@@ -566,7 +566,7 @@ def vega_steps(steps):
     return out
 
 
-def vega(rows, transform, marks, scales=(), axes=(), legends=(), projections=()):
+def vega(rows, transform, marks, scales=(), axes=(), legends=()):
     """Spec Vega thuần (dùng khi cần ghép với `zones`: Vega-Lite lookup lỗi trong Kibana)."""
     steps = vega_steps(transform)
     datasets = [{"name": "rows", **rows, "transform": steps}]
@@ -577,32 +577,33 @@ def vega(rows, transform, marks, scales=(), axes=(), legends=(), projections=())
         ("scales", scales),
         ("axes", axes),
         ("legends", legends),
-        ("projections", projections),
     ):
         if value:
             spec[key] = list(value)
     return spec
 
 
-# Nhãn định hướng trên bản đồ điểm: tên, kinh độ, vĩ độ, canh lề
-PLACES = [
-    ("Manhattan", -74.03, 40.765, "right"),
-    ("Bronx", -73.80, 40.885, "left"),
-    ("Brooklyn", -73.95, 40.552, "center"),
-    ("Queens", -73.69, 40.715, "left"),
-    ("Staten Island", -74.1, 40.535, "left"),
-    ("JFK", -73.765, 40.643, "left"),
-    ("LaGuardia", -73.865, 40.793, "center"),
-]
 RAMPS = {
-    "blues": ["#9ecae1", "#2171b5"],
-    "oranges": ["#fdbe85", "#d94701"],
-    "reds": ["#fcae91", "#cb181d"],
+    "blues": ["#6baed6", "#08519c"],
+    "oranges": ["#fdae6b", "#d94701"],
+    "reds": ["#fb8a6a", "#cb181d"],
+}
+# Nền Elastic Maps, khung nhìn vừa đủ vùng có khách; trình duyệt cần internet để tải nền
+BASEMAP = {
+    "type": "map",
+    "emsTileServiceId": "road_map_desaturated_v9",
+    "latitude": 40.73,
+    "longitude": -73.9,
+    "zoom": 10,
+    "minZoom": 9,
+    "maxZoom": 14,
+    "scrollWheelZoom": False,
+    "delayRepaint": False,
 }
 
 
-def zone_map(metric_url, value, title, scheme="blues"):
-    """Bản đồ điểm theo tâm zone (X2): màu và kích thước = giá trị tra theo zone_id."""
+def zone_map(metric_url, value, title, scheme="blues", least=0, note=None):
+    """Chấm tại tâm zone trên nền bản đồ; chỉ vẽ zone có giá trị > `least`."""
     spec = vega(
         zone_points(),
         [
@@ -614,14 +615,12 @@ def zone_map(metric_url, value, title, scheme="blues"):
                 "as": ["m"],
             },
             {"calculate": f"datum.m ? {value} : 0", "as": "value"},
-            {
-                "calculate": "{type: 'Feature', geometry: {type: 'Point', coordinates:"
-                " [datum._source.location.lon, datum._source.location.lat]}}",
-                "as": "geo",
-            },
+            {"filter": f"datum.value > {least}"},
+            # vẽ zone lớn sau cùng
+            {"type": "collect", "sort": {"field": "value"}},
             {
                 "type": "geopoint",
-                "projection": "nyc",
+                "projection": "projection",  # Kibana tự thêm theo vị trí bản đồ
                 "fields": ["_source.location.lon", "_source.location.lat"],
             },
         ],
@@ -633,38 +632,18 @@ def zone_map(metric_url, value, title, scheme="blues"):
                     "update": {
                         "x": {"field": "x"},
                         "y": {"field": "y"},
-                        "fill": [
-                            {"test": "datum.value <= 0", "value": MUTED},
-                            {"scale": "color", "field": "value"},
-                        ],
-                        "fillOpacity": [{"test": "datum.value <= 0", "value": 0.6}, {"value": 0.9}],
+                        "fill": {"scale": "color", "field": "value"},
+                        "fillOpacity": {"value": 0.8},
                         "size": {"scale": "size", "field": "value"},
                         "stroke": {"value": "#fff"},
-                        "strokeWidth": {"value": 0.5},
+                        "strokeWidth": {"value": 0.7},
                         "tooltip": {
                             "signal": "{'Zone': datum._source.zone, 'Borough':"
                             f" datum._source.borough, '{title}': format(datum.value, ',.2f')}}"
                         },
                     }
                 },
-            },
-            {
-                "type": "text",
-                "style": "guide-label",
-                "interactive": False,
-                "from": {"data": "places"},
-                "encode": {
-                    "update": {
-                        "x": {"field": "x"},
-                        "y": {"field": "y"},
-                        "text": {"field": "name"},
-                        "align": {"field": "align"},
-                        "baseline": {"value": "middle"},
-                        "fontSize": {"value": 12},
-                        "fontWeight": {"value": "bold"},
-                    }
-                },
-            },
+            }
         ],
         scales=[
             {
@@ -678,38 +657,27 @@ def zone_map(metric_url, value, title, scheme="blues"):
                 "name": "size",
                 "type": "sqrt",
                 "domain": {"data": "rows", "field": "value"},
+                "zero": True,
                 "range": [10, 500],
             },
         ],
-        legends=[{"fill": "color", "title": title, "format": "~s"}],
-        projections=[
+        legends=[
             {
-                "name": "nyc",
-                "type": "mercator",
-                "fit": {"signal": "pluck(data('rows'), 'geo')"},
-                "size": {"signal": "[width, height]"},
+                "fill": "color",
+                "title": [title, note] if note else title,
+                "format": "~s",
+                "orient": "top-right",
+                # nền trắng, chữ đậm: đọc được trên cả bản đồ sáng và tối
+                "fillColor": "#ffffffe6",
+                "padding": 8,
+                "cornerRadius": 4,
+                "titleColor": "#343741",
+                "labelColor": "#343741",
             }
         ],
     )
-    # geopoint dùng projection: tách dữ liệu tính toạ độ khỏi dữ liệu dùng để fit
-    rows = spec["data"][0]
-    rows["transform"], geo = rows["transform"][:-1], rows["transform"][-1]
-    spec["data"] = [
-        {"name": "metric", **data(metric_url)},
-        {**rows, "name": "base"},
-        {
-            "name": "rows",
-            "source": "base",
-            # vẽ zone lớn sau cùng
-            "transform": [{"type": "collect", "sort": {"field": "value"}}, geo],
-        },
-        {
-            "name": "places",
-            "values": [dict(zip(("name", "lon", "lat", "align"), p, strict=True)) for p in PLACES],
-            "transform": [{"type": "geopoint", "projection": "nyc", "fields": ["lon", "lat"]}],
-        },
-    ]
-    spec["projections"][0]["fit"] = {"signal": "pluck(data('base'), 'geo')"}
+    spec["data"].insert(0, {"name": "metric", **data(metric_url)})
+    spec["config"] = {"kibana": BASEMAP}
     return spec
 
 
@@ -1286,6 +1254,8 @@ K1 = Dashboard(
                 ),
                 "datum.m.metric.value / 1e6",
                 "Trips (millions)",
+                least=0.1,
+                note="zones under 0.1M hidden",
             ),
             width=24,
             height=22,

@@ -148,8 +148,11 @@ Toàn cảnh:
 
 <img src="figures/dashboards/panels/k1-7.png" width="720" alt="Pickup map, 2016–2023 (millions of trips)">
 
-- **Cách đọc:** Mỗi chấm là một zone; to và đậm là nhiều lượt đón.
-- **Điều rút ra:** Tập trung ở Manhattan, JFK và LaGuardia.
+- **Cách đọc:** Mỗi chấm đặt ở tâm một zone; to và đậm là nhiều lượt đón. Ẩn zone dưới 0,1 triệu chuyến
+  (171 zone, cộng lại 0,65% số chuyến). Bấm `+`/`−` để phóng to, thu nhỏ.
+- **Điều rút ra:** Tập trung ở Manhattan, JFK và LaGuardia; 50 zone đông nhất chiếm 95% số chuyến.
+- **Lưu ý:** Nền là Elastic Maps Service (dữ liệu OpenStreetMap), trình duyệt cần internet. Mất mạng thì
+  ba bản đồ (K1, K2, K3) báo "Failed to fetch", các biểu đồ khác vẫn chạy.
 
 ### Demand concentration (Lorenz curve)
 

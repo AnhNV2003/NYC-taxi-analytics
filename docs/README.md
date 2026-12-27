@@ -570,8 +570,8 @@ Quy ước:
   `processed_at` (giờ thật) để "15 phút gần nhất" có nghĩa.
 - Mỗi nguồn và hãng có màu cố định. Tiêu đề panel ghi đơn vị. Phần mô tả panel
   ghi câu hỏi và index.
-- Bản đồ vẽ điểm tại tâm zone lấy từ index `zones` (X2). Kibana không tải được
-  bản đồ nền khi offline. Vega-Lite `lookup` cũng lỗi trong Kibana, nên các
+- Bản đồ vẽ điểm tại tâm zone lấy từ index `zones` (X2). Nền là
+  Elastic Maps Service nên trình duyệt cần internet. Vega-Lite `lookup` cũng lỗi trong Kibana, nên các
   panel cần ghép với `zones` viết bằng Vega.
 - Vạch sự kiện (phí congestion 2019-02, COVID 2020-03, tăng cước 2022-12-19,
   mốc 80/20, phí CBD 2025-01-05) được khai báo trong `EVENTS`. Index `events`

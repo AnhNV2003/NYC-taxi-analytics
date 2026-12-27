@@ -87,6 +87,9 @@ def test_maps_annotations_and_dispatch_reasons(docs):
     names = ("Pickup map", "Live pickup map", "Expected shortage")
     maps = [title for title in specs if title.startswith(names)]
     assert len(maps) >= 3
+    for title in maps:
+        spec = json.loads(json.loads(specs[title])["params"]["spec"])
+        assert spec["config"]["kibana"]["type"] == "map"
     assert sum("COVID-19" in state for state in specs.values()) >= 4
     top10 = next(state for title, state in specs.items() if title.startswith("Top 10"))
     assert "airport" in top10 and "dispatch-recommendations" in top10
