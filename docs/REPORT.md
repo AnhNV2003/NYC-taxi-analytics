@@ -148,7 +148,7 @@ Dashboard-as-code (`scripts/kibana_sync.py`). Ảnh: `docs/figures/dashboards/`.
 | Mã | Nội dung | Ảnh |
 |---|---|---|
 | K0 | Tổng quan dữ liệu & 3V | `k0.png` |
-| K1 | Thị trường & chính sách (A1, A7) | `k1.png` |
+| K1 | Thị trường & chính sách (A1) | `k1.png` |
 | K2 | Real-time nhu cầu hiện tại | `k2.png` |
 | K3 | Điều phối & dự báo (A2, A4, O6) | `k3.png` |
 | K4 | Crawler & nguồn dữ liệu (C5) | `k4.png` |

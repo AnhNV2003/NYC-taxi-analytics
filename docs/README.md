@@ -554,7 +554,7 @@ trả exit code 1 nếu có panel báo lỗi.
 | Dashboard | Nội dung chính | Ảnh |
 |---|---|---|
 | K0 Dữ liệu & 3V | Chuyến theo tháng tách batch/real-time, bản ghi theo nguồn, throughput micro-batch, heatmap cờ DQ × tháng, cờ DQ theo nguồn trong 24 giờ dataset gần nhất, đồng hồ giả lập | [k0](figures/dashboards/k0.png) |
-| K1 Thị trường & chính sách | Chuyến so với cùng tháng 2019, doanh thu, giá TB theo tháng có vạch sự kiện; heatmap giờ × thứ; mùa vụ; thị phần hãng; bản đồ zone; đường Lorenz; tỷ trọng borough theo năm; kết quả DiD A7 | [k1](figures/dashboards/k1.png) |
+| K1 Thị trường & chính sách | Chuyến so với cùng tháng 2019, doanh thu, giá TB theo tháng có vạch sự kiện; heatmap giờ × thứ; mùa vụ; thị phần hãng; bản đồ zone; đường Lorenz; tỷ trọng borough theo năm | [k1](figures/dashboards/k1.png) |
 | K2 Real-time | Bản đồ lượt đón 5 phút, top zone đón/trả, cảnh báo S3, độ trễ pipeline; tự làm mới 10 s | [k2](figures/dashboards/k2.png) |
 | K3 Điều phối & dự báo | Bản đồ thiếu xe giờ tới, Top 10 zone kèm lý do, dự báo so với thực tế, precision@10, WAPE, drift O6 | [k3](figures/dashboards/k3.png) |
 | K4 Crawler & nguồn | Throughput, lỗi 429/5xx/mạng, độ trễ crawl, backlog catch-up, DLQ, sửa/huỷ C7, đối soát C5, khoảng mất | [k4](figures/dashboards/k4.png) |
