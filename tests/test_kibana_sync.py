@@ -83,11 +83,12 @@ def test_maps_annotations_and_dispatch_reasons(docs):
         d["attributes"]["title"]: d["attributes"]["visState"]
         for d in by_type(docs, "visualization")
     }
-    maps = [title for title in specs if title.startswith("Bản đồ")]
+    names = ("Pickup map", "Live pickup map", "Expected shortage")
+    maps = [title for title in specs if title.startswith(names)]
     assert len(maps) >= 3
-    assert sum("Phí CBD" in state for state in specs.values()) >= 4
+    assert sum("CBD toll" in state for state in specs.values()) >= 4
     top10 = next(state for title, state in specs.items() if title.startswith("Top 10"))
-    assert "sân bay" in top10 and "dispatch-recommendations" in top10
+    assert "airport" in top10 and "dispatch-recommendations" in top10
 
 
 def test_time_field_convention():
@@ -145,5 +146,5 @@ def test_handoff_chart_uses_one_query():
 
 def test_wape_panel_only_one_hour_ahead():
     k3 = next(b for b in ks.DASHBOARDS if b.number == 3)
-    spec = next(p.spec for p in k3.panels if p.title.startswith("Sai số WAPE"))
+    spec = next(p.spec for p in k3.panels if p.title.startswith("Forecast error"))
     assert {"term": {"horizon": 1}} in spec["data"]["url"]["body"]["query"]["bool"]["filter"]

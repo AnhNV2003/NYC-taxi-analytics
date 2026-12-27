@@ -25,7 +25,7 @@ case "${1:-}" in
     t0=$(date +%s); since=$(date -u +%FT%T)
     bash scripts/cluster.sh up all
     until airflow dags pause lambda_recompute >/dev/null; do sleep 5; done
-    say "chờ sẵn sàng (tối đa ${UP_TIMEOUT:-900} s)"
+    say "Waiting until ready (max ${UP_TIMEOUT:-900} s)"
     while :; do
       miss=()
       grep -q green <<<"$(curl -fsS "$ES/_cat/health?h=status" 2>/dev/null)" || miss+=(es-green)
@@ -44,10 +44,10 @@ h=json.load(sys.stdin)[\"hits\"][\"hits\"]
 sys.exit(0 if h and h[0][\"_source\"][\"$fld\"][:19] > \"$since\" else 1)" || miss+=("$name")
       done
       ((${#miss[@]} == 0)) && break
-      (( $(date +%s) - t0 > ${UP_TIMEOUT:-900} )) && { echo "QUÁ GIỜ, còn thiếu: ${miss[*]}"; exit 1; }
-      echo "$(date +%T) chờ: ${miss[*]}"; sleep 15
+      (( $(date +%s) - t0 > ${UP_TIMEOUT:-900} )) && { echo "TIMED OUT, still missing: ${miss[*]}"; exit 1; }
+      echo "$(date +%T) waiting for: ${miss[*]}"; sleep 15
     done
-    say "SẴN SÀNG sau $(( $(date +%s) - t0 )) s"
+    say "READY after $(( $(date +%s) - t0 )) s"
     curl -s "$SIM/clock"; echo; curl -s "$API/lambda/state" | py "
 import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\"])"
     "$0" links ;;
@@ -55,8 +55,8 @@ import json,sys; print(\"batch_cutoff\", json.load(sys.stdin)[0][\"batch_cutoff\
     bash scripts/cluster.sh status all | grep -v "\"running\"" || true
     say "ES"; curl -s "$ES/_cat/health?v"
     say "Kafka ISR raw.curb.api"; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2
-    say "Đồng hồ ảo"; curl -fsS "$SIM/clock" 2>/dev/null || echo "simulator đang tắt"; echo
-    say "Lambda"; curl -fsS "$API/lambda/state" 2>/dev/null || echo "API đang tắt"; echo
+    say "Simulated clock"; curl -fsS "$SIM/clock" 2>/dev/null || echo "simulator is stopped"; echo
+    say "Lambda"; curl -fsS "$API/lambda/state" 2>/dev/null || echo "API is stopped"; echo
     say "Kibana: $(dashboards) dashboard"
     say "RAM"; for n in 11 12 13; do echo "node${n: -1}: $(node $n free -m | awk "/Mem/{print \$3\"/\"\$2\" MB\"}")"; done ;;
   links)
@@ -82,7 +82,7 @@ print(p[:700]+(\" ...\" if len(p)>700 else \"\"))"
     cut=$(curl -s "$API/lambda/state" | py "import json,sys; print(json.load(sys.stdin)[0][\"batch_cutoff\"])")
     lo=$(py "from datetime import datetime,timedelta as d; print((datetime.fromisoformat(\"$cut\")-d(hours=3)).isoformat())")
     hi=$(py "from datetime import datetime,timedelta as d; print((datetime.fromisoformat(\"$cut\")+d(hours=3)).isoformat())")
-    say "/demand zone 132 (JFK) quanh cutoff $cut"
+    say "/demand zone 132 (JFK) around cutoff $cut"
     curl -s -G "$API/demand" --data-urlencode "from=$lo" --data-urlencode "to=$hi" --data-urlencode zone=132 | py "
 import json,sys
 r=json.load(sys.stdin)
@@ -93,26 +93,26 @@ for x in sorted(r[\"rows\"],key=lambda x:x[\"window_start\"]): print(x[\"window_
 import json,sys
 r=json.load(sys.stdin); rows=r.get(\"rows\") or r.get(\"recommendations\") or r
 rows=rows if isinstance(rows,list) else [rows]
-for d in rows[:10]: print(str(d.get(\"rank\")).rjust(2),d.get(\"zone_name\",\"\").ljust(28),\"dự báo\",round(d.get(\"predicted\",0),1),\"xe gần\",d.get(\"supply_30m\"),\"thiếu\",round(d.get(\"expected_gap\",0),1))
-print(\"phát lúc:\",rows[0].get(\"forecast_made_at\") if rows else None)" ;;
+for d in rows[:10]: print(str(d.get(\"rank\")).rjust(2),d.get(\"zone_name\",\"\").ljust(28),\"forecast\",round(d.get(\"predicted\",0),1),\"taxis nearby\",d.get(\"supply_30m\"),\"short\",round(d.get(\"expected_gap\",0),1))
+print(\"issued at:\",rows[0].get(\"forecast_made_at\") if rows else None)" ;;
   fault-es)
-    say "tắt ES node3"; bash scripts/cluster.sh down node3 elasticsearch | tail -1
+    say "Stopping Elasticsearch on node3"; bash scripts/cluster.sh down node3 elasticsearch | tail -1
     sleep 5; curl -s "$ES/_cat/health?v"; curl -s -o /dev/null -w "API /lambda/state: %{http_code}\n" "$API/lambda/state"
-    read -rp "Enter để bật lại ES node3..."
+    read -rp "Press Enter to restart Elasticsearch on node3..."
     t0=$(date +%s); bash scripts/cluster.sh up node3 elasticsearch | tail -1
     until grep -q green <<<"$(curl -s "$ES/_cat/health")"; do sleep 2; done
-    echo "green sau $(( $(date +%s) - t0 )) s kể từ lệnh bật" ;;
+    echo "Green again after $(( $(date +%s) - t0 )) s" ;;
   fault-kafka)
-    say "tắt Kafka node2"; bash scripts/cluster.sh down node2 kafka | tail -1
+    say "Stopping Kafka on node2"; bash scripts/cluster.sh down node2 kafka | tail -1
     sleep 5; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2
-    read -rp "Enter để bật lại Kafka node2..."
+    read -rp "Press Enter to restart Kafka on node2..."
     t0=$(date +%s); bash scripts/cluster.sh up node2 kafka | tail -1
     # lệnh chạy được và không còn partition thiếu replica
     until out=$(kafka kafka-topics.sh --describe --under-replicated-partitions) && [ -z "$out" ]; do sleep 2; done
-    echo "ISR đủ 3 sau $(( $(date +%s) - t0 )) s"; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2 ;;
+    echo "All 3 replicas in sync after $(( $(date +%s) - t0 )) s"; kafka kafka-topics.sh --describe --topic raw.curb.api | tail -n +2 ;;
   stop)
     # đồng hồ ảo dừng khi tắt simulator
     bash scripts/cluster.sh down node3 simulator crawler
-    airflow dags pause lambda_recompute; curl -s "$SIM/clock" || echo "simulator đã tắt" ;;
-  *) echo "Dùng: $0 up|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop" >&2; exit 2 ;;
+    airflow dags pause lambda_recompute; curl -s "$SIM/clock" || echo "simulator stopped" ;;
+  *) echo "Usage: $0 up|check|links|raw|lambda|dispatch|fault-es|fault-kafka|stop" >&2; exit 2 ;;
 esac

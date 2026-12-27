@@ -8,17 +8,17 @@ let nodes = [];
 const status = {};
 let watching = null;
 let operations = [];
-const formatTime = new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "medium" });
-const levelNames = { ok: "Ổn", warn: "Cảnh báo", error: "Lỗi" };
+const formatTime = new Intl.DateTimeFormat("en-GB", { dateStyle: "short", timeStyle: "medium" });
+const levelNames = { ok: "OK", warn: "Warning", error: "Error" };
 const roleLevels = { running: "ok", unhealthy: "warn", stopped: "error" };
-const actionNames = { start: "Bật", stop: "Tắt" };
-const opStates = { running: "Đang chạy", succeeded: "Xong", failed: "Lỗi" };
+const actionNames = { start: "Start", stop: "Stop" };
+const opStates = { running: "Running", succeeded: "Done", failed: "Failed" };
 
 async function request(path, method = "GET") {
   const response = await fetch("/api/" + path, { method });
   const body = await response.json();
   if (response.ok) return body;
-  throw new Error(typeof body.detail === "string" ? body.detail : "Không thể xử lý yêu cầu.");
+  throw new Error(typeof body.detail === "string" ? body.detail : "The request could not be processed.");
 }
 
 function element(tag, text, className) {
@@ -74,9 +74,9 @@ async function loadOverview() {
   try {
     const data = await request("overview");
     byId("cards").replaceChildren(...data.cards.map(card));
-    message("overview-time", "Cập nhật lúc " + ago(data.checked_at) + " · tự làm mới mỗi 10 giây");
+    message("overview-time", "Updated " + ago(data.checked_at) + " · refreshes every 10 seconds");
   } catch {
-    message("overview-time", "Không tải được tổng quan, sẽ thử lại.", true);
+    message("overview-time", "Could not load the overview. Retrying.", true);
   }
 }
 
@@ -99,8 +99,8 @@ function roleRow(node, role) {
   }
   const buttons = element("div", "", "role-buttons");
   buttons.append(
-    button("Bật", () => runAction(node, role, "start")),
-    button("Tắt", () => runAction(node, role, "stop"), true),
+    button("Start", () => runAction(node, role, "start")),
+    button("Stop", () => runAction(node, role, "stop"), true),
   );
   row.append(chip, buttons);
   return row;
@@ -119,7 +119,7 @@ function hostRow(node) {
   const checked = element("td", ago(state?.checked_at), "mono");
   if (state?.error) checked.append(element("div", state.error, "op-error"));
   const actions = element("td", "", "row-actions");
-  actions.append(button("Kiểm tra", () => checkNode(node)));
+  actions.append(button("Check", () => checkNode(node)));
   row.append(name, rolesCell, checked, actions);
   return row;
 }
@@ -135,16 +135,16 @@ async function loadNodes() {
     renderNodes();
     message("inventory-message");
   } catch {
-    message("inventory-message", "Không tải được danh sách máy.", true);
+    message("inventory-message", "Could not load the nodes.", true);
   }
 }
 
 async function checkNode(node) {
-  message("inventory-message", "Đang kiểm tra " + node.hostname + "…");
+  message("inventory-message", "Checking " + node.hostname + "…");
   try {
     status[node.hostname] = await request("nodes/" + node.hostname + "/status", "POST");
     renderNodes();
-    message("inventory-message", "Đã kiểm tra " + node.hostname + ".");
+    message("inventory-message", "Checked " + node.hostname + ".");
   } catch (error) {
     message("inventory-message", error.message, true);
   }
@@ -153,7 +153,7 @@ async function checkNode(node) {
 byId("check-all").addEventListener("click", () => Promise.all(nodes.map(checkNode)));
 
 async function runAction(node, role, action) {
-  const text = actionNames[action] + " " + roles[role] + " trên " + node.hostname + "?";
+  const text = actionNames[action] + " " + roles[role] + " on " + node.hostname + "?";
   if (!window.confirm(text)) return;
   try {
     const result = await request(
@@ -186,9 +186,9 @@ async function loadOperations() {
   try {
     operations = await request("operations");
     byId("ops").replaceChildren(...operations.map(opRow));
-    if (!operations.length) byId("ops").append(element("li", "Chưa có thao tác.", "muted"));
+    if (!operations.length) byId("ops").append(element("li", "No operations yet.", "muted"));
   } catch {
-    byId("ops").replaceChildren(element("li", "Không tải được danh sách thao tác.", "muted"));
+    byId("ops").replaceChildren(element("li", "Could not load the operations.", "muted"));
   }
 }
 
@@ -206,7 +206,7 @@ async function pollLog() {
     const op = await request("operations/" + current.id + "?since=" + current.since);
     if (watching !== current) return;
     for (const entry of op.log) {
-      byId("log").append(new Date(entry.at).toLocaleTimeString("vi-VN") + "  " + entry.line + "\n");
+      byId("log").append(new Date(entry.at).toLocaleTimeString("en-GB") + "  " + entry.line + "\n");
       current.since = entry.seq;
     }
     byId("log-meta").textContent = actionNames[op.action] + " " + roles[op.role] + " · "
