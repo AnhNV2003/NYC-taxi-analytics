@@ -31,7 +31,6 @@ DATA_VIEWS = {
     "analytics-earnings": None,
     "events": "window_start",
     "zones": None,
-    "eda-column-profile": "month",
     "realtime-zone-demand": "processed_at",
     "realtime-trips": "processed_at",
     "realtime-alerts": "window_start",
@@ -163,6 +162,25 @@ def histogram(name, interval, **aggs):
     if aggs:
         bucket["aggs"] = aggs
     return bucket
+
+
+def live_buckets(name, interval, **aggs):
+    """Bỏ bucket rỗng để khung giờ dài không vượt max_buckets của ES."""
+    bucket = histogram(name, interval, **aggs)
+    bucket["date_histogram"]["min_doc_count"] = 1
+    return bucket
+
+
+# bucket đầu và cuối chưa đủ thời gian
+WHOLE_BUCKETS = [
+    {
+        "joinaggregate": [
+            {"op": "min", "field": "key", "as": "first"},
+            {"op": "max", "field": "key", "as": "last"},
+        ]
+    },
+    {"filter": "datum.key > datum.first && datum.key < datum.last"},
+]
 
 
 def total(name):
@@ -303,7 +321,7 @@ def monthly(metric, title, scale=1.0, fmt=",.1f"):
             full_months(metric),
             {"type": "line", "point": {"size": 10}},
             {
-                "x": t("key", "Month"),
+                "x": {**t("key", "Month"), "axis": MONTH_AXIS},
                 "y": q("value", title, fmt),
                 "tooltip": [t("key"), q("value", title, fmt)],
             },
@@ -371,6 +389,15 @@ def handoff_chart():
     return spec
 
 
+# Hai hàng nhãn: tháng (01 04 07 10) ở trên, năm nằm ngay dưới tháng 01
+MONTH_AXIS = {
+    "tickCount": {"interval": "month", "step": 3},
+    "labelExpr": "[timeFormat(datum.value, '%m'),"
+    " month(datum.value) === 0 ? timeFormat(datum.value, '%Y') : '']",
+    "labelAngle": 0,
+    "labelOverlap": False,
+    "labelFlush": False,
+}
 DAY_AXIS = {"format": "%b %d", "tickCount": {"interval": "day", "step": 1}}
 
 
@@ -399,7 +426,6 @@ def bars(
     label="datum.key",
     colors=None,
     fmt=",.0f",
-    keep=None,
 ):
     """Bar ngang từ bucket terms, có ghi giá trị; value/label là biểu thức Vega trên bucket."""
     bar = {"x": q("value", title)}
@@ -416,8 +442,6 @@ def bars(
         # chừa chỗ cho chữ ở đầu bar dài nhất
         {"calculate": "datum.value * 1.15", "as": "room"},
     ]
-    if keep:
-        steps.insert(3, {"filter": keep})
     return chart(
         data(url),
         None,
@@ -817,6 +841,67 @@ def src(name):
 
 # ---------- K0: dữ liệu và 3V ----------
 REDS = ["#fee5d9", "#fcae91", "#fb6a4a", "#de2d26", "#a50f15"]
+METER_WARN = 0.30  # ngưỡng warn của missing_meter_data trong conf/dq_gates.yaml
+
+
+def missing_meter_chart():
+    """Tỉ lệ chuyến thiếu dữ liệu đồng hồ theo 15 phút thật; bỏ mh vì nguồn này luôn thiếu 100%."""
+    missing = {"filter": term("dq_flags", "missing_meter_data")}
+    url = es(
+        "realtime-trips",
+        {"chart": live_buckets("processed_at", "15m", s=terms("source", 5, missing=missing))},
+        time=False,
+        where=[
+            {"terms": {"source": ["curb", "cmt"]}},
+            {"range": {"processed_at": {"gte": "now-3h"}}},
+        ],
+    )
+    line_layer = {
+        "mark": {"type": "line", "point": {"size": 20}},
+        "encoding": {
+            "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
+            "y": q("value", "% of trips"),
+            "detail": SEGMENT,
+            "color": color("source", "Source", ["curb", "cmt"]),
+            "tooltip": [
+                {**t("key", "From"), "format": "%H:%M"},
+                n("source", "Source"),
+                q("value", "% missing", ".1f"),
+                q("trips", "Trips", ",.0f"),
+            ],
+        },
+    }
+    label = f"Warning limit {METER_WARN:.0%}"
+    limit = {
+        "transform": [{"aggregate": [{"op": "count", "as": "rows"}]}],
+        "encoding": {"y": {"datum": 100 * METER_WARN}},
+        "layer": [
+            {"mark": {"type": "rule", "strokeDash": [4, 3], "color": BAD}},
+            {
+                "mark": {
+                    "type": "text",
+                    "color": MUTED,
+                    "align": "left",
+                    "dy": -8,
+                    "fontSize": 12,
+                },
+                "encoding": {"x": {"value": 6}, "text": {"value": label}},
+            },
+        ],
+    }
+    steps = [
+        *WHOLE_BUCKETS,
+        *flat(
+            "s.buckets",
+            source="datum.b.key",
+            trips="datum.b.doc_count",
+            value="100 * datum.b.missing.doc_count / datum.b.doc_count",
+        ),
+        *gaps("datum.key", 1.5 * 900_000, "source"),
+    ]
+    return chart(data(url), None, {}, steps, layer=[line_layer, limit])
+
+
 K0 = Dashboard(
     0,
     "Data Overview (3V)",
@@ -828,7 +913,8 @@ K0 = Dashboard(
             "",
             "**Velocity**: replayed at 40× speed; one hour of demand takes 90 seconds.",
             "",
-            "**Veracity**: bad records are flagged, not deleted.",
+            "**Veracity**: bad records are flagged, not deleted. `mh` never sends meter data,"
+            " so it is left out of the live chart.",
         ),
         Panel(
             "Trips per month by serving layer",
@@ -850,7 +936,7 @@ K0 = Dashboard(
                     ),
                     "bar",
                     {
-                        "x": t("key", "Month"),
+                        "x": {**t("key", "Month"), "axis": MONTH_AXIS},
                         "y": q("value", "Trips", ",.0f"),
                         "color": color("layer", "Layer", ["batch", "realtime"]),
                         "tooltip": [t("key"), n("layer", "Layer"), q("value", "Trips", ",.0f")],
@@ -909,18 +995,9 @@ K0 = Dashboard(
             ),
         ),
         Panel(
-            "Columns with missing values, Aug 2023 (%)",
-            "Which columns have missing data?",
-            bars(
-                es(
-                    "eda-column-profile",
-                    {"chart": terms("column.keyword", 30, m=mean("null_rate"))},
-                ),
-                "% of rows",
-                "datum.m.value * 100",
-                fmt=".1f",
-                keep="datum.value > 0",
-            ),
+            "Trips missing meter data, last 3 hours (%, live)",
+            "Is a source sending incomplete trips right now?",
+            missing_meter_chart(),
         ),
         Panel(
             "Rows flagged by quality rule, 2016–2023 (%, blank = none)",
@@ -941,12 +1018,10 @@ K0 = Dashboard(
                 ],
                 # thang ngưỡng: vài cờ vượt 10% sẽ làm chìm các cờ dưới 1%
                 scale={"type": "threshold", "domain": [0.1, 1, 5, 10], "range": REDS},
-                # tháng 1 ghi số năm, các tháng đầu quý ghi số tháng
                 xaxis={
-                    "labelExpr": "substring(datum.label, 5, 7) === '01'"
-                    " ? substring(datum.label, 0, 4)"
-                    " : indexof(['04', '07', '10'], substring(datum.label, 5, 7)) >= 0"
-                    " ? '' + toNumber(substring(datum.label, 5, 7)) : ''",
+                    "labelExpr": "substring(datum.label, 5, 7) % 3 !== 1"
+                    " ? '' : [substring(datum.label, 5, 7), substring(datum.label, 5, 7) === '01'"
+                    " ? substring(datum.label, 0, 4) : '']",
                     "labelAngle": 0,
                     "labelOverlap": False,
                     "ticks": False,
@@ -1015,6 +1090,7 @@ K0 = Dashboard(
             ),
         ),
     ],
+    refresh=True,
 )
 
 
@@ -1805,25 +1881,6 @@ K3 = Dashboard(
 
 # ---------- K4: crawler và nguồn ----------
 REASON_NAMES = ["invalid value", "column count", "invalid xml"]
-
-
-def per_5m(name, **aggs):
-    """Bucket 5 phút; bỏ bucket rỗng để khung giờ dài không vượt max_buckets của ES."""
-    bucket = histogram(name, "5m", **aggs)
-    bucket["date_histogram"]["min_doc_count"] = 1
-    return bucket
-
-
-# bucket đầu và cuối chưa đủ 5 phút
-WHOLE_5M = [
-    {
-        "joinaggregate": [
-            {"op": "min", "field": "key", "as": "first"},
-            {"op": "max", "field": "key", "as": "last"},
-        ]
-    },
-    {"filter": "datum.key > datum.first && datum.key < datum.last"},
-]
 K4 = Dashboard(
     4,
     "Crawlers & Data Sources",
@@ -1839,7 +1896,12 @@ K4 = Dashboard(
             "Trips received by source (trips/minute)",
             "Is every source sending data?",
             chart(
-                data(es("realtime-trips", {"chart": per_5m("processed_at", s=terms("source", 5))})),
+                data(
+                    es(
+                        "realtime-trips",
+                        {"chart": live_buckets("processed_at", "5m", s=terms("source", 5))},
+                    )
+                ),
                 {"type": "line", "point": {"size": 14}},
                 {
                     "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
@@ -1853,7 +1915,7 @@ K4 = Dashboard(
                     ],
                 },
                 [
-                    *WHOLE_5M,
+                    *WHOLE_BUCKETS,
                     *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count / 5"),
                     # mh có thể vắng vài khoảng 5 phút vì ít chuyến
                     *gaps("datum.key", 3 * 300_000, "source"),
@@ -1907,7 +1969,7 @@ K4 = Dashboard(
                 data(
                     es(
                         "crawler-metrics",
-                        {"chart": per_5m("@timestamp", m=mean("crawl_lag_seconds"))},
+                        {"chart": live_buckets("@timestamp", "5m", m=mean("crawl_lag_seconds"))},
                         where=[term("source", "curb")],
                     )
                 ),
@@ -1926,7 +1988,7 @@ K4 = Dashboard(
                     ],
                 },
                 [
-                    *WHOLE_5M,
+                    *WHOLE_BUCKETS,
                     {"calculate": "datum.m.value / 60", "as": "value"},
                     {"filter": "isValid(datum.m.value)"},
                     *gaps("datum.key", 1.5 * 300_000),
@@ -2521,7 +2583,7 @@ K6 = Dashboard(
                     ),
                     {"type": "line"},
                     {
-                        "x": t("key", "Month"),
+                        "x": {**t("key", "Month"), "axis": MONTH_AXIS},
                         "y": {**q("value", "% of fare", ".0f"), "scale": {"zero": False}},
                         "tooltip": [t("key"), q("value", "Tip %", ".1f")],
                     },

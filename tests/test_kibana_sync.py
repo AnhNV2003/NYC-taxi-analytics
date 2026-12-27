@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+import yaml
 
 PATH = Path(__file__).resolve().parents[1] / "scripts/kibana_sync.py"
 spec = importlib.util.spec_from_file_location("kibana_sync", PATH)
@@ -162,3 +163,9 @@ def test_corrected_trips_exclude_cancelled():
     spec = next(p.spec for p in k4.panels if p.title.startswith("Corrected"))
     fixed = spec["data"]["url"]["body"]["aggs"]["chart"]["aggs"]["fixed"]["filter"]["bool"]
     assert fixed["must_not"] == {"term": {"record_status": "voided"}}
+
+
+def test_live_missing_meter_uses_gate_limit():
+    gates = yaml.safe_load((PATH.parents[1] / "conf/dq_gates.yaml").read_text())
+    assert gates["flag_rates"]["missing_meter_data"]["warn"] == ks.METER_WARN
+    assert ks.K0.refresh
