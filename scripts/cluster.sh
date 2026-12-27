@@ -22,12 +22,12 @@ SYNC=(Makefile pyproject.toml requirements.txt airflow conf docker kibana script
   dataset/reference dataset/sim_store .spark)
 
 log() { printf '%s [cluster] %s\n' "$(date '+%H:%M:%S')" "$*"; }
-die() { log "LỖI: $*"; exit 1; }
+die() { log "ERROR: $*"; exit 1; }
 usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 plan() { PYTHONPATH=src "$PY" -m serving.cluster_plan "$@" "$CONFIG"; }
 
 # NODES[i] = "hostname address vai-trò,..."
-NODES_TEXT="$(plan nodes)" || die "$CONFIG không hợp lệ"
+NODES_TEXT="$(plan nodes)" || die "$CONFIG is invalid"
 mapfile -t NODES <<<"$NODES_TEXT"
 pick() {
   local line
@@ -47,19 +47,19 @@ pin() {
   local address="$1"
   mkdir -p "$OUT"
   if ! ssh-keygen -F "$address" -f "$KNOWN" >/dev/null 2>&1; then
-    ssh-keyscan -T 10 -t ed25519 "$address" 2>/dev/null >>"$KNOWN" || die "không đọc được host key $address"
-    log "đã pin host key $address: $(ssh-keygen -lf <(ssh-keygen -F "$address" -f "$KNOWN" | grep -v '^#') | cut -d' ' -f2)"
+    ssh-keyscan -T 10 -t ed25519 "$address" 2>/dev/null >>"$KNOWN" || die "cannot read host key of $address"
+    log "pinned host key $address: $(ssh-keygen -lf <(ssh-keygen -F "$address" -f "$KNOWN" | grep -v '^#') | cut -d' ' -f2)"
   fi
 }
 
 do_push() {
   local host address roles paths=() p
   read -r host address roles <<<"$1"
-  [[ -f "$OUT/$host/.env.cluster" ]] || die "chưa render $OUT/$host/.env.cluster (chạy: $0 render)"
-  [[ -f .env ]] || die "thiếu .env trên host"
+  [[ -f "$OUT/$host/.env.cluster" ]] || die "$OUT/$host/.env.cluster is missing (run: $0 render)"
+  [[ -f .env ]] || die ".env is missing on the host"
   pin "$address"
   for p in "${SYNC[@]}"; do [[ -e "$p" ]] && paths+=("$p"); done
-  log "$host: đồng bộ code"
+  log "$host: syncing code"
   tar -czf - --exclude=__pycache__ --exclude='*.pyc' --exclude=dataset/sim_store "${paths[@]}" \
     | rssh "$address" "mkdir -p $REMOTE && tar -xzf - -C $REMOTE"
   # kho simulator trên node có thể đã được nối dài (--extend): chỉ chép file còn thiếu
@@ -69,7 +69,7 @@ do_push() {
   fi
   rssh "$address" "umask 077 && cat > $REMOTE/.env" <.env
   rssh "$address" "umask 077 && cat > $REMOTE/.env.cluster" <"$OUT/$host/.env.cluster"
-  log "$host: đã chép code, .env, .env.cluster"
+  log "$host: copied code, .env, .env.cluster"
 }
 
 remote_deploy() {
@@ -95,7 +95,7 @@ up_all() {
     remote_deploy "$line" up "${base[@]}" &
     pids+=($!)
   done
-  for p in "${pids[@]}"; do wait "$p" || die "bật kafka/elasticsearch lỗi"; done
+  for p in "${pids[@]}"; do wait "$p" || die "failed to start kafka/elasticsearch"; done
   for line in "${NODES[@]}"; do remote_deploy "$line" up; done
 }
 
@@ -110,7 +110,7 @@ esac
 TARGET="$1"
 shift
 mapfile -t LINES < <(pick "$TARGET")
-((${#LINES[@]})) || die "không có máy $TARGET trong $CONFIG"
+((${#LINES[@]})) || die "no node $TARGET in $CONFIG"
 
 case "$ACTION" in
   push) for line in "${LINES[@]}"; do do_push "$line"; done ;;
@@ -120,7 +120,7 @@ case "$ACTION" in
       # chỉ định vai trò trên cả cụm: chạy song song để kafka/ES đủ quorum
       pids=()
       for line in "${LINES[@]}"; do remote_deploy "$line" up "$@" & pids+=($!); done
-      for p in "${pids[@]}"; do wait "$p" || die "bật $* lỗi"; done
+      for p in "${pids[@]}"; do wait "$p" || die "failed to start $*"; done
     else
       for line in "${LINES[@]}"; do remote_deploy "$line" up "$@"; done
     fi

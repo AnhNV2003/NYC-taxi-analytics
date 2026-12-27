@@ -16,10 +16,10 @@ def test_parse_ts_naive_is_new_york():
 
 def test_lag_within_limit_and_after_sim_end():
     now = parse_ts("2023-09-01T05:30:00")
-    assert "trễ 1.5" in check_lag("x", parse_ts("2023-09-01T04:00:00"), now, END, 2)
+    assert "lag 1.5" in check_lag("x", parse_ts("2023-09-01T04:00:00"), now, END, 2)
     # simulator đã chạy hết: so với SIM_END, không với giờ ảo hiện tại
     late = parse_ts("2023-09-11T00:00:00")
-    assert "trễ 1.0" in check_lag("x", parse_ts("2023-09-07T23:00:00"), late, END, 2)
+    assert "lag 1.0" in check_lag("x", parse_ts("2023-09-07T23:00:00"), late, END, 2)
 
 
 def test_lag_too_old_or_missing_fails():

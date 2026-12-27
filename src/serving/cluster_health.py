@@ -94,10 +94,10 @@ def virtual_lag(latest: datetime, now: datetime, end: datetime) -> timedelta:
 
 def check_lag(name: str, latest: datetime | None, now: datetime, end: datetime, limit: float):
     if latest is None:
-        raise CheckError(f"chưa có dữ liệu {name}")
+        raise CheckError(f"no {name} data yet")
     lag = virtual_lag(latest, now, end)
     hours = max(lag.total_seconds(), 0) / 3600
-    detail = f"mới nhất {latest.astimezone(NY):%Y-%m-%d %H:%M}, trễ {hours:.1f} giờ ảo"
+    detail = f"latest {latest.astimezone(NY):%Y-%m-%d %H:%M}, lag {hours:.1f} simulated h"
     if lag > timedelta(hours=limit):
         raise CheckError(detail)
     return detail
@@ -121,8 +121,8 @@ def virtual_now(t: Targets) -> datetime:
 def check_elasticsearch(t: Targets) -> Status:
     health = http_json(f"{t.es_url}/_cluster/health", t.timeout)
     detail = (
-        f"{health['status']}, {health['number_of_nodes']} node, "
-        f"{health['active_shards']} shard, {health['unassigned_shards']} chưa gán"
+        f"{health['status']}, {health['number_of_nodes']} nodes, "
+        f"{health['active_shards']} shards, {health['unassigned_shards']} unassigned"
     )
     if health["status"] == "red":
         raise CheckError(detail)
@@ -160,9 +160,11 @@ def check_kafka(t: Targets) -> Status:
     topics = {name: topic for name, topic in meta.topics.items() if not name.startswith("__")}
     missing = [name for name in TOPICS if name not in topics]
     under = len(under_replicated(topics))
-    detail = f"{len(meta.brokers)} broker, {len(topics)} topic, {under} partition thiếu ISR"
+    detail = (
+        f"{len(meta.brokers)} brokers, {len(topics)} topics, {under} under-replicated partitions"
+    )
     if missing:
-        raise CheckError(f"thiếu topic {missing}; {detail}")
+        raise CheckError(f"missing topics {missing}; {detail}")
     return Status("warn" if under else "ok", detail)
 
 
@@ -171,16 +173,16 @@ def check_silo(t: Targets) -> Status:
         pass
     try:
         with urlopen(f"{t.silo_url}/minio/health/cluster", timeout=t.timeout):
-            return Status("ok", "live, đủ quorum ghi")
+            return Status("ok", "live, write quorum OK")
     except HTTPError:
-        return Status("warn", "live nhưng thiếu quorum ghi")
+        return Status("warn", "live, write quorum lost")
 
 
 def check_spark(t: Targets) -> Status:
     info = http_json(f"{t.spark_url}/json/", t.timeout)
     alive = info.get("aliveworkers", 0)
     apps = info.get("activeapps", [])
-    detail = f"master {info.get('status', '?')}, {alive} worker sống, {len(apps)} app đang chạy"
+    detail = f"master {info.get('status', '?')}, {alive} live workers, {len(apps)} running apps"
     if info.get("status") != "ALIVE":
         raise CheckError(detail)
     items = [
@@ -194,39 +196,39 @@ def check_airflow(t: Targets) -> Status:
     health = http_json(f"{t.airflow_url}/api/v2/monitor/health", t.timeout)
     bad = [k for k, v in health.items() if isinstance(v, dict) and v.get("status") != "healthy"]
     if bad:
-        raise CheckError(f"không healthy: {bad}")
+        raise CheckError(f"unhealthy: {bad}")
     dags = http_json(f"{t.airflow_url}/api/v2/dags?limit=100", t.timeout)
     found = {d["dag_id"]: d for d in dags["dags"]}
     missing = [d for d in DAGS if d not in found]
     if missing:
-        raise CheckError(f"thiếu DAG {missing}")
+        raise CheckError(f"missing DAGs {missing}")
     items = []
     for dag in DAGS:
         params = urlencode({"limit": 1, "order_by": "-logical_date"})
         runs = http_json(f"{t.airflow_url}/api/v2/dags/{quote(dag)}/dagRuns?{params}", t.timeout)[
             "dag_runs"
         ]
-        state = runs[0]["state"] if runs else "chưa chạy"
+        state = runs[0]["state"] if runs else "not run yet"
         level = "warn" if state == "failed" else "ok"
-        paused = ", tạm dừng" if found[dag]["is_paused"] else ""
+        paused = ", paused" if found[dag]["is_paused"] else ""
         items.append({"name": dag, "level": level, "detail": state + paused})
     failed = [item["name"] for item in items if item["level"] != "ok"]
-    detail = "đủ DAG" + (f", lần chạy cuối lỗi: {', '.join(failed)}" if failed else "")
+    detail = "all DAGs loaded" + (f", last run failed: {', '.join(failed)}" if failed else "")
     return Status("warn" if failed else "ok", detail, items)
 
 
 def check_simulator(t: Targets) -> Status:
     clock = http_json(f"{t.sim_url}/clock", t.timeout)
-    state = "đã chạy hết" if clock.get("finished") else f"x{clock['speedup']:g}"
-    return Status("ok", f"giờ ảo {clock['virtual_now'][:19]} ({state})")
+    state = "finished" if clock.get("finished") else f"x{clock['speedup']:g}"
+    return Status("ok", f"simulated time {clock['virtual_now'][:19]} ({state})")
 
 
 def check_crawler(t: Targets) -> Status:
     latest = es_newest(t, "crawler-metrics", "@timestamp")
     if latest is None:
-        raise CheckError("chưa có crawler-metrics")
+        raise CheckError("no crawler metrics yet")
     age = datetime.now(UTC) - latest
-    detail = f"metrics cách đây {age.total_seconds() / 60:.1f} phút"
+    detail = f"last metrics {age.total_seconds() / 60:.1f} min ago"
     if age > timedelta(minutes=t.crawler_minutes):
         raise CheckError(detail)
     return Status("ok", detail)
@@ -240,11 +242,11 @@ def check_stream(t: Targets) -> Status:
 def check_lambda(t: Targets) -> Status:
     doc = http_json(f"{t.es_url}/lambda-state/_doc/zone-demand", t.timeout)
     if not doc or not doc.get("found"):
-        raise CheckError("chưa có lambda-state")
+        raise CheckError("no lambda state yet")
     state = doc["_source"]
     mounted = set(http_json(f"{t.es_url}/_alias/zone-demand", t.timeout) or {})
     if mounted != {state["batch_index"], state["realtime_index"]}:
-        raise CheckError(f"alias zone-demand trỏ {sorted(mounted)} khác lambda-state")
+        raise CheckError(f"zone-demand alias points to {sorted(mounted)}, not the lambda state")
     api = http_json(f"{t.api_url}/health", t.timeout)
     if api.get("status") != "ok":
         raise CheckError(f"API: {api}")
@@ -253,7 +255,7 @@ def check_lambda(t: Targets) -> Status:
 
 def check_forecast(t: Targets) -> Status:
     latest = es_newest(t, "ml-demand-forecast", "forecast_made_at")
-    return Status("ok", check_lag("dự báo", latest, virtual_now(t), t.end, t.forecast_hours))
+    return Status("ok", check_lag("forecast", latest, virtual_now(t), t.end, t.forecast_hours))
 
 
 Check = Callable[[Targets], Status]
@@ -279,11 +281,11 @@ CARDS = [
     ("airflow", "Airflow"),
 ]
 PIPELINE = [
-    ("simulator", "Đồng hồ simulator"),
+    ("simulator", "Simulator clock"),
     ("crawler", "Crawler"),
     ("stream", "Speed layer"),
     ("lambda", "Lambda + API"),
-    ("forecast", "Dự báo ML"),
+    ("forecast", "ML forecast"),
 ]
 
 # pool dùng chung; luồng treo chỉ chiếm chỗ tới khi timeout socket của chính nó
@@ -302,7 +304,7 @@ def run_checks(t: Targets, checks: list[tuple[str, Check]], deadline: float) -> 
     futures = {name: _POOL.submit(safe, check, t) for name, check in checks}
     wait(futures.values(), timeout=deadline)
     return {
-        name: future.result() if future.done() else Status("error", "quá thời gian chờ")
+        name: future.result() if future.done() else Status("error", "timed out")
         for name, future in futures.items()
     }
 
@@ -328,7 +330,7 @@ def overview(t: Targets, checks: list[tuple[str, Check]] = CHECKS, deadline: flo
                 "id": "pipeline",
                 "name": "Pipeline",
                 "level": worst(item["level"] for item in items),
-                "detail": "Có lỗi: " + ", ".join(failed) if failed else "Dữ liệu đang chảy đều",
+                "detail": "Failing: " + ", ".join(failed) if failed else "Data is flowing normally",
                 "items": items,
             }
         )

@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="vi">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light">
-    <title>Quản lý cụm · NYC Taxi Analytics</title>
+    <title>Cluster Console · NYC Taxi Analytics</title>
     <link rel="stylesheet" href="/assets/cluster.css">
     <script src="/assets/cluster.js" defer></script>
   </head>
@@ -14,20 +14,20 @@
         <a class="brand" href="#overview">
           <span class="brand-mark" aria-hidden="true"></span> NYC Taxi Analytics
         </a>
-        <nav aria-label="Quản lý cụm">
-          <a class="mast-link" href="#overview" data-view="overview">Tổng quan</a>
-          <a class="mast-link" href="#hosts" data-view="hosts">Máy</a>
-          <a class="mast-link" href="#operations" data-view="operations">Thao tác</a>
+        <nav aria-label="Cluster Console">
+          <a class="mast-link" href="#overview" data-view="overview">Overview</a>
+          <a class="mast-link" href="#hosts" data-view="hosts">Nodes</a>
+          <a class="mast-link" href="#operations" data-view="operations">Operations</a>
         </nav>
       </div>
       <div class="masthead-main">
         <div>
-          <h1>Quản lý cụm</h1>
-          <p>Theo dõi dịch vụ, bật/tắt từng vai trò để demo chịu lỗi. Danh sách máy lấy từ conf/cluster.yaml.</p>
+          <h1>Cluster Console</h1>
+          <p>Monitor services and start or stop roles across the cluster.</p>
         </div>
         <div class="cluster-total">
-          <output id="count" aria-label="Số máy" aria-live="off">–</output>
-          <span>Máy trong cụm</span>
+          <output id="count" aria-label="Number of nodes" aria-live="off">–</output>
+          <span>Cluster nodes</span>
         </div>
       </div>
     </header>
@@ -35,22 +35,22 @@
     <main>
       <section class="panel view" id="overview" data-view="overview" aria-labelledby="overview-title">
         <div class="view-head">
-          <h2 id="overview-title">Tổng quan dịch vụ</h2>
-          <p class="description" id="overview-time" role="status">Đang tải…</p>
+          <h2 id="overview-title">Service overview</h2>
+          <p class="description" id="overview-time" role="status">Loading…</p>
         </div>
         <div class="cards" id="cards"></div>
       </section>
 
       <section class="panel inventory view" id="hosts" data-view="hosts" aria-labelledby="inventory-title">
         <div class="view-head">
-          <h2 id="inventory-title">Danh sách máy</h2>
-          <button class="button button-quiet" id="check-all" type="button">Kiểm tra tất cả</button>
+          <h2 id="inventory-title">Nodes</h2>
+          <button class="button button-quiet" id="check-all" type="button">Check all</button>
         </div>
-        <p class="message" id="inventory-message" role="status" aria-atomic="true">Đang tải danh sách…</p>
+        <p class="message" id="inventory-message" role="status" aria-atomic="true">Loading nodes…</p>
         <div class="table-wrap">
           <table class="hosts">
             <thead>
-              <tr><th>Máy</th><th>Vai trò</th><th>Kiểm tra lúc</th><th></th></tr>
+              <tr><th>Nodes</th><th>Roles</th><th>Last checked</th><th></th></tr>
             </thead>
             <tbody id="nodes"></tbody>
           </table>
@@ -59,13 +59,13 @@
 
       <div class="workspace view" id="operations" data-view="operations">
         <section class="panel" aria-labelledby="ops-title">
-          <h2 id="ops-title">Thao tác</h2>
-          <p class="description">Bật/tắt vai trò qua SSH (deploy.sh up/down); mỗi máy một thao tác một lúc.</p>
+          <h2 id="ops-title">Operations</h2>
+          <p class="description">Start or stop roles over SSH, one operation per node at a time.</p>
           <ul class="ops" id="ops"></ul>
         </section>
         <section class="panel inventory" aria-labelledby="log-title">
           <h2 id="log-title">Log</h2>
-          <p class="description" id="log-meta">Chọn một thao tác để xem log.</p>
+          <p class="description" id="log-meta">Select an operation to view its log.</p>
           <pre class="log" id="log" tabindex="0"></pre>
         </section>
       </div>

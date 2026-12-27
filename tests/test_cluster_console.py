@@ -39,12 +39,12 @@ def test_overview_groups_cards_pipeline_and_times_out_slow_checks():
         "id": "spark",
         "name": "Spark",
         "level": "error",
-        "detail": "quá thời gian chờ",
+        "detail": "timed out",
         "items": [],
     }
     pipeline = cards["pipeline"]
     assert pipeline["level"] == "warn"
-    assert [item["name"] for item in pipeline["items"]] == ["Đồng hồ simulator", "Speed layer"]
+    assert [item["name"] for item in pipeline["items"]] == ["Simulator clock", "Speed layer"]
 
 
 def test_service_checks_map_levels(monkeypatch):
@@ -71,11 +71,11 @@ def test_service_checks_map_levels(monkeypatch):
     monkeypatch.setattr(health, "http_json", fake_http)
     t = Targets(es_url="http://es", spark_url="http://spark", airflow_url="http://af")
     assert health.check_elasticsearch(t).level == "warn"
-    assert health.check_spark(t).detail == "master ALIVE, 0 worker sống, 0 app đang chạy"
+    assert health.check_spark(t).detail == "master ALIVE, 0 live workers, 0 running apps"
     assert health.check_spark(t).level == "warn"
     airflow = health.check_airflow(t)
     assert airflow.level == "warn"
-    assert {i["name"]: i["detail"] for i in airflow.items}["maintenance"] == "success, tạm dừng"
+    assert {i["name"]: i["detail"] for i in airflow.items}["maintenance"] == "success, paused"
     assert "ml_retrain" in airflow.detail
 
 
@@ -168,7 +168,7 @@ def test_stop_and_start_role(client):
     failed = wait_done(
         client, client.post("/api/nodes/node3/roles/crawler/stop").json()["operation"]
     )
-    assert failed["state"] == "failed" and "mã 1" in failed["log"][-1]["line"]
+    assert failed["state"] == "failed" and "code 1" in failed["log"][-1]["line"]
 
 
 def test_role_action_guards(client):

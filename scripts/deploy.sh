@@ -11,17 +11,17 @@ CLUSTER_ENV="${CLUSTER_ENV:-$ROOT/.env.cluster}"
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-600}"
 
 log() { printf '%s [deploy] %s\n' "$(date '+%H:%M:%S')" "$*"; }
-die() { log "LỖI: $*"; exit 1; }
+die() { log "ERROR: $*"; exit 1; }
 
 usage() {
-  echo "Dùng: $0 up|down|status <vai-trò...>  (vai trò: ${ORDER[*]})" >&2
+  echo "Usage: $0 up|down|status <role...>  (roles: ${ORDER[*]})" >&2
   exit 2
 }
 
 [[ $# -ge 2 ]] || usage
 ACTION="$1"
 shift
-[[ -f "$CLUSTER_ENV" ]] || die "không thấy $CLUSTER_ENV"
+[[ -f "$CLUSTER_ENV" ]] || die "$CLUSTER_ENV not found"
 CLUSTER_ENV="$(cd "$(dirname "$CLUSTER_ENV")" && pwd)/$(basename "$CLUSTER_ENV")"
 export CLUSTER_ENV_FILE="$CLUSTER_ENV"
 
@@ -49,7 +49,7 @@ services() {
 }
 
 for want in "$@"; do
-  [[ " ${ORDER[*]} " == *" $want "* ]] || die "vai trò không hợp lệ: $want"
+  [[ " ${ORDER[*]} " == *" $want "* ]] || die "invalid role: $want"
 done
 # Sắp vai trò theo thứ tự phụ thuộc
 ROLES=()
@@ -62,7 +62,7 @@ container_state() {
   local id state health
   id="$(compose ps -a -q "$1" 2>/dev/null | head -n1 || true)"
   if [[ -z "$id" ]]; then
-    echo "stopped không có container"
+    echo "stopped no container"
     return
   fi
   state="$(docker inspect -f '{{.State.Status}}' "$id")"
@@ -85,15 +85,15 @@ set -euo pipefail
 B=/opt/kafka/bin
 deadline=$((SECONDS + TIMEOUT))
 until n="$($B/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 2>/dev/null | grep -c '(id: ' || true)"; ((n >= RF)); do
-  ((SECONDS < deadline)) || { echo "[kafka] chỉ có $n/$RF broker"; exit 1; }
-  echo "[kafka] chờ đủ $RF broker (đang $n)"
+  ((SECONDS < deadline)) || { echo "[kafka] only $n/$RF brokers"; exit 1; }
+  echo "[kafka] waiting for $RF brokers (now $n)"
   sleep 5
 done
 for t in $TOPICS; do
   $B/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic "$t" \
     --partitions "$PARTS" --replication-factor "$RF" --config "min.insync.replicas=$ISR" >/dev/null
 done
-echo "[kafka] topic sẵn sàng: $TOPICS (RF $RF, min ISR $ISR)"
+echo "[kafka] topics ready: $TOPICS (RF $RF, min ISR $ISR)"
 SH
 }
 
@@ -120,7 +120,7 @@ es_keystore() {
   local name var
   for name in access_key secret_key; do
     var="MINIO_${name^^}"
-    printf '%s' "${!var:?thiếu $var trong .env}" | compose exec -T elasticsearch \
+    printf '%s' "${!var:?$var is missing in .env}" | compose exec -T elasticsearch \
       bin/elasticsearch-keystore add -x -f -s "s3.client.default.$name"
   done
   grep -q '"failed":0' <<<"$(compose exec -T elasticsearch curl -fsS -X POST \
@@ -130,18 +130,18 @@ es_keystore() {
 do_up() {
   local role
   for role in "${ROLES[@]}"; do
-    log "bật $role"
+    log "starting $role"
     # shellcheck disable=SC2046
     compose --profile "$role" up -d --wait --wait-timeout "$WAIT_TIMEOUT" $(services "$role") \
-      || die "$role không healthy sau ${WAIT_TIMEOUT}s"
+      || die "$role not healthy after ${WAIT_TIMEOUT}s"
     if [[ "$role" == kafka ]]; then
-      kafka_topics || die "tạo topic Kafka lỗi"
+      kafka_topics || die "failed to create Kafka topics"
     fi
     if [[ "$role" == elasticsearch ]]; then
-      es_keystore || die "nạp khoá Silo vào keystore ES lỗi"
+      es_keystore || die "failed to load Silo keys into the ES keystore"
     fi
     if [[ "$role" == logs ]]; then
-      log_index || die "tạo template ES cho log lỗi"
+      log_index || die "failed to create the ES log template"
     fi
     log "$role OK"
   done
@@ -151,13 +151,13 @@ do_down() {
   local i role
   for ((i = ${#ROLES[@]} - 1; i >= 0; i--)); do
     role="${ROLES[i]}"
-    log "tắt $role"
+    log "stopping $role"
     # shellcheck disable=SC2046
     compose --profile "$role" stop $(services "$role")
     # shellcheck disable=SC2046
     compose --profile "$role" rm -f $(services "$role") >/dev/null
   done
-  log "đã tắt: ${ROLES[*]}"
+  log "stopped: ${ROLES[*]}"
 }
 
 do_status() {
@@ -178,7 +178,7 @@ do_status() {
   done
 }
 
-command -v docker >/dev/null || die "chưa cài docker"
+command -v docker >/dev/null || die "docker is not installed"
 case "$ACTION" in
   up) do_up ;;
   down) do_down ;;

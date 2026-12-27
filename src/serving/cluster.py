@@ -28,7 +28,7 @@ ROLE_LABELS = {
     "kafka": "Kafka broker",
     "elasticsearch": "Elasticsearch",
     "kibana": "Kibana",
-    "logs": "Log tập trung (Fluent Bit)",
+    "logs": "Central logs (Fluent Bit)",
     "spark": "Spark worker",
     "airflow": "Airflow + Spark master",
     "simulator": "Simulator",
@@ -60,7 +60,9 @@ class Operations:
             if any(
                 op["hostname"] == node["hostname"] and op["state"] == "running" for op in self.items
             ):
-                raise HTTPException(409, f"{node['hostname']} đang có thao tác chưa xong.")
+                raise HTTPException(
+                    409, f"{node['hostname']} already has an operation in progress."
+                )
             op = {
                 "id": str(uuid4()),
                 "hostname": node["hostname"],
@@ -87,9 +89,9 @@ class Operations:
             code = cluster_ssh.run(address, command, log)
             state = "succeeded" if code == 0 else "failed"
             if code:
-                log(f"LỖI: deploy.sh thoát với mã {code}")
+                log(f"ERROR: deploy.sh exited with code {code}")
         except cluster_ssh.SSHError as exc:
-            log(f"LỖI: {exc}")
+            log(f"ERROR: {exc}")
             state = "failed"
         with self.lock:
             op.update(state=state, ended_at=now())
@@ -130,7 +132,7 @@ async def protect_writes(request: Request, call_next):
     if request.method in {"POST", "PUT", "DELETE"}:
         origin = request.headers.get("origin")
         if origin is not None and origin != f"{request.url.scheme}://{request.url.netloc}":
-            return JSONResponse({"detail": "Yêu cầu phải đến từ giao diện quản lý cụm."}, 403)
+            return JSONResponse({"detail": "Requests must come from the cluster console."}, 403)
     return await call_next(request)
 
 
@@ -173,7 +175,7 @@ def node_or_404(request: Request, hostname: str) -> dict:
     try:
         return cluster_plan.find_node(request.app.state.cfg, hostname)
     except KeyError as exc:
-        raise HTTPException(404, "Không tìm thấy máy này.") from exc
+        raise HTTPException(404, "Node not found.") from exc
 
 
 @app.post("/api/nodes/{hostname}/status")
@@ -195,7 +197,7 @@ def node_status(hostname: str, request: Request) -> dict:
             checks.append({k: str(item[k]) for k in ("role", "state", "detail")})
         except (ValueError, KeyError, TypeError):
             continue
-    error = None if code == 0 else f"deploy.sh status thoát với mã {code}"
+    error = None if code == 0 else f"deploy.sh status exited with code {code}"
     return {"checked_at": now(), "error": error, "checks": checks}
 
 
@@ -205,7 +207,7 @@ def role_action(
 ) -> dict:
     node = node_or_404(request, hostname)
     if role not in node["roles"]:
-        raise HTTPException(422, f"{hostname} không có vai trò {role}.")
+        raise HTTPException(422, f"{hostname} does not have the {role} role.")
     op = request.app.state.ops.start(node, role, action)
     return {"operation": op["id"]}
 
@@ -219,5 +221,5 @@ def get_operations(request: Request) -> list[dict]:
 def get_operation(op_id: str, request: Request, since: int = 0) -> dict:
     op = request.app.state.ops.get(op_id)
     if op is None:
-        raise HTTPException(404, "Không tìm thấy thao tác.")
+        raise HTTPException(404, "Operation not found.")
     return {**op, "log": [entry for entry in op["log"] if entry["seq"] > since]}

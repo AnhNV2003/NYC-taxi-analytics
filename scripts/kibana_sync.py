@@ -51,11 +51,11 @@ DATA_VIEWS = {
 
 # Mốc chính sách/sự kiện dùng làm annotation trên biểu đồ thời gian
 EVENTS = [
-    ("2019-02-01", "Phụ phí congestion"),
+    ("2019-02-01", "Congestion surcharge"),
     ("2020-03-01", "COVID-19"),
-    ("2022-12-19", "Tăng cước"),
-    ("2023-09-01", "Mốc 80/20"),
-    ("2025-01-05", "Phí CBD"),
+    ("2022-12-19", "Fare increase"),
+    ("2023-09-01", "80/20 split"),
+    ("2025-01-05", "CBD toll"),
 ]
 
 # Màu cố định: nguồn crawl cùng màu với hãng tương ứng (curb = Curb, cmt = CMT, mh = Myle)
@@ -174,7 +174,7 @@ def n(name, title, sort=None):
     return enc
 
 
-def t(name, title="Thời gian"):
+def t(name, title="Time"):
     return {"field": name, "type": "temporal", "title": title}
 
 
@@ -207,7 +207,7 @@ def annotate(spec, marks=None):
             {
                 **marks,
                 "mark": {"type": "rule", "strokeDash": [4, 3], "color": "#7f7f7f"},
-                "encoding": {"x": x, "tooltip": [n("label", "Mốc"), t("date")]},
+                "encoding": {"x": x, "tooltip": [n("label", "Event"), t("date")]},
             },
             {
                 **marks,
@@ -220,7 +220,7 @@ def annotate(spec, marks=None):
                     "fontSize": 9,
                     "color": "#555",
                 },
-                "encoding": {"x": x, "y": {"value": 2}, "text": n("label", "Mốc")},
+                "encoding": {"x": x, "y": {"value": 2}, "text": n("label", "Event")},
             },
         ],
     }
@@ -233,7 +233,7 @@ def monthly(metric, title, scale=1.0, fmt=",.1f"):
             data(es("batch-monthly_trend", {"chart": histogram("month", "month", metric=metric)})),
             {"type": "line", "point": {"size": 10}},
             {
-                "x": t("key", "Tháng"),
+                "x": t("key", "Month"),
                 "y": q("value", title, fmt),
                 "tooltip": [t("key"), q("value", title, fmt)],
             },
@@ -269,10 +269,10 @@ def handoff_chart():
     hours["aggs"] = {"layer": terms("layer", 2, m=total("pickups"))}
     where = [term("grain", "1h"), {"range": {"pickups": {"gt": 0}}}]
     enc = {
-        "x": t("key", "Giờ ảo (múi giờ trình duyệt)"),
-        "y": q("value", "Chuyến/giờ", ",.0f"),
-        "color": color("layer", "Tầng", ["batch", "realtime"]),
-        "tooltip": [t("key"), n("layer", "Tầng"), q("value", "Chuyến", ",.0f")],
+        "x": t("key", "Simulated time (browser time zone)"),
+        "y": q("value", "Trips/hour", ",.0f"),
+        "color": color("layer", "Layer", ["batch", "realtime"]),
+        "tooltip": [t("key"), n("layer", "Layer"), q("value", "Trips", ",.0f")],
     }
     cutoff = [
         {"filter": "datum.layer === 'realtime'"},
@@ -286,7 +286,7 @@ def handoff_chart():
     return spec
 
 
-def bars(url, title, value="datum.doc_count", group="Nhóm", colors=None, label="datum.key"):
+def bars(url, title, value="datum.doc_count", group="Group", colors=None, label="datum.key"):
     """Bar ngang từ bucket terms; value/label là biểu thức Vega trên bucket."""
     enc = {
         "y": n("label", group, "-x"),
@@ -509,7 +509,7 @@ def zone_bars(url, transform, label, value, title, fmt=",.0f"):
                         "height": {"scale": "y", "band": 1},
                         "fill": {"value": "#4c78a8"},
                         "tooltip": {
-                            "signal": f"{{'Nhóm': datum.label, '{title}':"
+                            "signal": f"{{'Group': datum.label, '{title}':"
                             f" format(datum.value, '{fmt}')}}"
                         },
                     }
@@ -570,8 +570,8 @@ def heatmap(source, x, y, value, title, transform=(), scheme="blues", xsort=None
 
 def notes(*lines, width=16, height=15):
     return Panel(
-        "Nhận xét chính",
-        "Đọc dashboard này thế nào?",
+        "Key takeaways",
+        "How to read this dashboard",
         markdown="\n".join(lines),
         width=width,
         height=height,
@@ -585,23 +585,20 @@ def src(name):
 # ---------- K0: dữ liệu và 3V ----------
 K0 = Dashboard(
     0,
-    "Tổng quan dữ liệu & 3V",
+    "Data Overview (3V)",
     [
         notes(
-            "**Volume**: 80% lịch sử (2016-01 → 2023-08, batch) và 20% giả lập (từ 2023-09-01,"
-            " speed layer) trên cùng trục; vạch *Mốc 80/20* là `batch_cutoff`.",
+            "**Volume**: 689 million trips, 2016–2026: 80% history, 20% for live replay.",
             "",
-            "**Variety**: 4 nguồn giả lập: Curb REST JSON (`curb`), CMT CSV.gz file drop (`cmt`),"
-            " Myle/Helix SSE XML + JSON lines (`mh`), TLC portal HTML (`portal`).",
+            "**Variety**: JSON API (`curb`), CSV (`cmt`), push stream (`mh`), HTML (`portal`).",
             "",
-            "**Velocity**: simulator phát nhanh hơn thời gian thật 40–60 lần; throughput"
-            " từng micro-batch ở panel bên cạnh.",
+            "**Velocity**: live data is replayed 40–60 times faster than real time.",
             "",
-            "**Chất lượng**: tỷ lệ dòng bị gắn cờ DQ theo tháng (batch) và cờ theo nguồn (speed).",
+            "**Veracity**: bad records are flagged, not deleted.",
         ),
         Panel(
-            "Chuyến theo tháng: batch 80% và real-time 20% (chuyến)",
-            "Volume theo thời gian; phần nào do batch, phần nào do speed layer phục vụ?",
+            "Trips per month by serving layer",
+            "How much data is there, and which layer serves it?",
             annotate(
                 chart(
                     data(
@@ -619,10 +616,10 @@ K0 = Dashboard(
                     ),
                     "bar",
                     {
-                        "x": t("key", "Tháng"),
-                        "y": q("value", "Chuyến", ",.0f"),
-                        "color": color("layer", "Tầng", ["batch", "realtime"]),
-                        "tooltip": [t("key"), n("layer", "Tầng"), q("value", "Chuyến", ",.0f")],
+                        "x": t("key", "Month"),
+                        "y": q("value", "Trips", ",.0f"),
+                        "color": color("layer", "Layer", ["batch", "realtime"]),
+                        "tooltip": [t("key"), n("layer", "Layer"), q("value", "Trips", ",.0f")],
                     },
                     flat("layer.buckets", layer="datum.b.key", value="datum.b.metric.value"),
                 )
@@ -630,36 +627,42 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Chuyến đã nhận theo nguồn, speed layer",
-            "Nguồn/định dạng nào phát nhiều nhất (variety)?",
+            "Trips received by source",
+            "Which source sends the most trips?",
             bars(
                 es("realtime-trips", {"chart": terms("source", 10)}),
-                "Chuyến",
-                group="Nguồn",
+                "Trips",
+                group="Source",
                 colors=["curb", "cmt", "mh"],
             ),
         ),
         Panel(
-            "Throughput speed layer (chuyến/giây mỗi micro-batch)",
-            "Speed layer có xử lý kịp tốc độ phát của simulator không?",
+            "Speed layer throughput (trips/s)",
+            "Does the speed layer keep up with the sources?",
             line(
-                es("stream-metrics", size=1000, sort=[{"@timestamp": "desc"}]),
+                es(
+                    "stream-metrics",
+                    size=1000,
+                    sort=[{"@timestamp": "desc"}],
+                    # đồng hồ máy bị chỉnh lùi có thể làm thời gian xử lý âm
+                    where=[{"range": {"duration_s": {"gt": 0}}}],
+                ),
                 "_source.@timestamp",
                 "rate",
-                "Chuyến/giây",
+                "Trips/s",
                 HITS,
                 [{"calculate": f"{src('trips')} / max({src('duration_s')}, 0.001)", "as": "rate"}],
             ),
         ),
         Panel(
-            "Dòng bị gắn cờ DQ theo tháng, batch (%)",
-            "Cờ chất lượng nào tăng/giảm theo thời gian?",
+            "Rows flagged by quality rule (%)",
+            "How does data quality change over time?",
             heatmap(
                 data(es("batch-dq_monthly", size=3000), HITS),
-                ("month", "Tháng"),
-                ("flag", "Cờ DQ"),
+                ("month", "Month"),
+                ("flag", "Rule"),
                 "pct",
-                "% dòng",
+                "% of rows",
                 [
                     {"calculate": f"substring({src('month')}, 0, 7)", "as": "month"},
                     {"calculate": src("flag"), "as": "flag"},
@@ -670,25 +673,25 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Cờ DQ theo hãng/nguồn, speed layer (chuyến)",
-            "Hãng nào gửi nhiều bản ghi lỗi hơn, lỗi gì?",
+            "Quality flags by source (trips)",
+            "Which source sends more bad records, and why?",
             chart(
                 data(
                     es("realtime-trips", {"chart": terms("source", 5, flag=terms("dq_flags", 15))})
                 ),
                 "bar",
                 {
-                    "y": n("key", "Nguồn"),
-                    "x": q("value", "Chuyến"),
-                    "color": n("flag", "Cờ"),
-                    "tooltip": [n("key", "Nguồn"), n("flag", "Cờ"), q("value", "Chuyến", ",.0f")],
+                    "y": n("key", "Source"),
+                    "x": q("value", "Trips"),
+                    "color": n("flag", "Rule"),
+                    "tooltip": [n("key", "Source"), n("flag", "Rule"), q("value", "Trips", ",.0f")],
                 },
                 flat("flag.buckets", flag="datum.b.key", value="datum.b.doc_count"),
             ),
         ),
         Panel(
-            "Tỷ lệ null theo cột, tháng 2023-08 (%)",
-            "Cột nào cần xử lý dữ liệu thiếu?",
+            "Missing values by column, Aug 2023 (%)",
+            "Which columns have missing data?",
             bars(
                 es(
                     "eda-column-profile",
@@ -696,7 +699,7 @@ K0 = Dashboard(
                 ),
                 "% null",
                 "datum.m.value * 100",
-                "Cột",
+                "Column",
             ),
             width=24,
         ),
@@ -705,41 +708,38 @@ K0 = Dashboard(
 
 
 # ---------- K1: thị trường và chính sách ----------
-WEEKDAYS = "['', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN']"
+WEEKDAYS = "['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']"
 K1 = Dashboard(
     1,
-    "Thị trường & chính sách",
+    "Market & Policy",
     [
         notes(
-            "- 2016-01 → 2023-08: Manhattan chiếm **90.5%** chuyến, sân bay 5.5%, ngoại ô 2.6%"
-            " (`a1_area`). Curb 59.7%, CMT 40.1% (`a1_vendor`).",
-            "- Phụ phí congestion 2019 (DiD, 26 tuần trước/sau): chuyến nội Manhattan **−10.8%**"
-            " (p < 0.001), giá TB −10.2%, tốc độ +4.1% nhưng không có ý nghĩa (p = 0.22); giả"
-            " định xu hướng song song đạt.",
-            "- Phí CBD 2025: chưa đủ dữ liệu (dữ liệu giả lập mới tới 2023-09).",
-            "- Vạch dọc: mốc COVID, tăng cước 2022-12, phí 2019/2025, mốc 80/20.",
+            "- **90.5%** of trips start in Manhattan and 5.5% at airports.",
+            "- 2019 surcharge: trips within Manhattan fell **10.8%** (p < 0.001).",
+            "- 2025 CBD toll: not measured yet; the replay has not reached 2025.",
+            "- Dashed lines mark policy changes and COVID-19.",
         ),
         Panel(
-            "Chuyến theo tháng (triệu chuyến)",
-            "Thị trường co/giãn ra sao qua COVID và các lần đổi giá?",
-            monthly(total("trips"), "Triệu chuyến", 1e6, ",.2f"),
+            "Trips per month (millions)",
+            "How did COVID and fare changes affect demand?",
+            monthly(total("trips"), "Trips (millions)", 1e6, ",.2f"),
             width=32,
         ),
         Panel(
-            "Doanh thu theo tháng (triệu $)",
-            "Doanh thu phục hồi tới đâu sau COVID?",
-            monthly(total("revenue"), "Triệu $", 1e6),
+            "Revenue per month ($ millions)",
+            "How far has revenue recovered since COVID?",
+            monthly(total("revenue"), "$ millions", 1e6),
             width=24,
         ),
         Panel(
-            "Giá trung bình mỗi chuyến ($)",
-            "Tăng cước 2022-12 làm giá mỗi chuyến đổi bao nhiêu?",
-            monthly(mean("avg_fare"), "$ / chuyến", 1, ",.2f"),
+            "Average fare per trip ($)",
+            "How did the Dec 2022 increase change fares?",
+            monthly(mean("avg_fare"), "$ per trip", 1, ",.2f"),
             width=24,
         ),
         Panel(
-            "Heatmap giờ × thứ (triệu chuyến 2016–2023)",
-            "Giờ nào, ngày nào đông nhất?",
+            "Trips by hour and weekday, 2016–2023 (millions)",
+            "When is demand highest?",
             heatmap(
                 data(
                     es(
@@ -752,21 +752,21 @@ K1 = Dashboard(
                         where=[term("view", "a1_seasonality")],
                     )
                 ),
-                ("hour", "Giờ đón"),
-                ("day", "Thứ"),
+                ("hour", "Pickup hour"),
+                ("day", "Weekday"),
                 "value",
-                "Triệu chuyến",
+                "Trips (millions)",
                 [
                     *flat("h.buckets", hour="datum.b.key", value="datum.b.m.value / 1e6"),
                     {"calculate": f"{WEEKDAYS}[datum.key]", "as": "day"},
                 ],
-                ysort=["T2", "T3", "T4", "T5", "T6", "T7", "CN"],
+                ysort=["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
             ),
             width=24,
         ),
         Panel(
-            "Mùa vụ theo tháng trong năm (triệu chuyến 2016–2023)",
-            "Tháng nào cao điểm, tháng nào thấp điểm?",
+            "Seasonality, 2016–2023 (millions of trips)",
+            "Which months are busiest?",
             chart(
                 data(
                     es(
@@ -777,33 +777,33 @@ K1 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": {"field": "key", "type": "ordinal", "title": "Tháng"},
-                    "y": q("value", "Triệu chuyến", ",.1f"),
-                    "tooltip": [{"field": "key"}, q("value", "Triệu chuyến", ",.1f")],
+                    "x": {"field": "key", "type": "ordinal", "title": "Month"},
+                    "y": q("value", "Trips (millions)", ",.1f"),
+                    "tooltip": [{"field": "key"}, q("value", "Trips (millions)", ",.1f")],
                 },
                 [{"calculate": "datum.m.value / 1e6", "as": "value"}],
             ),
             width=12,
         ),
         Panel(
-            "Thị phần hãng 2016–2023 (%)",
-            "Hãng nào chiếm nhiều chuyến nhất?",
+            "Vendor share, 2016–2023 (%)",
+            "Which vendor handles the most trips?",
             bars(
                 es(
                     "analytics-trend",
                     {"chart": terms("vendor.keyword", 10, m=total("share"))},
                     where=[term("view", "a1_vendor")],
                 ),
-                "% chuyến",
+                "% of trips",
                 "datum.m.value * 100",
-                "Hãng",
+                "Vendor",
                 ["Curb", "CMT", "Myle"],
             ),
             width=12,
         ),
         Panel(
-            "Bản đồ chuyến đón theo zone 2016–2023 (triệu chuyến)",
-            "Nhu cầu tập trung ở đâu?",
+            "Pickup map, 2016–2023 (millions of trips)",
+            "Where is demand concentrated?",
             zone_map(
                 es(
                     "analytics-trend",
@@ -811,14 +811,14 @@ K1 = Dashboard(
                     where=[term("view", "a1_zones")],
                 ),
                 "datum.m.metric.value / 1e6",
-                "Triệu chuyến",
+                "Trips (millions)",
             ),
             width=24,
             height=22,
         ),
         Panel(
-            "Đường cong tập trung (Lorenz) theo zone",
-            "Bao nhiêu % zone tạo ra phần lớn chuyến?",
+            "Demand concentration (Lorenz curve)",
+            "How few zones generate most trips?",
             chart(
                 data(
                     es(
@@ -831,10 +831,10 @@ K1 = Dashboard(
                 ),
                 {"type": "line"},
                 {
-                    "x": q("x", "% zone (từ ít đến nhiều chuyến)", ".0%"),
-                    "y": q("y", "% chuyến cộng dồn", ".0%"),
+                    "x": q("x", "% of zones (fewest to most trips)", ".0%"),
+                    "y": q("y", "Cumulative % of trips", ".0%"),
                     "order": {"field": "x"},
-                    "tooltip": [q("x", "% zone", ".1%"), q("y", "% chuyến", ".1%")],
+                    "tooltip": [q("x", "% zone", ".1%"), q("y", "% of trips", ".1%")],
                 },
                 [
                     {"calculate": src("zone_fraction"), "as": "x"},
@@ -845,8 +845,8 @@ K1 = Dashboard(
             height=22,
         ),
         Panel(
-            "Tỷ trọng chuyến theo borough mỗi năm (%)",
-            "Phần ngoài Manhattan có tăng theo năm không?",
+            "Trip share by borough (%)",
+            "Is demand outside Manhattan growing?",
             chart(
                 data(
                     es(
@@ -861,19 +861,19 @@ K1 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": {"field": "year", "type": "ordinal", "title": "Năm"},
+                    "x": {"field": "year", "type": "ordinal", "title": "Year"},
                     "y": {
                         "field": "value",
                         "type": "quantitative",
                         "stack": "normalize",
-                        "title": "% chuyến",
+                        "title": "% of trips",
                         "axis": {"format": ".0%"},
                     },
                     "color": n("borough", "Borough"),
                     "tooltip": [
                         {"field": "year"},
                         n("borough", "Borough"),
-                        q("value", "Chuyến", ",.0f"),
+                        q("value", "Trips", ",.0f"),
                     ],
                 },
                 [
@@ -885,8 +885,8 @@ K1 = Dashboard(
             height=22,
         ),
         Panel(
-            "Phụ phí congestion 2019: chuyến/tuần nhóm xử lý vs đối chứng (log)",
-            "Trước/sau phí, nhóm nội Manhattan có giảm so với nhóm đối chứng?",
+            "2019 surcharge: treated vs control zones (log trips/week)",
+            "Did trips within Manhattan fall against the control group?",
             chart(
                 data(
                     es(
@@ -898,15 +898,15 @@ K1 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 10}},
                 {
-                    "x": q("week", "Tuần so với ngày áp dụng"),
-                    "y": {**q("log_trips", "log(chuyến/tuần)"), "scale": {"zero": False}},
-                    "color": n("group", "Nhóm"),
-                    "strokeDash": n("policy", "Chính sách"),
+                    "x": q("week", "Weeks from start date"),
+                    "y": {**q("log_trips", "log(trips/week)"), "scale": {"zero": False}},
+                    "color": n("group", "Group"),
+                    "strokeDash": n("policy", "Policy"),
                     "tooltip": [
-                        n("policy", "Chính sách"),
-                        n("group", "Nhóm"),
+                        n("policy", "Policy"),
+                        n("group", "Group"),
                         {"field": "week"},
-                        q("trips", "Chuyến", ",.0f"),
+                        q("trips", "Trips", ",.0f"),
                     ],
                 },
                 [
@@ -920,17 +920,17 @@ K1 = Dashboard(
             width=24,
         ),
         Panel(
-            "Kết quả DiD của các chính sách giá (A7)",
-            "Phí có làm giảm chuyến, đổi giá, đổi tốc độ không?",
+            "Policy impact (difference-in-differences)",
+            "Did the fees change trips, fares or speed?",
             table(
                 data(es("analytics-policy", size=50, where=[term("view", "a7_policy_did")]), HITS),
                 [
-                    ("policy", "Chính sách", 0, 16),
-                    ("metric", "Chỉ số", 110, 14),
-                    ("effect", "Tác động", 210, 10),
+                    ("policy", "Policy", 0, 16),
+                    ("metric", "Metric", 110, 14),
+                    ("effect", "Effect", 210, 10),
                     ("p", "p-value", 290, 8),
-                    ("trend", "Song song", 360, 9),
-                    ("status", "Trạng thái", 440, 18),
+                    ("trend", "Parallel trends", 360, 9),
+                    ("status", "Status", 440, 18),
                 ],
                 [
                     {"calculate": src("policy"), "as": "policy"},
@@ -947,7 +947,7 @@ K1 = Dashboard(
                     },
                     {
                         "calculate": f"isValid({src('parallel_trends')})"
-                        f" ? ({src('parallel_trends')} ? 'đạt' : 'không') : '—'",
+                        f" ? ({src('parallel_trends')} ? 'yes' : 'no') : '—'",
                         "as": "trend",
                     },
                     {"calculate": src("status"), "as": "status"},
@@ -963,19 +963,18 @@ K1 = Dashboard(
 # ---------- K2: real-time ----------
 K2 = Dashboard(
     2,
-    "Real-time: nhu cầu hiện tại",
+    "Real-Time Demand",
     [
         notes(
-            "- Time field là `processed_at` (giờ thật); mặc định 15 phút gần nhất, tự làm mới"
-            " 10 s.",
-            "- Bản đồ: lượt đón mỗi zone trong cửa sổ 5 phút (S2). Cung sắp có = lượt trả khách.",
-            "- Cảnh báo S3: z-score cùng thứ × giờ (8 tuần), giờ ảo New York.",
-            "- Bộ lọc borough phía trên áp dụng cho mọi panel có trường `borough`.",
+            "- Refreshes every 10 seconds; shows the last 15 minutes by default.",
+            "- Pickups show demand; dropoffs show taxis about to be free.",
+            "- Alerts compare demand with the last 8 weeks at the same weekday and hour.",
+            "- Use the filter above to focus on one borough.",
             height=22,
         ),
         Panel(
-            "Bản đồ lượt đón theo zone, cửa sổ 5 phút (chuyến)",
-            "Zone nào đang có nhiều khách?",
+            "Live pickup map (trips)",
+            "Where are passengers now?",
             zone_map(
                 es(
                     "realtime-zone-demand",
@@ -983,44 +982,44 @@ K2 = Dashboard(
                     where=[term("grain", "5m")],
                 ),
                 "datum.m.metric.value",
-                "Chuyến",
+                "Trips",
                 "oranges",
             ),
             width=32,
             height=22,
         ),
         Panel(
-            "Lượt đón theo zone (chuyến)",
-            "Zone nào bận nhất?",
+            "Pickups by zone (trips)",
+            "Which zones are busiest?",
             bars(
                 es(
                     "realtime-zone-demand",
                     {"chart": terms("zone_name", 15, m=total("pickups"))},
                     where=[term("grain", "5m")],
                 ),
-                "Chuyến",
+                "Trips",
                 "datum.m.value",
                 "Zone",
             ),
             height=22,
         ),
         Panel(
-            "Cung sắp có: lượt trả khách theo zone (chuyến)",
-            "Xe trống sắp tập trung ở đâu?",
+            "Dropoffs by zone: taxis becoming free (trips)",
+            "Where will taxis be free?",
             bars(
                 es(
                     "realtime-zone-demand",
                     {"chart": terms("zone_name", 15, m=total("dropoffs"))},
                     where=[term("grain", "5m")],
                 ),
-                "Chuyến",
+                "Trips",
                 "datum.m.value",
                 "Zone",
             ),
         ),
         Panel(
-            "Cảnh báo nhu cầu bất thường mới nhất (S3)",
-            "Zone nào đang lệch khỏi mức bình thường?",
+            "Latest demand alerts",
+            "Which zones are far from normal?",
             table(
                 data(
                     es(
@@ -1033,11 +1032,11 @@ K2 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("when", "Giờ ảo", 0, 16),
+                    ("when", "Simulated time", 0, 16),
                     ("zone", "Zone", 110, 24),
-                    ("dir", "Chiều", 270, 6),
+                    ("dir", "Direction", 270, 6),
                     ("z", "z", 320, 6),
-                    ("pk", "Đón / kỳ vọng", 370, 14),
+                    ("pk", "Actual / expected", 370, 14),
                 ],
                 [
                     {
@@ -1055,13 +1054,13 @@ K2 = Dashboard(
             ),
         ),
         Panel(
-            "Độ trễ pipeline speed layer (giây)",
-            "Pipeline có đang chậm không?",
+            "Speed layer latency (s)",
+            "Is the pipeline keeping up?",
             line(
                 es("stream-metrics", size=1000, sort=[{"@timestamp": "desc"}], context=False),
                 "_source.@timestamp",
                 "_source.lag_s",
-                "Độ trễ (giây)",
+                "Latency (s)",
                 HITS,
             ),
         ),
@@ -1076,32 +1075,28 @@ K2 = Dashboard(
 # lý do suy ra từ các trường của A4 (không có thời tiết/ngày bất thường trong index)
 REASONS = (
     "replace("
-    f"(indexof({list(AIRPORTS)}, {src('zone_id')}) >= 0 ? 'sân bay, ' : '')"
+    f"(indexof({list(AIRPORTS)}, {src('zone_id')}) >= 0 ? 'airport, ' : '')"
     f" + (indexof(['07','08','09','16','17','18','19'], substring({src('window_start')}, 11, 13))"
-    " >= 0 ? 'giờ cao điểm, ' : '')"
-    f" + ({src('supply_30m')} < 0.5 * {src('predicted')} ? 'cung 30 phút thấp, ' : '')"
-    f" + ({src('predicted')} > 1.2 * {src('last_hour')} ? 'cầu tăng so với giờ trước, ' : '')"
-    f" + ({src('predicted')} > 1.2 * {src('baseline')} ? 'cao hơn mức 4 tuần, ' : ''),"
+    " >= 0 ? 'rush hour, ' : '')"
+    f" + ({src('supply_30m')} < 0.5 * {src('predicted')} ? 'few taxis nearby, ' : '')"
+    f" + ({src('predicted')} > 1.2 * {src('last_hour')} ? 'demand rising, ' : '')"
+    f" + ({src('predicted')} > 1.2 * {src('baseline')} ? 'above 4-week average, ' : ''),"
     " /, $/, '')"
 )
 LATEST = "datum.m.top.hits.hits[0]._source"
 K3 = Dashboard(
     3,
-    "Điều phối & dự báo",
+    "Forecast & Dispatch",
     [
         notes(
-            "- Cầu = dự báo h+1 của model A2 (O8), cung = lượt trả khách 30 phút gần nhất (proxy,"
-            " TLC"
-            " không có vị trí xe trống). Chênh lệch = cầu − cung.",
-            "- Lý do trong bảng Top 10 suy ra từ chính các trường của khuyến nghị: sân bay, giờ cao"
-            " điểm (7–9h, 16–19h), cung thấp, cầu tăng so với giờ trước, cao hơn trung bình 4"
-            " tuần.",
-            "- Precision@10: tỷ lệ zone khuyến nghị nằm trong top 10 thực tế 1 giờ sau (O6).",
+            "- Shortage = forecast demand − taxis that dropped off in the last 30 minutes.",
+            "- Every recommendation comes with its reasons.",
+            "- Precision@10: share of recommended zones that were in the actual top 10.",
             height=22,
         ),
         Panel(
-            "Bản đồ chênh lệch cung–cầu giờ tới (chuyến)",
-            "Nên điều xe tới đâu?",
+            "Expected shortage next hour (trips)",
+            "Where should taxis go?",
             zone_map(
                 es(
                     "ml-demand-forecast",
@@ -1121,15 +1116,15 @@ K3 = Dashboard(
                     where=[term("horizon", 1), term("model_name", "lightgbm")],
                 ),
                 f"max({LATEST}.predicted - {LATEST}.supply_30m, 0)",
-                "Thiếu xe",
+                "Shortage",
                 "reds",
             ),
             width=32,
             height=22,
         ),
         Panel(
-            "Top 10 zone nên điều xe, lượt khuyến nghị mới nhất",
-            "Điều xe tới đâu và vì sao?",
+            "Top 10 zones to send taxis to",
+            "Where to send taxis, and why?",
             table(
                 data(
                     es(
@@ -1142,11 +1137,11 @@ K3 = Dashboard(
                 [
                     ("rank", "#", 0, 3),
                     ("zone", "Zone", 25, 26),
-                    ("when", "Giờ ảo", 200, 16),
-                    ("pred", "Dự báo", 310, 7),
-                    ("supply", "Cung 30'", 370, 7),
-                    ("gap", "Thiếu", 430, 7),
-                    ("why", "Lý do", 490, 60),
+                    ("when", "Simulated time", 200, 16),
+                    ("pred", "Forecast", 310, 7),
+                    ("supply", "Free taxis", 370, 7),
+                    ("gap", "Short", 430, 7),
+                    ("why", "Reason", 490, 60),
                 ],
                 [
                     {"calculate": src("rank"), "as": "rank"},
@@ -1169,8 +1164,8 @@ K3 = Dashboard(
             height=12,
         ),
         Panel(
-            "Dự báo h+1 so với thực tế, toàn thành phố (chuyến/giờ)",
-            "Model dự báo sát thực tế tới đâu so với baseline?",
+            "Forecast vs actual, 1 hour ahead (trips/hour)",
+            "How close is the forecast to actual demand?",
             chart(
                 data(
                     es(
@@ -1193,31 +1188,31 @@ K3 = Dashboard(
                 ),
                 {"type": "point", "filled": True, "size": 60},
                 {
-                    "x": t("hour", "Giờ ảo"),
-                    "y": q("value", "Chuyến/giờ", ",.0f"),
+                    "x": t("hour", "Simulated time"),
+                    "y": q("value", "Trips/hour", ",.0f"),
                     "color": {
-                        **n("series", "Chuỗi"),
+                        **n("series", "Series"),
                         "scale": {
-                            "domain": ["thực tế", "dự báo lightgbm", "dự báo baseline"],
+                            "domain": ["actual", "forecast lightgbm", "forecast baseline"],
                             "range": ["#222222", "#e45756", "#4c78a8"],
                         },
                     },
-                    "tooltip": [t("hour"), n("series", "Chuỗi"), q("value", "Chuyến", ",.0f")],
+                    "tooltip": [t("hour"), n("series", "Series"), q("value", "Trips", ",.0f")],
                 },
                 [
                     {"flatten": ["m.buckets"], "as": ["b"]},
                     {"calculate": "datum.key", "as": "hour"},
-                    {"fold": ["dự báo", "thực tế"], "as": ["kind", "_k"]},
+                    {"fold": ["forecast", "actual"], "as": ["kind", "_k"]},
                     # thực tế chỉ có ở giờ đã chấm điểm (O6)
                     {
-                        "calculate": "datum.kind === 'dự báo' ? datum.b.p.value"
+                        "calculate": "datum.kind === 'forecast' ? datum.b.p.value"
                         " : datum.b.c.value > 0 ? datum.b.a.value : null",
                         "as": "value",
                     },
                     {"filter": "isValid(datum.value)"},
                     {
-                        "calculate": "datum.kind === 'thực tế' ? 'thực tế'"
-                        " : 'dự báo ' + datum.b.key",
+                        "calculate": "datum.kind === 'actual' ? 'actual'"
+                        " : 'forecast ' + datum.b.key",
                         "as": "series",
                     },
                     {
@@ -1228,8 +1223,8 @@ K3 = Dashboard(
             ),
         ),
         Panel(
-            "Precision@10 của khuyến nghị theo giờ ảo",
-            "Khuyến nghị trùng với nhu cầu thực tế bao nhiêu?",
+            "Precision@10 of recommendations",
+            "How often do recommendations match real demand?",
             line(
                 es(
                     "dispatch-recommendations",
@@ -1245,8 +1240,8 @@ K3 = Dashboard(
             ),
         ),
         Panel(
-            "Sai số WAPE theo giờ ảo, h+1 (%, cắt ở 100)",
-            "Sai số mô hình có vượt ngưỡng retrain không (O6)?",
+            "Forecast error, 1 hour ahead (WAPE %, capped at 100)",
+            "Is the error above the retraining limit?",
             line(
                 es(
                     "ml-forecast-error",
@@ -1266,8 +1261,8 @@ K3 = Dashboard(
             ),
         ),
         Panel(
-            "Cảnh báo drift O6: WAPE trượt 24 giờ (%)",
-            "Model dự báo có đang xuống cấp?",
+            "Model drift: 24-hour WAPE (%)",
+            "Is the model getting worse?",
             line(
                 es("ml-drift-alerts*", size=500, sort=[{"processed_at": "desc"}]),
                 "_source.window_start",
@@ -1286,18 +1281,17 @@ K3 = Dashboard(
 SOURCES = ["curb", "cmt", "mh", "portal"]
 K4 = Dashboard(
     4,
-    "Crawler & nguồn dữ liệu",
+    "Crawlers & Data Sources",
     [
         notes(
-            "- Trục thời gian là giờ thật của crawler (`@timestamp`).",
-            "- Lỗi 429/5xx/mạng là sự cố simulator chèn có chủ đích; crawler retry theo"
-            " `Retry-After`.",
-            "- Khoảng mất (C6) là phần đã quá hạn lưu của nguồn push, không thể lấy lại.",
-            "- Sửa/huỷ (C7): bản ghi `voided` và bản có `record_version` > 1 ở speed layer.",
+            "- Time axes use real time.",
+            "- HTTP errors are injected on purpose; the crawlers retry automatically.",
+            "- Gaps appear only when a source no longer keeps the data.",
+            "- Corrections and cancellations replace the original trip.",
         ),
         Panel(
-            "Chuyến nhận được theo nguồn (chuyến/giờ)",
-            "Nguồn nào đang phát nhiều nhất, có nguồn nào ngừng?",
+            "Trips received by source (trips/hour)",
+            "Is every source sending data?",
             chart(
                 data(
                     es(
@@ -1313,18 +1307,18 @@ K4 = Dashboard(
                 ),
                 {"type": "line"},
                 {
-                    "x": t("key", "Giờ thật"),
-                    "y": q("value", "Chuyến/giờ", ",.0f"),
-                    "color": color("source", "Nguồn", SOURCES[:3]),
-                    "tooltip": [t("key"), n("source", "Nguồn"), q("value", "Chuyến", ",.0f")],
+                    "x": t("key", "Real time"),
+                    "y": q("value", "Trips/hour", ",.0f"),
+                    "color": color("source", "Source", SOURCES[:3]),
+                    "tooltip": [t("key"), n("source", "Source"), q("value", "Trips", ",.0f")],
                 },
                 flat("s.buckets", source="datum.b.key", value="datum.b.doc_count"),
             ),
             width=32,
         ),
         Panel(
-            "Lỗi HTTP theo nguồn (lần)",
-            "Nguồn nào đang giới hạn request hoặc lỗi server?",
+            "HTTP errors by source",
+            "Which sources limit requests or fail?",
             chart(
                 data(
                     es(
@@ -1342,13 +1336,17 @@ K4 = Dashboard(
                 ),
                 "bar",
                 {
-                    "y": n("key", "Nguồn"),
-                    "x": q("value", "Lần"),
-                    "color": n("kind", "Loại lỗi"),
-                    "tooltip": [n("key", "Nguồn"), n("kind", "Loại"), q("value", "Lần", ",.0f")],
+                    "y": n("key", "Source"),
+                    "x": q("value", "Errors"),
+                    "color": n("kind", "Error"),
+                    "tooltip": [
+                        n("key", "Source"),
+                        n("kind", "Error"),
+                        q("value", "Errors", ",.0f"),
+                    ],
                 },
                 [
-                    {"fold": ["429", "5xx", "mạng"], "as": ["kind", "_k"]},
+                    {"fold": ["429", "5xx", "network"], "as": ["kind", "_k"]},
                     {
                         "calculate": "datum.kind === '429' ? datum.e429.value"
                         " : datum.kind === '5xx' ? datum.e5xx.value : datum.net.value",
@@ -1358,8 +1356,8 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Độ trễ crawl theo nguồn (giây)",
-            "Nguồn nào đang tụt lại so với đồng hồ ảo?",
+            "Crawl lag by source (s)",
+            "Which source is falling behind?",
             chart(
                 data(
                     es(
@@ -1375,10 +1373,10 @@ K4 = Dashboard(
                 ),
                 {"type": "line"},
                 {
-                    "x": t("key", "Giờ thật"),
-                    "y": q("value", "Giây"),
-                    "color": color("source", "Nguồn", SOURCES),
-                    "tooltip": [t("key"), n("source", "Nguồn"), q("value", "Giây", ",.0f")],
+                    "x": t("key", "Real time"),
+                    "y": q("value", "Seconds"),
+                    "color": color("source", "Source", SOURCES),
+                    "tooltip": [t("key"), n("source", "Source"), q("value", "Seconds", ",.0f")],
                 },
                 [
                     *flat("s.buckets", source="datum.b.key", value="datum.b.m.value"),
@@ -1387,8 +1385,8 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Catch-up (C6): backlog còn phải kéo lại (giây ảo)",
-            "Crawler đã bắt kịp sau sự cố chưa?",
+            "Catch-up backlog (simulated s)",
+            "Have the crawlers recovered from outages?",
             chart(
                 data(
                     es(
@@ -1408,10 +1406,10 @@ K4 = Dashboard(
                 ),
                 {"type": "area", "opacity": 0.7},
                 {
-                    "x": t("key", "Giờ thật"),
-                    "y": q("value", "Giây backlog"),
-                    "color": color("source", "Nguồn", SOURCES),
-                    "tooltip": [t("key"), n("source", "Nguồn"), q("value", "Giây", ",.0f")],
+                    "x": t("key", "Real time"),
+                    "y": q("value", "Backlog (s)"),
+                    "color": color("source", "Source", SOURCES),
+                    "tooltip": [t("key"), n("source", "Source"), q("value", "Seconds", ",.0f")],
                 },
                 [
                     *flat("s.buckets", source="datum.b.key", value="datum.b.m.value"),
@@ -1420,23 +1418,23 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Bản ghi hỏng vào DLQ theo nguồn và lý do (bản ghi)",
-            "Nguồn nào gửi dữ liệu hỏng, hỏng kiểu gì?",
+            "Rejected records by source and reason",
+            "Which source sends corrupt data, and why?",
             chart(
                 data(es("dlq-records", {"chart": terms("source", 5, r=terms("reason", 10))})),
                 "bar",
                 {
-                    "y": n("key", "Nguồn"),
-                    "x": q("value", "Bản ghi"),
-                    "color": n("reason", "Lý do"),
-                    "tooltip": [n("key", "Nguồn"), n("reason", "Lý do"), q("value", "Bản ghi")],
+                    "y": n("key", "Source"),
+                    "x": q("value", "Records"),
+                    "color": n("reason", "Reason"),
+                    "tooltip": [n("key", "Source"), n("reason", "Reason"), q("value", "Records")],
                 },
                 flat("r.buckets", reason="datum.b.key", value="datum.b.doc_count"),
             ),
         ),
         Panel(
-            "Sửa/huỷ chuyến (C7) theo nguồn (chuyến)",
-            "Nguồn nào hay gửi bản sửa hoặc huỷ?",
+            "Corrected and cancelled trips by source",
+            "Which source sends the most corrections?",
             chart(
                 data(
                     es(
@@ -1453,24 +1451,24 @@ K4 = Dashboard(
                 ),
                 "bar",
                 {
-                    "y": n("key", "Nguồn"),
-                    "x": q("value", "Chuyến"),
-                    "color": n("kind", "Loại"),
-                    "tooltip": [n("key", "Nguồn"), n("kind", "Loại"), q("value", "Chuyến")],
+                    "y": n("key", "Source"),
+                    "x": q("value", "Trips"),
+                    "color": n("kind", "Type"),
+                    "tooltip": [n("key", "Source"), n("kind", "Type"), q("value", "Trips")],
                 },
                 [
-                    {"fold": ["huỷ (voided)", "sửa (version > 1)"], "as": ["kind", "_k"]},
+                    {"fold": ["cancelled", "corrected"], "as": ["kind", "_k"]},
                     {
-                        "calculate": "datum.kind === 'huỷ (voided)'"
-                        " ? datum.voided.doc_count : datum.fixed.doc_count",
+                        "calculate": "datum.kind === 'cancelled' ? datum.voided.doc_count"
+                        " : datum.fixed.doc_count",
                         "as": "value",
                     },
                 ],
             ),
         ),
         Panel(
-            "Đối soát C5: bản ghi thiếu/trùng/hỏng theo nguồn",
-            "Dữ liệu crawl có khớp ground truth của simulator không?",
+            "Reconciliation with source ground truth (records)",
+            "Does the crawled data match the source?",
             chart(
                 data(
                     es(
@@ -1490,14 +1488,14 @@ K4 = Dashboard(
                 ),
                 "bar",
                 {
-                    "y": n("key", "Nguồn"),
-                    "x": q("value", "Bản ghi"),
-                    "color": n("kind", "Loại"),
+                    "y": n("key", "Source"),
+                    "x": q("value", "Records"),
+                    "color": n("kind", "Type"),
                     "tooltip": [
-                        n("key", "Nguồn"),
-                        n("kind", "Loại"),
-                        q("value", "Bản ghi"),
-                        q("expected.value", "Kỳ vọng", ",.0f"),
+                        n("key", "Source"),
+                        n("kind", "Type"),
+                        q("value", "Records"),
+                        q("expected.value", "Expected", ",.0f"),
                     ],
                 },
                 [
@@ -1507,15 +1505,15 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Khoảng dữ liệu không thể phục hồi (C6)",
-            "Nguồn nào đã mất dữ liệu, mất khoảng nào?",
+            "Unrecoverable data gaps",
+            "Which source lost data, and when?",
             table(
                 data(es("crawler-gaps", size=20, sort=[{"@timestamp": "desc"}]), HITS),
                 [
-                    ("source", "Nguồn", 0, 8),
-                    ("start", "Từ (giờ ảo)", 60, 16),
-                    ("end", "Đến", 180, 16),
-                    ("reason", "Lý do", 300, 40),
+                    ("source", "Source", 0, 8),
+                    ("start", "From (simulated)", 60, 16),
+                    ("end", "To", 180, 16),
+                    ("reason", "Reason", 300, 40),
                 ],
                 [
                     {"calculate": src("source"), "as": "source"},
@@ -1548,24 +1546,23 @@ def when(name):
 
 K5 = Dashboard(
     5,
-    "Lambda & pipeline",
+    "Lambda & Pipeline",
     [
         notes(
-            "- Batch recompute toàn bộ lịch sử tới `batch_cutoff`; speed layer phục vụ phần sau"
-            " cutoff. Alias `zone-demand` ghép hai phần, không trùng, không hụt.",
-            "- Panel giữa: số chuyến mỗi giờ quanh mốc cutoff, tô màu theo tầng phục vụ.",
-            "- Cổng DQ (DC6): batch chỉ được publish khi không có lỗi mức `error`.",
+            "- Batch serves data before the cutoff; the speed layer serves everything after it.",
+            "- The two layers meet at the cutoff with no overlap and no gap.",
+            "- A batch is published only if it passes the quality gate.",
         ),
         Panel(
-            "Các lần chạy batch (Airflow)",
-            "Lần recompute gần nhất thành công hay lỗi, mất bao lâu?",
+            "Batch runs",
+            "Did the latest batch succeed, and how long did it take?",
             table(
                 data(es("batch-runs", size=10, sort=[{"started_at": "desc"}]), HITS),
                 [
                     ("run_id", "Run", 0, 34),
-                    ("status", "Trạng thái", 230, 9),
-                    ("started_at", "Bắt đầu (UTC)", 300, 16),
-                    ("minutes", "Phút", 410, 6),
+                    ("status", "Status", 230, 9),
+                    ("started_at", "Started (UTC)", 300, 16),
+                    ("minutes", "Minutes", 410, 6),
                     ("batch_cutoff", "Cutoff", 460, 16),
                 ],
                 [
@@ -1585,11 +1582,11 @@ K5 = Dashboard(
             height=10,
         ),
         Panel(
-            "Mốc cutoff và index đang phục vụ",
-            "Phần nào phục vụ từ batch, phần nào từ real-time?",
+            "Current cutoff and serving indices",
+            "What does each layer serve?",
             table(
                 data(es("lambda-state", size=5, sort=[{"updated_at": "desc"}]), HITS),
-                [("k", "Mục", 0, 12), ("v", "Giá trị", 90, 60)],
+                [("k", "Item", 0, 12), ("v", "Value", 90, 60)],
                 [
                     {
                         "fold": [
@@ -1607,14 +1604,14 @@ K5 = Dashboard(
             ),
         ),
         Panel(
-            "Chuyến mỗi giờ quanh batch_cutoff theo tầng phục vụ",
-            "Bàn giao batch → real-time có liền mạch không?",
+            "Trips per hour around the batch cutoff",
+            "Is the batch-to-real-time handoff seamless?",
             handoff_chart(),
             width=32,
         ),
         Panel(
-            "Cổng chất lượng DC6: lỗi và cảnh báo mới nhất",
-            "Batch đã qua cổng chất lượng chưa, vướng ở đâu?",
+            "Quality gate: latest issues",
+            "Did the batch pass the quality gate?",
             table(
                 data(
                     es(
@@ -1625,10 +1622,10 @@ K5 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("level", "Mức", 0, 6),
-                    ("period", "Kỳ", 50, 8),
-                    ("check", "Kiểm tra", 110, 26),
-                    ("value", "Giá trị", 270, 8),
+                    ("level", "Level", 0, 6),
+                    ("period", "Period", 50, 8),
+                    ("check", "Check", 110, 26),
+                    ("value", "Value", 270, 8),
                 ],
                 [
                     {"filter": f"{src('kind')} === 'issue'"},
@@ -1644,9 +1641,9 @@ K5 = Dashboard(
             height=22,
         ),
         Panel(
-            "Kết quả cổng DQ theo lần kiểm tra",
-            "Bao nhiêu lần kiểm tra đạt/không đạt?",
-            bars(es("dq-checks", {"chart": terms("status.keyword", 5)}), "Lần", group="Trạng thái"),
+            "Quality gate results",
+            "How many checks passed or failed?",
+            bars(es("dq-checks", {"chart": terms("status.keyword", 5)}), "Runs", group="Status"),
             width=16,
         ),
     ],
@@ -1671,18 +1668,16 @@ HOUR = {"calculate": "toNumber(substring(datum.key_as_string, 11, 13))", "as": "
 CARD = term("payment_type_name", "credit_card")
 K6 = Dashboard(
     6,
-    "Tài xế & tip",
+    "Driver Earnings & Tips",
     [
         notes(
-            "- $/phút có khách = (fare + tip) / phút có khách (A9), cửa sổ tham chiếu 8 tuần trước"
-            " cutoff; trung bình có trọng số theo số chuyến.",
-            "- Chưa tính thời gian chờ khách hay xếp hàng ở sân bay.",
-            "- Tốc độ và tip theo giờ lấy từ chuyến speed layer (9/2023); tip chỉ tính chuyến"
-            " thanh toán thẻ.",
+            "- Earnings = (fare + tip) ÷ minutes with a passenger, last 8 weeks.",
+            "- Waiting time is not included.",
+            "- Hourly speed and tips use live trips; tips cover card payments only.",
         ),
         Panel(
-            "Thu nhập theo borough × giờ ($/phút có khách)",
-            "Giờ nào, ở đâu sinh lợi nhất?",
+            "Earnings by borough and hour ($/occupied min)",
+            "When and where do drivers earn most?",
             heatmap(
                 data(
                     es(
@@ -1707,10 +1702,10 @@ K6 = Dashboard(
                         ],
                     )
                 ),
-                ("hour", "Giờ"),
+                ("hour", "Hour"),
                 ("key", "Borough"),
                 "value",
-                "$/phút",
+                "$/min",
                 flat("h.buckets", hour="datum.b.key", value="datum.b.m.value"),
                 scheme="greens",
                 xsort="ascending",
@@ -1718,8 +1713,8 @@ K6 = Dashboard(
             width=32,
         ),
         Panel(
-            "Sân bay so với nơi khác theo giờ ($/phút có khách)",
-            "Chạy sân bay có đáng không?",
+            "Airport vs other trips ($/occupied min)",
+            "Are airport trips worth it?",
             chart(
                 data(
                     es(
@@ -1728,8 +1723,8 @@ K6 = Dashboard(
                             "chart": {
                                 "filters": {
                                     "filters": {
-                                        "sân bay": {"terms": {"zone_id": list(AIRPORTS)}},
-                                        "nơi khác": {
+                                        "airport": {"terms": {"zone_id": list(AIRPORTS)}},
+                                        "other": {
                                             "bool": {
                                                 "must_not": {"terms": {"zone_id": list(AIRPORTS)}}
                                             }
@@ -1744,20 +1739,20 @@ K6 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 10}},
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Giờ"},
-                    "y": q("value", "$/phút", ".2f"),
-                    "color": n("area", "Khu"),
-                    "tooltip": [{"field": "hour"}, n("area", "Khu"), q("value", "$/phút", ".2f")],
+                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
+                    "y": q("value", "$/min", ".2f"),
+                    "color": n("area", "Area"),
+                    "tooltip": [{"field": "hour"}, n("area", "Area"), q("value", "$/min", ".2f")],
                 },
                 [
-                    {"fold": ["sân bay", "nơi khác"], "as": ["area", "bucket"]},
+                    {"fold": ["airport", "other"], "as": ["area", "bucket"]},
                     *flat("bucket.h.buckets", hour="datum.b.key", value="datum.b.m.value"),
                 ],
             ),
         ),
         Panel(
-            "Top zone thu nhập chắc chắn: cận dưới khoảng tin cậy 95% ($/phút)",
-            "Ô zone × giờ nào trả tốt và chắc chắn?",
+            "Best-paying zones, 95% confidence interval ($/min)",
+            "Which zones and hours reliably pay well?",
             chart(
                 data(
                     es(
@@ -1770,15 +1765,15 @@ K6 = Dashboard(
                 ),
                 {"type": "bar", "opacity": 0.4},
                 {
-                    "y": n("label", "Zone · giờ · loại ngày", "-x"),
-                    "x": q("low", "$/phút"),
+                    "y": n("label", "Zone · hour · day type", "-x"),
+                    "x": q("low", "$/min"),
                     "x2": {"field": "high"},
                     "tooltip": [
-                        n("label", "Ô"),
-                        q("low", "Cận dưới", ".2f"),
-                        q("mid", "Ước lượng", ".2f"),
-                        q("high", "Cận trên", ".2f"),
-                        q("trips", "Chuyến"),
+                        n("label", "Zone · hour"),
+                        q("low", "Lower bound", ".2f"),
+                        q("mid", "Estimate", ".2f"),
+                        q("high", "Upper bound", ".2f"),
+                        q("trips", "Trips"),
                     ],
                 },
                 [
@@ -1796,8 +1791,8 @@ K6 = Dashboard(
             width=24,
         ),
         Panel(
-            "Tốc độ trung bình theo giờ đón, speed layer (mph)",
-            "Giờ nào đường thông, chạy được nhiều chuyến?",
+            "Average speed by pickup hour (mph)",
+            "When is traffic lightest?",
             chart(
                 data(
                     by_hour(
@@ -1808,7 +1803,7 @@ K6 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Giờ"},
+                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
                     "y": q("mph", "mph", ".1f"),
                     "tooltip": [{"field": "hour"}, q("mph", "mph", ".1f")],
                 },
@@ -1829,13 +1824,13 @@ K6 = Dashboard(
             width=24,
         ),
         Panel(
-            "Tip % theo giờ đón, chuyến thẻ (% fare)",
-            "Giờ nào khách tip hào phóng hơn?",
+            "Tip rate by pickup hour, card trips (% of fare)",
+            "When do passengers tip more?",
             chart(
                 data(by_hour([CARD], tip=total("tip_amount"), fare=total("fare_amount"))),
                 {"type": "line", "point": True},
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Giờ"},
+                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
                     "y": q("pct", "% fare", ".1f"),
                     "tooltip": [{"field": "hour"}, q("pct", "Tip %", ".1f")],
                 },
@@ -1855,8 +1850,8 @@ K6 = Dashboard(
             ),
         ),
         Panel(
-            "Tỷ lệ chuyến thẻ không tip theo borough đón (%)",
-            "Ở đâu khách hay không tip?",
+            "Card trips without a tip by borough (%)",
+            "Where do passengers skip the tip?",
             zone_bars(
                 es(
                     "realtime-trips",
@@ -1877,13 +1872,13 @@ K6 = Dashboard(
                 ],
                 "datum.borough",
                 "100 * datum.none / datum.trips",
-                "% không tip",
+                "% without tip",
                 ".1f",
             ),
         ),
         Panel(
-            "Tip % theo ngày, batch (% fare)",
-            "Tỷ lệ tip thay đổi ra sao theo thời gian?",
+            "Tip rate over time (% of fare)",
+            "How has tipping changed over time?",
             annotate(
                 chart(
                     data(
@@ -1894,7 +1889,7 @@ K6 = Dashboard(
                     ),
                     {"type": "line"},
                     {
-                        "x": t("key", "Tháng"),
+                        "x": t("key", "Month"),
                         "y": q("value", "% fare", ".1f"),
                         "tooltip": [t("key"), q("value", "Tip %", ".1f")],
                     },
@@ -1911,18 +1906,16 @@ K6 = Dashboard(
 TRIP_ALERT = term("kind.keyword", "trip")
 K7 = Dashboard(
     7,
-    "Kiểm soát gian lận & bất thường",
+    "Suspicious Trips & Anomalies",
     [
         notes(
-            "- Model giá bất thường A3 (`ml-fraud-scores`) chưa có; điểm hiện tại = **số luật DQ"
-            " vi phạm** của chuyến do S3 phát hiện real-time (tốc độ, số tiền, quãng đường…).",
-            "- Lịch ngày bất thường (A5): z-score cấp thành phố theo ngày; màu = nguyên nhân (ngày"
-            " lễ, thời tiết xấu, mốc chính sách, chưa giải thích).",
+            "- Score = number of quality rules a trip breaks, such as speed, amount or distance.",
+            "- Unusual days are explained by holidays, weather or policy changes where possible.",
             height=18,
         ),
         Panel(
-            "Chuyến nghi vấn real-time có điểm cao nhất (điểm = số luật vi phạm)",
-            "Chuyến nào cần kiểm tra trước?",
+            "Most suspicious trips (score = rules broken)",
+            "Which trips should be checked first?",
             table(
                 data(
                     es(
@@ -1934,11 +1927,11 @@ K7 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("score", "Điểm", 0, 4),
-                    ("trip", "Chuyến", 40, 18),
-                    ("when", "Giờ ảo", 160, 16),
-                    ("zone", "Zone đón", 270, 22),
-                    ("rules", "Luật", 420, 50),
+                    ("score", "Score", 0, 4),
+                    ("trip", "Trip ID", 40, 18),
+                    ("when", "Simulated time", 160, 16),
+                    ("zone", "Pickup zone", 270, 22),
+                    ("rules", "Rules", 420, 50),
                 ],
                 [
                     {"calculate": f"length({src('rules')})", "as": "score"},
@@ -1962,34 +1955,34 @@ K7 = Dashboard(
             height=18,
         ),
         Panel(
-            "Tỷ lệ chuyến bị gắn cờ theo hãng/nguồn (%)",
-            "Hãng nào có tỷ lệ chuyến nghi vấn cao hơn?",
+            "Flagged trips by source (%)",
+            "Which source has more suspicious trips?",
             bars(
                 es(
                     "realtime-trips",
                     {"chart": terms("source", 5, f={"filter": {"exists": {"field": "dq_flags"}}})},
                 ),
-                "% chuyến",
+                "% of trips",
                 "100 * datum.f.doc_count / datum.doc_count",
-                "Nguồn",
+                "Source",
                 SOURCES,
             ),
             height=18,
         ),
         Panel(
-            "Chuyến nghi vấn theo zone đón, top 15 (chuyến)",
-            "Gian lận tập trung ở zone nào?",
+            "Suspicious trips by pickup zone, top 15",
+            "Where are suspicious trips concentrated?",
             zone_bars(
                 es("realtime-alerts", {"chart": terms("zone_id", 15)}, where=[TRIP_ALERT]),
                 [zone_lookup()],
                 "datum.z ? datum.z._source.zone : 'zone ' + datum.key",
                 "datum.doc_count",
-                "Chuyến",
+                "Trips",
             ),
         ),
         Panel(
-            "Chuyến nghi vấn theo giờ ảo (chuyến)",
-            "Gian lận có theo khung giờ không?",
+            "Suspicious trips over time",
+            "Do suspicious trips follow a daily pattern?",
             line(
                 es(
                     "realtime-alerts",
@@ -1998,13 +1991,13 @@ K7 = Dashboard(
                 ),
                 "key",
                 "doc_count",
-                "Chuyến",
+                "Trips",
             ),
             width=32,
         ),
         Panel(
-            "Lịch ngày bất thường cấp thành phố (z-score theo ngày)",
-            "Ngày nào nhu cầu lệch mạnh, vì sao?",
+            "Unusual days, city-wide (daily z-score)",
+            "Which days were unusual, and why?",
             chart(
                 data(
                     es(
@@ -2017,23 +2010,23 @@ K7 = Dashboard(
                 ),
                 {"type": "point", "filled": True, "size": 40},
                 {
-                    "x": t("_source.window_start", "Ngày"),
+                    "x": t("_source.window_start", "Date"),
                     "y": q("_source.z_score", "z-score"),
-                    "color": n("cause", "Nguyên nhân"),
+                    "color": n("cause", "Cause"),
                     "tooltip": [
-                        t("_source.window_start", "Ngày"),
-                        n("_source.reason", "Nhãn"),
+                        t("_source.window_start", "Date"),
+                        n("_source.reason", "Label"),
                         q("_source.z_score", "z", ".1f"),
-                        q("_source.pickups", "Chuyến", ",.0f"),
-                        q("_source.expected", "Kỳ vọng", ",.0f"),
+                        q("_source.pickups", "Trips", ",.0f"),
+                        q("_source.expected", "Expected", ",.0f"),
                     ],
                 },
                 [
                     {
-                        "calculate": f"{src('reason')} === 'unexplained' ? 'chưa giải thích'"
-                        f" : test(/severe_weather/, {src('reason')}) ? 'thời tiết xấu'"
-                        f" : test(/fare_increase|congestion/, {src('reason')}) ? 'mốc chính sách'"
-                        " : 'ngày lễ'",
+                        "calculate": f"{src('reason')} === 'unexplained' ? 'unexplained'"
+                        f" : test(/severe_weather/, {src('reason')}) ? 'bad weather'"
+                        f" : test(/fare_increase|congestion/, {src('reason')}) ? 'policy change'"
+                        " : 'holiday'",
                         "as": "cause",
                     }
                 ],
@@ -2041,8 +2034,8 @@ K7 = Dashboard(
             width=32,
         ),
         Panel(
-            "Ngày bất thường chưa giải thích, |z| lớn nhất",
-            "Ngày nào cần điều tra thêm?",
+            "Largest unexplained anomalies",
+            "Which days need investigation?",
             table(
                 data(
                     es(
@@ -2065,7 +2058,7 @@ K7 = Dashboard(
                     ),
                     HITS,
                 ),
-                [("day", "Ngày", 0, 10), ("z", "z", 90, 6), ("pk", "Chuyến / kỳ vọng", 150, 22)],
+                [("day", "Date", 0, 10), ("z", "z", 90, 6), ("pk", "Actual / expected", 150, 22)],
                 [
                     {"calculate": f"substring({src('window_start')}, 0, 10)", "as": "day"},
                     {"calculate": f"format({src('z_score')}, '.1f')", "as": "z"},
@@ -2078,8 +2071,8 @@ K7 = Dashboard(
             ),
         ),
         Panel(
-            "Cảnh báo nhu cầu real-time (S3) theo chiều lệch",
-            "Cảnh báo nhu cầu tăng hay giảm nhiều hơn?",
+            "Demand alerts by direction",
+            "Are alerts mostly above or below normal?",
             chart(
                 data(
                     es(
@@ -2090,10 +2083,10 @@ K7 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": t("key", "Giờ ảo"),
-                    "y": q("value", "Cảnh báo"),
-                    "color": n("dir", "Chiều"),
-                    "tooltip": [t("key"), n("dir", "Chiều"), q("value", "Cảnh báo")],
+                    "x": t("key", "Simulated time"),
+                    "y": q("value", "Alerts"),
+                    "color": n("dir", "Direction"),
+                    "tooltip": [t("key"), n("dir", "Direction"), q("value", "Alerts")],
                 },
                 flat("d.buckets", dir="datum.b.key", value="datum.b.doc_count"),
             ),
@@ -2106,50 +2099,46 @@ K7 = Dashboard(
 # ---------- K8: nền tảng dashboard ----------
 CONVENTIONS = "\n".join(
     [
-        "**Dashboard-as-code**: mọi saved object sinh từ `scripts/kibana_sync.py` →"
-        " `kibana/taxi.ndjson`; dựng lại bằng `make dashboards`.",
+        "**Dashboards as code**: generated by one script and rebuilt with one command.",
         "",
-        "**Time field**: index batch dùng event time (`month`, `window_start`); index real-time"
-        " dùng `processed_at` (giờ thật), riêng `realtime-alerts` chỉ có `window_start` (giờ ảo).",
+        "**Time**: batch charts use trip time; live charts use processing time.",
         "",
-        "**Màu cố định**: Curb/`curb` xanh dương, CMT/`cmt` cam, Myle/`mh` xanh lá, `portal`"
-        " tím; batch xanh dương, realtime đỏ.",
+        "**Colors**: Curb blue, CMT orange, Myle green, portal purple; batch blue, real-time red.",
         "",
-        "**Quy ước panel**: đơn vị trong tiêu đề, câu hỏi panel trả lời và index ở phần mô tả;"
-        " mỗi dashboard có một panel *Nhận xét chính*; vạch dọc = mốc trong bảng bên cạnh.",
+        "**Panels**: units are in the title; dashed lines mark the events listed here.",
         "",
-        "**Drill-down**: Discover trên `realtime-trips` (chuyến speed layer kèm `dq_flags`).",
+        "**Drill-down**: open any flagged trip in the table below.",
     ]
 )
 K8 = Dashboard(
     8,
-    "Nền tảng dashboard & drill-down",
+    "Dashboard Guide & Drill-Down",
     [
         Panel(
-            "Quy ước chung",
-            "Các dashboard thống nhất ra sao?",
+            "Conventions",
+            "Shared conventions",
             markdown=CONVENTIONS,
             width=16,
             height=22,
         ),
         Panel(
-            "Mốc sự kiện dùng làm annotation",
-            "Những mốc nào được vẽ trên biểu đồ thời gian?",
+            "Events marked on charts",
+            "Which events do the dashed lines show?",
             table(
                 {"values": [{"date": d, "label": label} for d, label in EVENTS]},
-                [("date", "Ngày", 0, 10), ("label", "Sự kiện", 90, 30)],
+                [("date", "Date", 0, 10), ("label", "Events", 90, 30)],
             ),
             width=12,
         ),
         Panel(
-            "Nhãn nguyên nhân bất thường trong index events (A5)",
-            "Nhóm nguyên nhân nào thường gặp?",
-            bars(es("events", {"chart": terms("reason", 15)}), "Sự kiện", group="Nguyên nhân"),
+            "Causes of unusual demand",
+            "Which causes are most common?",
+            bars(es("events", {"chart": terms("reason", 15)}), "Events", group="Cause"),
             width=20,
         ),
         Panel(
-            "Chuyến speed layer bị gắn cờ (drill-down)",
-            "Chi tiết từng chuyến bị gắn cờ DQ?",
+            "Flagged trips (drill-down)",
+            "Details of each flagged trip",
             search={
                 "index": "realtime-trips",
                 "query": "dq_flags:*",
@@ -2374,8 +2363,8 @@ def log_objects():
         "type": "search",
         "id": LOG_SEARCH,
         "attributes": {
-            "title": "Log dịch vụ (cả cụm)",
-            "description": "Log stdout/stderr mọi container; lọc service, node, source:stderr",
+            "title": "Service logs (all nodes)",
+            "description": "Output of every container; filter by service, node or source:stderr",
             "columns": ["node", "service", "source", "log"],
             "sort": [["@timestamp", "desc"]],
             "kibanaSavedObjectMeta": {"searchSourceJSON": json.dumps(source)},
