@@ -481,13 +481,13 @@ Trips fell from 131.0 million in 2016 to 84.3 million in 2019, dropped to 24.4 m
 \end{figure}
 
 \subsection{Effect of the 2019 Congestion Surcharge}
-We used difference-in-differences (DiD) over 26 weeks before and after 1 February 2019. The treated group is trips within Manhattan, and the control group is trips that do not touch Manhattan.
+We used difference-in-differences (DiD) over 26 weeks before and after 1 February 2019. The surcharge applies to trips that start in, end in or pass through Manhattan south of 96th Street. The treated group is trips with both pickup and drop-off in Manhattan, and the control group is trips with both outside Manhattan. In a sample of 3 million trips from March 2019, 97\% of the treated group and 1\% of the control group paid the surcharge.
 
 \begin{table}[H]\centering
 \begin{tabular}{l r r l}
 \toprule
 \textbf{Metric} & \textbf{Effect} & \textbf{p} & \textbf{Conclusion} \\ \midrule
-Trips & $-10.76\%$ & 0.0004 & Clear decrease \\
+Trips & $-10.76\%$ & 0.0004 & Clear decrease relative to the control group \\
 Average price & $-10.25\%$ & $<0.001$ & Decrease relative to the control group \\
 Speed & $+4.1\%$ & 0.22 & Not statistically significant \\ \bottomrule
 \end{tabular}
@@ -510,7 +510,7 @@ Median earnings are \$1.43 per minute with a passenger. The most reliable high-p
 \subsection{Where Demand Is}
 \begin{figure}[H]\centering
 \includegraphics[width=.8\linewidth]{pickup-map.png}
-\caption{Pickups by zone, 1--7 September 2023. Demand is concentrated in Manhattan and at the airports}\label{fig:map}
+\caption{Pickups by zone, January 2016 to August 2023. Zones with fewer than 0.1 million trips are hidden. Demand is concentrated in Manhattan and at the airports}\label{fig:map}
 \end{figure}
 
 \section{Lesson 1: Spark on a Cluster with Little Memory}
