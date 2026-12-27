@@ -39,7 +39,7 @@ DATA_VIEWS = {
     "dispatch-recommendations": "processed_at",
     "ml-demand-forecast": "processed_at",
     "ml-forecast-error": "processed_at",
-    "ml-drift-alerts*": "processed_at",
+    "ml-forecast-error,ml-drift-alerts*": "processed_at",
     "crawler-metrics": "@timestamp",
     "crawler-gaps": "@timestamp",
     "crawler-reconcile": "run_at",
@@ -54,9 +54,12 @@ EVENTS = [
     ("2019-02-01", "Congestion surcharge"),
     ("2020-03-01", "COVID-19"),
     ("2022-12-19", "Fare increase"),
-    ("2023-09-01", "80/20 split"),
+    ("2023-09-01", "Live replay starts"),
     ("2025-01-05", "CBD toll"),
 ]
+
+# Replay kết thúc 11/2023: mốc sau đó chỉ kéo dài trục thời gian
+REPLAY_START, REPLAY_END = "2023-09-01", "2023-11-04"
 
 # Màu cố định: nguồn crawl cùng màu với hãng tương ứng (curb = Curb, cmt = CMT, mh = Myle)
 COLORS = {
@@ -68,13 +71,15 @@ COLORS = {
     "CMT": "#f58518",
     "Myle": "#54a24b",
     "batch": "#4c78a8",
+    "Batch layer": "#4c78a8",
+    "Speed layer": "#e45756",
     "realtime": "#e45756",
-    "lightgbm": "#e45756",
-    "baseline": "#4c78a8",
 }
 # Màu phân loại cho nhóm không phải nguồn/tầng; phần gộp "other" luôn màu xám
 PALETTE = ["#4c78a8", "#f58518", "#2a9d8f", "#eeca3b", "#e45756"]
 OTHER = "#b5b5b5"
+MUTED = "#8a94a6"  # đọc được trên cả nền sáng và nền tối
+GOOD, BAD = "#2a9d8f", "#e45756"
 HOUR_MS = 3_600_000
 AIRPORTS = (1, 132, 138)
 
@@ -218,6 +223,25 @@ def gaps(name, limit_ms, *group):
 SEGMENT = {"field": "seg", "type": "nominal"}
 
 
+def recent(at, hours):
+    """Chỉ giữ `hours` giờ ảo cuối; cột `at` là biểu thức `at`."""
+    return [
+        {"calculate": at, "as": "at"},
+        {"joinaggregate": [{"op": "max", "field": "at", "as": "_end"}]},
+        {"filter": f"+datum.at > +datum._end - {hours * HOUR_MS}"},
+    ]
+
+
+def ny(name="datum.key_as_string"):
+    """Giờ New York trên trục thời gian, không phụ thuộc múi giờ của trình duyệt."""
+    return f"toDate(substring({name}, 0, 19))"
+
+
+def words(expr):
+    """Mã nội bộ (bad_amount) thành chữ thường dễ đọc."""
+    return f"replace({expr}, /_/g, ' ')"
+
+
 def flat(path, **fields):
     """Bung bucket con (path) thành dòng; fields: tên mới -> biểu thức trên `datum.b`."""
     steps = [{"flatten": [path], "as": ["b"]}]
@@ -232,7 +256,8 @@ def annotate(spec, marks=None):
     """
     base = {k: v for k, v in spec.items() if k != "$schema"}
     if marks is None:
-        marks = {"data": {"values": [{"date": d, "label": label} for d, label in EVENTS]}}
+        shown = [{"date": d, "label": label} for d, label in EVENTS if d <= REPLAY_END]
+        marks = {"data": {"values": shown}}
     x = {"field": "date", "type": "temporal"}
     return {
         "$schema": SCHEMA,
@@ -251,8 +276,8 @@ def annotate(spec, marks=None):
                     "align": "left",
                     "baseline": "bottom",
                     "dx": 2,
-                    "fontSize": 9,
-                    "color": "#8a94a6",
+                    "fontSize": 11,
+                    "color": MUTED,
                 },
                 "encoding": {"x": x, "y": {"value": 2}, "text": n("label", "Event")},
             },
@@ -305,54 +330,122 @@ def pooled_share():
 
 
 def handoff_chart():
-    """Chuyến/giờ của 6 ngày giờ ảo mới nhất theo tầng phục vụ, vạch tại giờ đầu của real-time.
+    """Chuyến/giờ 48 giờ trước và sau batch_cutoff, tô màu theo tầng phục vụ.
 
     Dùng một truy vấn cho mọi lớp: Vega của Kibana báo lỗi khi hai lớp có truy vấn ES riêng cùng
     chia sẻ trục thời gian.
     """
-    hours = {"terms": {"field": "window_start", "size": 144, "order": {"_key": "desc"}}}
-    hours["aggs"] = {"layer": terms("layer", 2, m=total("pickups"))}
-    where = [term("grain", "1h"), {"range": {"pickups": {"gt": 0}}}]
+
+    def side(layer, order):
+        nearest = {"bucket_sort": {"sort": [{"_key": {"order": order}}], "size": 48}}
+        hours = histogram("window_start", "hour", m=total("pickups"), near=nearest)
+        return {"filter": term("layer", layer), "aggs": {"h": hours}}
+
+    layers = {"Batch layer": ("batch", "desc"), "Speed layer": ("realtime", "asc")}
+    aggs = {name: side(*args) for name, args in layers.items()}
+    where = [
+        term("grain", "1h"),
+        {"range": {"pickups": {"gt": 0}}},
+        {"range": {"window_start": {"gte": REPLAY_START}}},
+    ]
     enc = {
-        "x": t("key", "Simulated time (browser time zone)"),
+        "x": {**t("at", "Simulated time (New York)"), "axis": {"format": "%b %d %H:%M"}},
         "y": q("value", "Trips/hour", ",.0f"),
-        "color": color("layer", "Layer", ["batch", "realtime"]),
-        "tooltip": [t("key"), n("layer", "Layer"), q("value", "Trips", ",.0f")],
+        "color": color("layer", "Served by", list(layers)),
+        "tooltip": [t("at", "Hour"), n("layer", "Served by"), q("value", "Trips", ",.0f")],
     }
+    enc["tooltip"][0]["format"] = "%b %d %H:%M"
     cutoff = [
-        {"filter": "datum.layer === 'realtime'"},
-        {"aggregate": [{"op": "min", "field": "key", "as": "first"}], "groupby": ["layer"]},
+        {"filter": "datum.layer === 'Speed layer'"},
+        {"aggregate": [{"op": "min", "field": "at", "as": "first"}], "groupby": ["layer"]},
         {"calculate": "toDate(datum.first)", "as": "date"},
-        {"calculate": "'batch_cutoff'", "as": "label"},
+        {"calculate": "'Batch cutoff'", "as": "label"},
     ]
     spec = annotate({"mark": "bar", "encoding": enc}, {"transform": cutoff})
-    spec["data"] = data(es("zone-demand", {"chart": hours}, time=False, where=where))
-    spec["transform"] = flat("layer.buckets", layer="datum.b.key", value="datum.b.m.value")
+    source = es("zone-demand", {"chart": terms("grain", 1, **aggs)}, time=False, where=where)
+    spec["data"] = data(source)
+    spec["transform"] = [
+        {"fold": list(layers), "as": ["layer", "bucket"]},
+        *flat("bucket.h.buckets", at=ny("datum.b.key_as_string"), value="datum.b.m.value"),
+    ]
     return spec
 
 
-def bars(url, title, value="datum.doc_count", group="Group", colors=None, label="datum.key"):
-    """Bar ngang từ bucket terms; value/label là biểu thức Vega trên bucket."""
-    enc = {
-        "y": n("label", group, "-x"),
-        "x": q("value", title),
-        "tooltip": [n("label", group), q("value", title, ",.3~f")],
+DAY_AXIS = {"format": "%b %d", "tickCount": {"interval": "day", "step": 1}}
+
+
+def value_label(fmt=",.0f", **mark):
+    """Lớp chữ ghi giá trị ở đầu bar."""
+    return {
+        "mark": {
+            "type": "text",
+            "color": MUTED,
+            "align": "left",
+            "dx": 4,
+            "fontSize": 12,
+            **mark,
+        },
+        "encoding": {
+            "x": q("value", None),
+            "text": {"field": "value", "type": "quantitative", "format": fmt},
+        },
     }
+
+
+def bars(
+    url,
+    title,
+    value="datum.doc_count",
+    label="datum.key",
+    colors=None,
+    fmt=",.0f",
+    keep=None,
+):
+    """Bar ngang từ bucket terms, có ghi giá trị; value/label là biểu thức Vega trên bucket."""
+    bar = {"x": q("value", title)}
     if colors:
-        enc["color"] = color("label", group, colors)
-    steps = [{"calculate": value, "as": "value"}, {"calculate": label, "as": "label"}]
-    return chart(data(url), "bar", enc, steps)
+        bar["color"] = {**color("label", None, colors), "legend": None}
+    y = n("label", None, {"field": "value", "op": "max", "order": "descending"})
+    steps = [
+        {"calculate": value, "as": "value"},
+        {"calculate": label, "as": "label"},
+        {
+            "aggregate": [{"op": "sum", "field": "value", "as": "value"}],
+            "groupby": ["label"],
+        },
+        # chừa chỗ cho chữ ở đầu bar dài nhất
+        {"calculate": "datum.value * 1.15", "as": "room"},
+    ]
+    if keep:
+        steps.insert(3, {"filter": keep})
+    return chart(
+        data(url),
+        None,
+        {
+            "y": {**y, "axis": {"labelLimit": 220}},
+            "tooltip": [n("label", "Group"), q("value", title, fmt)],
+        },
+        steps,
+        layer=[
+            {"mark": {"type": "bar", "color": "#4c78a8"}, "encoding": bar},
+            value_label(fmt),
+            {"mark": {"type": "point", "opacity": 0}, "encoding": {"x": q("room", None)}},
+        ],
+    )
 
 
-def line(url, x, y, title, prop=BUCKETS, transform=(), series=None, colors=None, gap=None):
-    enc = {"x": t(x), "y": q(y, title), "tooltip": [t(x), q(y, title, ",.3~f")]}
+def line(url, title, prop=BUCKETS, transform=(), axis=None, gap=None, scale=None):
+    """Đường theo cột thời gian `at` và giá trị `value`; không nối qua khoảng trống `gap`."""
+    enc = {
+        "x": {**t("at", "Simulated time (New York)"), "axis": axis or DAY_AXIS},
+        "y": q("value", title),
+        "tooltip": [{**t("at"), "format": "%b %d %H:%M"}, q("value", title, ",.3~f")],
+    }
+    if scale:
+        enc["y"]["scale"] = scale
     if gap:
-        path = "".join(f"['{part}']" for part in x.split(".", 1))
-        transform = [*transform, *gaps(f"datum{path}", gap, *([series] if series else []))]
+        transform = [*transform, *gaps("datum.at", gap)]
         enc["detail"] = SEGMENT
-    if series:
-        enc["color"] = color(series, series, colors) if colors else n(series, series)
-        enc["tooltip"].append(n(series, series))
     return chart(data(url, prop), {"type": "line", "point": {"size": 10}}, enc, transform)
 
 
@@ -415,6 +508,23 @@ def vega(rows, transform, marks, scales=(), axes=(), legends=(), projections=())
     return spec
 
 
+# Nhãn định hướng trên bản đồ điểm: tên, kinh độ, vĩ độ, canh lề
+PLACES = [
+    ("Manhattan", -74.03, 40.765, "right"),
+    ("Bronx", -73.80, 40.885, "left"),
+    ("Brooklyn", -73.95, 40.552, "center"),
+    ("Queens", -73.69, 40.715, "left"),
+    ("Staten Island", -74.1, 40.535, "left"),
+    ("JFK", -73.765, 40.643, "left"),
+    ("LaGuardia", -73.865, 40.793, "center"),
+]
+RAMPS = {
+    "blues": ["#9ecae1", "#2171b5"],
+    "oranges": ["#fdbe85", "#d94701"],
+    "reds": ["#fcae91", "#cb181d"],
+}
+
+
 def zone_map(metric_url, value, title, scheme="blues"):
     """Bản đồ điểm theo tâm zone (X2): màu và kích thước = giá trị tra theo zone_id."""
     spec = vega(
@@ -447,33 +557,55 @@ def zone_map(metric_url, value, title, scheme="blues"):
                     "update": {
                         "x": {"field": "x"},
                         "y": {"field": "y"},
-                        "fill": {"scale": "color", "field": "value"},
+                        "fill": [
+                            {"test": "datum.value <= 0", "value": MUTED},
+                            {"scale": "color", "field": "value"},
+                        ],
+                        "fillOpacity": [{"test": "datum.value <= 0", "value": 0.6}, {"value": 0.9}],
                         "size": {"scale": "size", "field": "value"},
-                        "stroke": {"value": "#555"},
-                        "strokeWidth": {"value": 0.3},
+                        "stroke": {"value": "#fff"},
+                        "strokeWidth": {"value": 0.5},
                         "tooltip": {
                             "signal": "{'Zone': datum._source.zone, 'Borough':"
                             f" datum._source.borough, '{title}': format(datum.value, ',.2f')}}"
                         },
                     }
                 },
-            }
+            },
+            {
+                "type": "text",
+                "style": "guide-label",
+                "interactive": False,
+                "from": {"data": "places"},
+                "encode": {
+                    "update": {
+                        "x": {"field": "x"},
+                        "y": {"field": "y"},
+                        "text": {"field": "name"},
+                        "align": {"field": "align"},
+                        "baseline": {"value": "middle"},
+                        "fontSize": {"value": 12},
+                        "fontWeight": {"value": "bold"},
+                    }
+                },
+            },
         ],
         scales=[
             {
                 "name": "color",
-                "type": "sequential",
+                "type": "linear",
                 "domain": {"data": "rows", "field": "value"},
-                "range": {"scheme": scheme},
+                "zero": True,
+                "range": RAMPS[scheme],
             },
             {
                 "name": "size",
                 "type": "sqrt",
                 "domain": {"data": "rows", "field": "value"},
-                "range": [6, 400],
+                "range": [10, 500],
             },
         ],
-        legends=[{"fill": "color", "title": title}],
+        legends=[{"fill": "color", "title": title, "format": "~s"}],
         projections=[
             {
                 "name": "nyc",
@@ -489,14 +621,28 @@ def zone_map(metric_url, value, title, scheme="blues"):
     spec["data"] = [
         {"name": "metric", **data(metric_url)},
         {**rows, "name": "base"},
-        {"name": "rows", "source": "base", "transform": [geo]},
+        {
+            "name": "rows",
+            "source": "base",
+            # vẽ zone lớn sau cùng
+            "transform": [{"type": "collect", "sort": {"field": "value"}}, geo],
+        },
+        {
+            "name": "places",
+            "values": [dict(zip(("name", "lon", "lat", "align"), p, strict=True)) for p in PLACES],
+            "transform": [{"type": "geopoint", "projection": "nyc", "fields": ["lon", "lat"]}],
+        },
     ]
     spec["projections"][0]["fit"] = {"signal": "pluck(data('base'), 'geo')"}
     return spec
 
 
-def table(source, columns, transform=(), rows=10, sort=()):
-    """Bảng chữ (Vega): columns = [(field, tiêu đề, vị trí x px, số ký tự tối đa)]."""
+def table(source, columns, transform=(), rows=10, sort=(), tones=None):
+    """Bảng chữ (Vega) giãn theo bề rộng panel.
+
+    columns: [(field, tiêu đề, tỉ lệ bề rộng)], thêm "right" để canh phải cột số.
+    tones: {field: {giá trị: màu}} cho cột trạng thái.
+    """
     order = {
         "field": [s["field"] for s in sort],
         "order": [s.get("order", "ascending") for s in sort],
@@ -506,43 +652,51 @@ def table(source, columns, transform=(), rows=10, sort=()):
         {"type": "window", "ops": ["row_number"], "as": ["_row"], "sort": order},
         {"filter": f"datum._row <= {rows}"},
     ]
-    marks = []
-    for name, header, x, limit in columns:
-        font = {"x": {"value": x}, "fontSize": {"value": 11}, "align": {"value": "left"}}
-        marks.append(
-            {
-                "type": "text",
-                "encode": {
-                    "update": {
-                        **font,
-                        "y": {"value": 10},
-                        "text": {"value": header},
-                        "fontWeight": {"value": "bold"},
-                    }
-                },
-            }
-        )
-        marks.append(
-            {
-                "type": "text",
-                "from": {"data": "rows"},
-                "encode": {
-                    "update": {
-                        **font,
-                        "y": {"signal": "10 + 18 * datum._row"},
-                        "text": {"signal": f"'' + datum['{name}']"},
-                        "limit": {"value": limit * 6},
-                        "tooltip": {"signal": f"'' + datum['{name}']"},
-                    }
-                },
-            }
-        )
+    step = f"min(26, height / {rows + 1})"
+    whole = sum(c[2] for c in columns)
+    marks, left = [], 0
+    for name, header, share, *side in columns:
+        align = side[0] if side else "left"
+        edge = left + share if side else left
+        left += share
+        font = {
+            "x": {"signal": f"{edge / whole:.4f} * width - {24 if side else 0}"},
+            "align": {"value": align},
+            "baseline": {"value": "middle"},
+            "fontSize": {"value": 13},
+            "limit": {"signal": f"{share / whole:.4f} * width - 12"},
+        }
+        cell = {
+            **font,
+            "y": {"signal": f"{step} * (datum._row + 0.5)"},
+            "text": {"signal": f"'' + datum['{name}']"},
+            "tooltip": {"signal": f"'' + datum['{name}']"},
+        }
+        if tones and name in tones:
+            cell["fill"] = [
+                {"test": f"datum['{name}'] === '{value}'", "value": tone}
+                for value, tone in tones[name].items()
+            ] + [{"value": MUTED}]
+        head = {
+            **font,
+            "y": {"signal": f"{step} * 0.5"},
+            "text": {"value": header},
+            "fontWeight": {"value": "bold"},
+        }
+        text = {"type": "text", "style": "guide-label"}
+        marks.append({**text, "encode": {"update": head}})
+        marks.append({**text, "from": {"data": "rows"}, "encode": {"update": cell}})
     return vega(source, steps, marks)
 
 
 def zone_bars(url, transform, label, value, title, fmt=",.0f"):
     """Bar ngang (Vega) sau khi tra tên zone/borough; label/value là biểu thức trên datum."""
-    steps = [*transform, {"calculate": label, "as": "label"}, {"calculate": value, "as": "value"}]
+    steps = [
+        *transform,
+        {"calculate": label, "as": "label"},
+        {"calculate": value, "as": "value"},
+        {"calculate": "datum.value * 1.15", "as": "room"},
+    ]
     return vega(
         data(url),
         steps,
@@ -563,7 +717,21 @@ def zone_bars(url, transform, label, value, title, fmt=",.0f"):
                         },
                     }
                 },
-            }
+            },
+            {
+                "type": "text",
+                "style": "guide-label",
+                "from": {"data": "rows"},
+                "encode": {
+                    "update": {
+                        "x": {"scale": "x", "field": "value", "offset": 4},
+                        "y": {"scale": "y", "field": "label", "band": 0.5},
+                        "baseline": {"value": "middle"},
+                        "fontSize": {"value": 12},
+                        "text": {"signal": f"format(datum.value, '{fmt}')"},
+                    }
+                },
+            },
         ],
         scales=[
             {
@@ -581,8 +749,7 @@ def zone_bars(url, transform, label, value, title, fmt=",.0f"):
                 "name": "x",
                 "type": "linear",
                 "range": "width",
-                "nice": True,
-                "domain": {"data": "rows", "field": "value"},
+                "domain": {"data": "rows", "field": "room"},
             },
         ],
         axes=[
@@ -592,14 +759,8 @@ def zone_bars(url, transform, label, value, title, fmt=",.0f"):
     )
 
 
-def heatmap(
-    source, x, y, value, title, transform=(), scheme="blues", xsort=None, ysort=None, xaxis=None
-):
-    xenc = {"field": x[0], "type": "ordinal", "title": x[1]}
-    if xaxis:
-        xenc["axis"] = xaxis
-    if xsort:
-        xenc["sort"] = xsort
+def heatmap(source, x, y, value, title, transform=(), scale=None, ysort=None, xaxis=None):
+    xenc = {"field": x[0], "type": "ordinal", "title": x[1], "axis": xaxis or {"labelAngle": 0}}
     yenc = {"field": y[0], "type": "ordinal", "title": y[1]}
     if ysort:
         yenc["sort"] = ysort
@@ -613,10 +774,29 @@ def heatmap(
                 "field": value,
                 "type": "quantitative",
                 "title": title,
-                "scale": {"scheme": scheme},
+                "scale": scale or {"scheme": "blues"},
             },
             "tooltip": [{"field": x[0]}, {"field": y[0]}, q(value, title, ",.3~f")],
         },
+        transform,
+    )
+
+
+HOUR_AXIS = {
+    "field": "hour",
+    "type": "ordinal",
+    "title": "Pickup hour (New York)",
+    "axis": {"labelAngle": 0},
+}
+
+
+def stat(source, transform):
+    """Một con số lớn: `label` là các dòng chữ."""
+    mark = {"type": "text", "fontSize": 32, "fontWeight": "bold", "lineHeight": 42}
+    return chart(
+        source,
+        {**mark, "color": MUTED, "baseline": "middle"},
+        {"text": n("label", "Result")},
         transform,
     )
 
@@ -636,14 +816,7 @@ def src(name):
 
 
 # ---------- K0: dữ liệu và 3V ----------
-# 5 cờ nhiều nhất, còn lại gộp thành "other"
-TOP_FLAGS = [
-    "missing_meter_data",
-    "bad_distance",
-    "unknown_zone",
-    "bad_passenger_count",
-    "bad_duration",
-]
+REDS = ["#fee5d9", "#fcae91", "#fb6a4a", "#de2d26", "#a50f15"]
 K0 = Dashboard(
     0,
     "Data Overview (3V)",
@@ -688,12 +861,11 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Trips received by source",
+            "Trips received by source (live replay)",
             "Which source sends the most trips?",
             bars(
                 es("realtime-trips", {"chart": terms("source", 10)}),
                 "Trips",
-                group="Source",
                 colors=["curb", "cmt", "mh"],
             ),
         ),
@@ -713,7 +885,7 @@ K0 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 10}},
                 {
-                    "x": t("minute", "Time"),
+                    "x": {**t("minute", "Real time"), "axis": {"format": "%H:%M"}},
                     "y": q("rate", "Trips/s"),
                     "detail": SEGMENT,
                     "tooltip": [t("minute"), q("rate", "Trips/s", ",.1f")],
@@ -737,7 +909,21 @@ K0 = Dashboard(
             ),
         ),
         Panel(
-            "Rows flagged by quality rule (%)",
+            "Columns with missing values, Aug 2023 (%)",
+            "Which columns have missing data?",
+            bars(
+                es(
+                    "eda-column-profile",
+                    {"chart": terms("column.keyword", 30, m=mean("null_rate"))},
+                ),
+                "% of rows",
+                "datum.m.value * 100",
+                fmt=".1f",
+                keep="datum.value > 0",
+            ),
+        ),
+        Panel(
+            "Rows flagged by quality rule, 2016–2023 (%, blank = none)",
             "How does data quality change over time?",
             heatmap(
                 data(es("batch-dq_monthly", size=3000), HITS),
@@ -747,10 +933,14 @@ K0 = Dashboard(
                 "% of rows",
                 [
                     {"calculate": f"substring({src('month')}, 0, 7)", "as": "month"},
-                    {"calculate": src("flag"), "as": "flag"},
+                    {
+                        "calculate": words(f"replace({src('flag')}, 'quarantine:', '')"),
+                        "as": "flag",
+                    },
                     *pooled_share(),
                 ],
-                scheme="reds",
+                # thang ngưỡng: vài cờ vượt 10% sẽ làm chìm các cờ dưới 1%
+                scale={"type": "threshold", "domain": [0.1, 1, 5, 10], "range": REDS},
                 # tháng 1 ghi số năm, các tháng đầu quý ghi số tháng
                 xaxis={
                     "labelExpr": "substring(datum.label, 5, 7) === '01'"
@@ -765,46 +955,64 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Quality flags by source",
+            "Trips flagged by source and rule (%, live replay)",
             "Which source sends more bad records, and why?",
             chart(
                 data(
                     es("realtime-trips", {"chart": terms("source", 5, flag=terms("dq_flags", 15))})
                 ),
-                "bar",
+                None,
                 {
-                    "y": n("key", "Source"),
-                    "x": q("value", "Flags"),
-                    "color": palette("rule", "Rule", *TOP_FLAGS, other="other"),
-                    "tooltip": [n("key", "Source"), n("rule", "Rule"), q("value", "Flags", ",.0f")],
+                    "x": {
+                        **n("source", None, {"field": "trips", "op": "max", "order": "descending"}),
+                        "axis": {"labelAngle": 0, "orient": "top"},
+                    },
+                    "y": n("rule", None, {"field": "pct", "op": "sum", "order": "descending"}),
+                    "tooltip": [
+                        n("source", "Source"),
+                        n("rule", "Rule"),
+                        q("pct", "% of trips", ".2f"),
+                        q("trips", "Trips", ",.0f"),
+                    ],
                 },
                 [
-                    *flat("flag.buckets", flag="datum.b.key", value="datum.b.doc_count"),
+                    *flat("flag.buckets", rule=words("datum.b.key"), hits="datum.b.doc_count"),
+                    {"calculate": "datum.doc_count", "as": "trips"},
+                    {"calculate": "100 * datum.hits / datum.trips", "as": "pct"},
+                    # số chuyến ở tiêu đề cột: mh rất ít chuyến nên tỉ lệ dao động mạnh
                     {
-                        "calculate": f"indexof({TOP_FLAGS}, datum.flag) >= 0"
-                        " ? datum.flag : 'other'",
-                        "as": "rule",
+                        "calculate": "datum.key + ' (' + format(datum.trips, '.3~s') + ' trips)'",
+                        "as": "source",
+                    },
+                ],
+                layer=[
+                    {
+                        "mark": "rect",
+                        "encoding": {
+                            "color": {
+                                "field": "pct",
+                                "type": "quantitative",
+                                "legend": None,
+                                "scale": {
+                                    "type": "threshold",
+                                    "domain": [0.1, 1, 5, 10],
+                                    "range": REDS,
+                                },
+                            }
+                        },
                     },
                     {
-                        "aggregate": [{"op": "sum", "field": "value", "as": "value"}],
-                        "groupby": ["key", "rule"],
+                        "mark": {"type": "text", "fontSize": 12},
+                        "encoding": {
+                            "text": {"field": "pct", "type": "quantitative", "format": ".1f"},
+                            "color": {
+                                "condition": {"test": "datum.pct >= 5", "value": "#fff"},
+                                "value": "#222",
+                            },
+                        },
                     },
                 ],
             ),
-        ),
-        Panel(
-            "Missing values by column, Aug 2023 (%)",
-            "Which columns have missing data?",
-            bars(
-                es(
-                    "eda-column-profile",
-                    {"chart": terms("column.keyword", 30, m=mean("null_rate"))},
-                ),
-                "% null",
-                "datum.m.value * 100",
-                "Column",
-            ),
-            width=24,
         ),
     ],
 )
@@ -868,27 +1076,34 @@ K1 = Dashboard(
             width=24,
         ),
         Panel(
-            "Average trips per month (millions)",
+            "Average trips by calendar month (millions)",
             "Which months are busiest?",
             chart(
                 full_months(total("trips")),
                 "bar",
                 {
-                    "x": {"field": "month", "type": "ordinal", "title": "Month"},
-                    "y": q("value", "Trips (millions)", ",.2f"),
-                    "tooltip": [{"field": "month"}, q("value", "Trips (millions)", ",.2f")],
+                    "x": {
+                        "field": "month",
+                        "type": "ordinal",
+                        "title": None,
+                        "sort": {"field": "order", "op": "min"},
+                        "axis": {"labelAngle": 0},
+                    },
+                    "y": q("value", "Trips (millions)", ",.0f"),
+                    "tooltip": [n("month", "Month"), q("value", "Trips (millions)", ",.2f")],
                 },
                 [
                     FULL_MONTH,
                     {"calculate": "utcyear(datum.key)", "as": "year"},
-                    {"calculate": "utcmonth(datum.key) + 1", "as": "month"},
+                    {"calculate": "utcmonth(datum.key)", "as": "order"},
+                    {"calculate": "utcFormat(datum.key, '%b')", "as": "month"},
                     # năm thiếu tháng làm lệch so sánh giữa các tháng
                     {"joinaggregate": [{"op": "count", "as": "months"}], "groupby": ["year"]},
                     {"filter": "datum.months === 12"},
                     {"calculate": "datum.metric.value / 1e6", "as": "trips"},
                     {
                         "aggregate": [{"op": "mean", "field": "trips", "as": "value"}],
-                        "groupby": ["month"],
+                        "groupby": ["month", "order"],
                     },
                 ],
             ),
@@ -905,8 +1120,9 @@ K1 = Dashboard(
                 ),
                 "% of trips",
                 "datum.m.value * 100",
-                "Vendor",
-                ["Curb", "CMT", "Myle"],
+                "test(/^UNDOCUMENTED/, datum.key) ? 'Other' : datum.key",
+                ["Curb", "CMT", "Myle", "Other"],
+                ".2f",
             ),
             width=12,
         ),
@@ -938,26 +1154,67 @@ K1 = Dashboard(
                     ),
                     HITS,
                 ),
-                {"type": "line"},
+                None,
                 {
                     "x": {
                         **q("x", "% of zones (fewest to most trips)"),
-                        "axis": {"format": ".0%"},
+                        "axis": {"format": ".0%", "tickCount": 5},
                     },
-                    "y": {**q("y", "Cumulative % of trips"), "axis": {"format": ".0%"}},
-                    "order": {"field": "x"},
-                    "tooltip": [q("x", "% zone", ".1%"), q("y", "% of trips", ".1%")],
+                    "y": {
+                        **q("y", "Cumulative % of trips"),
+                        "axis": {"format": ".0%", "tickCount": 5},
+                    },
                 },
                 [
                     {"calculate": src("zone_fraction"), "as": "x"},
                     {"calculate": src("lorenz_share"), "as": "y"},
+                ],
+                layer=[
+                    # đường chéo: mọi zone có số chuyến bằng nhau
+                    {
+                        "mark": {"type": "line", "color": MUTED, "strokeDash": [4, 3]},
+                        "encoding": {"y": q("x", None), "order": {"field": "x"}},
+                    },
+                    {
+                        "mark": {"type": "line", "color": "#4c78a8"},
+                        "encoding": {
+                            "order": {"field": "x"},
+                            "tooltip": [q("x", "% zone", ".1%"), q("y", "% of trips", ".1%")],
+                        },
+                    },
+                    {
+                        "transform": [
+                            {"filter": "datum.x <= 0.9"},
+                            {"joinaggregate": [{"op": "max", "field": "x", "as": "top"}]},
+                            {"filter": "datum.x === datum.top"},
+                            {
+                                "calculate": "['Top 10% of zones:',"
+                                " format(1 - datum.y, '.0%') + ' of trips']",
+                                "as": "label",
+                            },
+                        ],
+                        "layer": [
+                            {"mark": {"type": "point", "filled": True, "size": 70, "color": BAD}},
+                            {
+                                "mark": {
+                                    "type": "text",
+                                    "color": MUTED,
+                                    "align": "right",
+                                    "dx": -10,
+                                    "dy": -22,
+                                    "fontSize": 13,
+                                },
+                                "encoding": {"text": {"field": "label"}},
+                            },
+                        ],
+                    },
                 ],
             ),
             width=12,
             height=22,
         ),
         Panel(
-            "Trip share by borough (%)",
+            "Trips starting outside Manhattan (% of all trips)",
             "Is demand outside Manhattan growing?",
             chart(
                 data(
@@ -973,20 +1230,18 @@ K1 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": {"field": "year", "type": "ordinal", "title": "Year"},
-                    "y": {
-                        "field": "value",
-                        "type": "quantitative",
-                        "stack": "normalize",
-                        "title": "% of trips",
-                        "axis": {"format": ".0%"},
+                    "x": {
+                        "field": "year",
+                        "type": "ordinal",
+                        "title": None,
+                        "axis": {"labelAngle": 0, "labelExpr": '"\'" + substring(datum.label, 2)'},
                     },
-                    "color": palette(
-                        "area", "Borough", "Manhattan", "Queens", "Brooklyn", other="Other"
-                    ),
+                    "y": q("pct", "% of all trips"),
+                    "color": palette("area", "Borough", "Queens", "Brooklyn", other="Other"),
                     "tooltip": [
                         {"field": "year"},
                         n("area", "Borough"),
+                        q("pct", "% of all trips", ".1f"),
                         q("value", "Trips", ",.0f"),
                     ],
                 },
@@ -1002,13 +1257,19 @@ K1 = Dashboard(
                         "aggregate": [{"op": "sum", "field": "value", "as": "value"}],
                         "groupby": ["year", "area"],
                     },
+                    {
+                        "joinaggregate": [{"op": "sum", "field": "value", "as": "all"}],
+                        "groupby": ["year"],
+                    },
+                    {"calculate": "100 * datum.value / datum.all", "as": "pct"},
+                    {"filter": "datum.area !== 'Manhattan'"},
                 ],
             ),
             width=12,
             height=22,
         ),
         Panel(
-            "2019 surcharge: weekly trips, treated vs control (pre-surcharge average = 100)",
+            "2019 surcharge: weekly trips (average before the surcharge = 100)",
             "Did trips within Manhattan fall against the control group?",
             chart(
                 data(
@@ -1019,22 +1280,16 @@ K1 = Dashboard(
                     ),
                     HITS,
                 ),
-                {"type": "line", "point": {"size": 10}},
-                {
-                    "x": q("week", "Weeks from start date (0 = surcharge starts)"),
-                    "y": {**q("index", "Index"), "scale": {"zero": False}},
-                    "color": palette("group", "Group", "control", "treated"),
-                    "tooltip": [
-                        n("group", "Group"),
-                        {"field": "week"},
-                        q("index", "Index", ".1f"),
-                        q("trips", "Trips", ",.0f"),
-                    ],
-                },
+                None,
+                {},
                 [
                     {"calculate": src("week"), "as": "week"},
                     {"calculate": src("trips"), "as": "trips"},
-                    {"calculate": src("group"), "as": "group"},
+                    {
+                        "calculate": f"{src('group')} === 'treated' ? 'Within Manhattan (charged)'"
+                        " : 'Outside Manhattan (control)'",
+                        "as": "group",
+                    },
                     {"filter": f"{src('policy')} === 'congestion_2019'"},
                     {"calculate": "datum.week < 0 ? datum.trips : null", "as": "before"},
                     {
@@ -1042,6 +1297,40 @@ K1 = Dashboard(
                         "groupby": ["group"],
                     },
                     {"calculate": "100 * datum.trips / datum.base", "as": "index"},
+                ],
+                layer=[
+                    {
+                        "mark": {"type": "line", "point": {"size": 10}},
+                        "encoding": {
+                            "x": {
+                                **q("week", "Weeks from the start of the surcharge (dashed line)"),
+                                "scale": {"nice": False},
+                            },
+                            "y": {
+                                **q("index", "Index (before = 100)"),
+                                "scale": {"zero": False},
+                            },
+                            "color": {
+                                **palette(
+                                    "group",
+                                    None,
+                                    "Outside Manhattan (control)",
+                                    "Within Manhattan (charged)",
+                                ),
+                                "legend": {"orient": "top", "labelLimit": 240},
+                            },
+                            "tooltip": [
+                                n("group", "Group"),
+                                {"field": "week"},
+                                q("index", "Index", ".1f"),
+                                q("trips", "Trips", ",.0f"),
+                            ],
+                        },
+                    },
+                    {
+                        "mark": {"type": "rule", "strokeDash": [4, 3], "color": MUTED},
+                        "encoding": {"x": {"datum": 0}},
+                    },
                 ],
             ),
             width=24,
@@ -1052,16 +1341,25 @@ K1 = Dashboard(
             table(
                 data(es("analytics-policy", size=50, where=[term("view", "a7_policy_did")]), HITS),
                 [
-                    ("policy", "Policy", 0, 16),
-                    ("metric", "Metric", 110, 14),
-                    ("effect", "Effect", 210, 10),
-                    ("p", "p-value", 290, 8),
-                    ("trend", "Parallel trends", 360, 9),
-                    ("status", "Status", 440, 18),
+                    ("policy", "Policy", 24),
+                    ("metric", "Metric", 18),
+                    ("effect", "Effect", 11, "right"),
+                    ("p", "p-value", 13, "right"),
+                    ("trend", "Parallel trends", 17),
+                    ("status", "Status", 21),
                 ],
                 [
-                    {"calculate": src("policy"), "as": "policy"},
-                    {"calculate": f"{src('metric')} || '—'", "as": "metric"},
+                    {
+                        "calculate": "{congestion_2019: '2019 surcharge',"
+                        " cbd_2025: '2025 CBD toll'}"
+                        f"[{src('policy')}] || {src('policy')}",
+                        "as": "policy",
+                    },
+                    {
+                        "calculate": "{trips: 'Trips', avg_fare: 'Average fare',"
+                        f" avg_speed_mph: 'Average speed'}}[{src('metric')}] || '—'",
+                        "as": "metric",
+                    },
                     {
                         "calculate": f"isValid({src('effect_pct')})"
                         f" ? format({src('effect_pct')}, '+.1f') + '%' : '—'",
@@ -1078,7 +1376,11 @@ K1 = Dashboard(
                         f" ? ({src('parallel_trends')} ? 'yes' : 'no') : '—'",
                         "as": "trend",
                     },
-                    {"calculate": src("status"), "as": "status"},
+                    {
+                        "calculate": f"{src('status')} === 'insufficient_data' ? 'not enough data'"
+                        f" : {src('status')}",
+                        "as": "status",
+                    },
                 ],
                 sort=[{"field": "policy"}, {"field": "metric"}],
             ),
@@ -1089,6 +1391,13 @@ K1 = Dashboard(
 
 
 # ---------- K2: real-time ----------
+def busiest(metric):
+    """12 zone có tổng `metric` lớn nhất."""
+    top = terms("zone_name", 12, m=total(metric))
+    top["terms"]["order"] = {"m": "desc"}
+    return top
+
+
 K2 = Dashboard(
     2,
     "Real-Time Demand",
@@ -1122,14 +1431,12 @@ K2 = Dashboard(
             bars(
                 es(
                     "realtime-zone-demand",
-                    {"chart": terms("zone_name", 15, m=total("pickups"))},
+                    {"chart": busiest("pickups")},
                     where=[term("grain", "5m")],
                 ),
                 "Trips",
                 "datum.m.value",
-                "Zone",
             ),
-            height=22,
         ),
         Panel(
             "Dropoffs by zone: taxis becoming free (trips)",
@@ -1137,12 +1444,53 @@ K2 = Dashboard(
             bars(
                 es(
                     "realtime-zone-demand",
-                    {"chart": terms("zone_name", 15, m=total("dropoffs"))},
+                    {"chart": busiest("dropoffs")},
                     where=[term("grain", "5m")],
                 ),
                 "Trips",
                 "datum.m.value",
-                "Zone",
+            ),
+        ),
+        Panel(
+            "Speed layer latency per minute (s)",
+            "Is the pipeline keeping up?",
+            chart(
+                data(
+                    es(
+                        "stream-metrics",
+                        size=1000,
+                        sort=[{"@timestamp": "desc"}],
+                        where=[term("query", "s2_speed")],
+                        context=False,
+                    ),
+                    HITS,
+                ),
+                {"type": "line", "point": {"size": 20}},
+                {
+                    "x": {**t("minute", "Real time"), "axis": {"format": "%H:%M"}},
+                    "y": q("value", "Seconds from arrival to dashboard"),
+                    "color": palette("kind", None, "median", "slowest batch"),
+                    "tooltip": [
+                        {**t("minute"), "format": "%H:%M"},
+                        n("kind", "Latency"),
+                        q("value", "Seconds", ".1f"),
+                    ],
+                },
+                [
+                    {
+                        "calculate": f"floor(+toDate({src('@timestamp')}) / 60000) * 60000",
+                        "as": "minute",
+                    },
+                    {"calculate": src("lag_s"), "as": "lag"},
+                    {
+                        "aggregate": [
+                            {"op": "median", "field": "lag", "as": "median"},
+                            {"op": "max", "field": "lag", "as": "slowest batch"},
+                        ],
+                        "groupby": ["minute"],
+                    },
+                    {"fold": ["median", "slowest batch"], "as": ["kind", "value"]},
+                ],
             ),
         ),
         Panel(
@@ -1160,11 +1508,12 @@ K2 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("when", "Simulated time", 0, 16),
-                    ("zone", "Zone", 110, 24),
-                    ("dir", "Direction", 270, 6),
-                    ("z", "z", 320, 6),
-                    ("pk", "Actual / expected", 370, 14),
+                    ("when", "Simulated time", 18),
+                    ("zone", "Zone", 32),
+                    ("dir", "Demand", 18),
+                    ("pk", "Actual trips", 11, "right"),
+                    ("exp", "Expected trips", 11, "right"),
+                    ("z", "z-score", 10, "right"),
                 ],
                 [
                     {
@@ -1172,25 +1521,18 @@ K2 = Dashboard(
                         "as": "when",
                     },
                     {"calculate": src("zone_name"), "as": "zone"},
-                    {"calculate": src("direction"), "as": "dir"},
-                    {"calculate": f"format({src('z_score')}, '.1f')", "as": "z"},
                     {
-                        "calculate": f"{src('pickups')} + ' / ' + format({src('expected')}, '.1f')",
-                        "as": "pk",
+                        "calculate": f"{src('direction')} === 'low' ? 'below normal'"
+                        " : 'above normal'",
+                        "as": "dir",
                     },
+                    {"calculate": f"format({src('z_score')}, '.1f')", "as": "z"},
+                    {"calculate": src("pickups"), "as": "pk"},
+                    {"calculate": f"format({src('expected')}, '.1f')", "as": "exp"},
                 ],
             ),
-        ),
-        Panel(
-            "Speed layer latency (s)",
-            "Is the pipeline keeping up?",
-            line(
-                es("stream-metrics", size=1000, sort=[{"@timestamp": "desc"}], context=False),
-                "_source.@timestamp",
-                "_source.lag_s",
-                "Latency (s)",
-                HITS,
-            ),
+            width=48,
+            height=13,
         ),
     ],
     time_from="now-15m",
@@ -1212,6 +1554,73 @@ REASONS = (
     " /, $/, '')"
 )
 LATEST = "datum.m.top.hits.hits[0]._source"
+
+
+def drift_chart():
+    """WAPE gộp 24 giờ đã chấm (cùng công thức với drift gate) và ngưỡng retrain.
+
+    Sai số và ngưỡng nằm ở hai index: gộp một truy vấn, lý do như `handoff_chart`.
+    """
+    hours = histogram(
+        "window_start",
+        "hour",
+        mae=total("mae"),
+        zones=total("zones"),
+        actual=total("actual_total"),
+        limit={"max": {"field": "limit"}},
+    )
+    scored = {"bool": {"filter": [term("horizon", 1), {"range": {"actual_total": {"gt": 0}}}]}}
+    either = {"bool": {"should": [scored, {"exists": {"field": "limit"}}]}}
+    spec = line(
+        es("ml-forecast-error,ml-drift-alerts*", {"chart": hours}, where=[either]),
+        "24-hour WAPE (%)",
+        transform=[
+            {"calculate": ny(), "as": "at"},
+            {"calculate": "datum.limit.value", "as": "limit"},
+            {"joinaggregate": [{"op": "max", "field": "limit", "as": "limit"}]},
+            {"filter": "datum.actual.value > 0"},
+            {"calculate": "datum.mae.value * datum.zones.value", "as": "error"},
+            {"calculate": "datum.actual.value", "as": "trips"},
+            {
+                "window": [
+                    {"op": "sum", "field": "error", "as": "errors"},
+                    {"op": "sum", "field": "trips", "as": "actuals"},
+                ],
+                "sort": [{"field": "at"}],
+                "frame": [-23, 0],
+            },
+            *recent("datum.at", 7 * 24),
+            {"calculate": "100 * datum.errors / datum.actuals", "as": "value"},
+            *gaps("datum.at", 1.5 * HOUR_MS),
+        ],
+    )
+    wape = {"mark": spec.pop("mark"), "encoding": spec.pop("encoding")}
+    wape["encoding"]["detail"] = SEGMENT
+    limit = {
+        "transform": [
+            {"aggregate": [{"op": "max", "field": "limit", "as": "limit"}]},
+            {"filter": "isValid(datum.limit)"},
+            {"calculate": "100 * datum.limit", "as": "limit"},
+            {"calculate": "'Retraining limit ' + format(datum.limit, '.1f') + '%'", "as": "label"},
+        ],
+        "encoding": {"y": q("limit", None)},
+        "layer": [
+            {"mark": {"type": "rule", "strokeDash": [4, 3], "color": BAD}},
+            {
+                "mark": {
+                    "type": "text",
+                    "color": MUTED,
+                    "align": "left",
+                    "dy": -8,
+                    "fontSize": 12,
+                },
+                "encoding": {"x": {"value": 6}, "text": n("label", "Limit")},
+            },
+        ],
+    }
+    return {**spec, "layer": [wape, limit]}
+
+
 K3 = Dashboard(
     3,
     "Forecast & Dispatch",
@@ -1263,13 +1672,13 @@ K3 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("rank", "#", 0, 3),
-                    ("zone", "Zone", 25, 26),
-                    ("when", "Simulated time", 200, 16),
-                    ("pred", "Forecast", 310, 7),
-                    ("supply", "Free taxis", 370, 7),
-                    ("gap", "Short", 430, 7),
-                    ("why", "Reason", 490, 60),
+                    ("rank", "#", 4),
+                    ("zone", "Zone", 27),
+                    ("when", "Simulated time", 14),
+                    ("pred", "Forecast trips", 10, "right"),
+                    ("supply", "Free taxis", 9, "right"),
+                    ("gap", "Shortage", 9, "right"),
+                    ("why", "Reason", 40),
                 ],
                 [
                     {"calculate": src("rank"), "as": "rank"},
@@ -1289,10 +1698,10 @@ K3 = Dashboard(
                 sort=[{"field": "rank"}],
             ),
             width=48,
-            height=12,
+            height=13,
         ),
         Panel(
-            "Forecast vs actual, 1 hour ahead (trips/hour)",
+            "Forecast vs actual, last 3 simulated days (trips/hour)",
             "How close is the forecast to actual demand?",
             chart(
                 data(
@@ -1300,59 +1709,67 @@ K3 = Dashboard(
                         "ml-demand-forecast",
                         {
                             "chart": histogram(
-                                "window_start",
-                                "hour",
-                                m=terms(
-                                    "model_name",
-                                    5,
-                                    p=total("predicted"),
-                                    a=total("actual"),
-                                ),
+                                "window_start", "hour", p=total("predicted"), a=total("actual")
                             )
                         },
-                        where=[term("horizon", 1)],
+                        where=[term("horizon", 1), term("model_name", "lightgbm")],
                     )
                 ),
-                {"type": "line", "point": {"size": 10}},
+                {"type": "line", "point": {"size": 14}},
                 {
-                    "x": t("hour", "Simulated time"),
+                    "x": {
+                        **t("at", "Simulated time (New York)"),
+                        "axis": {"format": "%b %d %H:%M", "tickCount": 6},
+                    },
                     "detail": SEGMENT,
                     "y": q("value", "Trips/hour", ",.0f"),
                     "color": {
-                        **n("series", "Series"),
-                        "scale": {
-                            "domain": ["actual", "forecast lightgbm", "forecast baseline"],
-                            "range": ["#222222", "#e45756", "#4c78a8"],
-                        },
+                        **n("series", None),
+                        "scale": {"domain": ["actual", "forecast"], "range": [MUTED, BAD]},
                     },
-                    "tooltip": [t("hour"), n("series", "Series"), q("value", "Trips", ",.0f")],
+                    "tooltip": [
+                        {**t("at"), "format": "%b %d %H:%M"},
+                        n("series", "Series"),
+                        q("value", "Trips", ",.0f"),
+                    ],
                 },
                 [
-                    {"flatten": ["m.buckets"], "as": ["b"]},
-                    {"calculate": "datum.key", "as": "hour"},
-                    {"fold": ["forecast", "actual"], "as": ["kind", "_k"]},
+                    *recent(ny(), 72),
+                    {"calculate": "datum.p.value", "as": "forecast"},
+                    {"calculate": "datum.a.value", "as": "actual"},
+                    {"fold": ["forecast", "actual"], "as": ["series", "value"]},
                     # bỏ giờ chưa chấm điểm hoặc luồng dừng (cả thành phố 0 chuyến)
-                    {
-                        "calculate": "datum.kind === 'forecast' ? datum.b.p.value"
-                        " : datum.b.a.value > 0 ? datum.b.a.value : null",
-                        "as": "value",
-                    },
-                    {"filter": "isValid(datum.value)"},
-                    {
-                        "calculate": "datum.kind === 'actual' ? 'actual'"
-                        " : 'forecast ' + datum.b.key",
-                        "as": "series",
-                    },
-                    {
-                        "aggregate": [{"op": "max", "field": "value", "as": "value"}],
-                        "groupby": ["hour", "series"],
-                    },
-                    *gaps("datum.hour", 1.5 * HOUR_MS, "series"),
+                    {"filter": "datum.value > 0"},
+                    *gaps("datum.at", 1.5 * HOUR_MS, "series"),
                 ],
             ),
+            width=24,
         ),
         Panel(
-            "Precision@10 of recommendations",
+            "Forecast error per hour, last 3 simulated days (WAPE %)",
+            "When is the forecast least accurate?",
+            line(
+                es(
+                    "ml-forecast-error",
+                    size=1000,
+                    sort=[{"processed_at": "desc"}],
+                    where=[term("horizon", 1)],
+                ),
+                "WAPE (%)",
+                HITS,
+                [
+                    # wape rỗng khi thực tế bằng 0 (luồng dừng)
+                    {"filter": f"isValid({src('wape')})"},
+                    *recent(ny(src("window_start")), 72),
+                    {"calculate": f"{src('wape')} * 100", "as": "value"},
+                ],
+                axis={"format": "%b %d %H:%M", "tickCount": 6},
+                gap=1.5 * HOUR_MS,
+            ),
+            width=24,
+        ),
+        Panel(
+            "Precision@10, last 3 simulated days (%)",
             "How often do recommendations match real demand?",
             line(
                 es(
@@ -1363,56 +1780,23 @@ K3 = Dashboard(
                         )
                     },
                 ),
-                "key",
-                "value",
-                "Precision@10",
+                "% of 10 zones correct",
                 transform=[
-                    {"calculate": "datum.m.value", "as": "value"},
-                    {"filter": "isValid(datum.value) && datum.a.value > 0"},
+                    {"filter": "isValid(datum.m.value) && datum.a.value > 0"},
+                    *recent(ny(), 72),
+                    {"calculate": "datum.m.value * 100", "as": "value"},
                 ],
+                axis={"format": "%b %d %H:%M", "tickCount": 6},
                 gap=1.5 * HOUR_MS,
+                scale={"domain": [0, 100]},
             ),
+            width=24,
         ),
         Panel(
-            "Forecast error, 1 hour ahead (WAPE %, capped at 100)",
+            "Model drift: 24-hour WAPE, last 7 simulated days (%)",
             "Is the error above the retraining limit?",
-            line(
-                es(
-                    "ml-forecast-error",
-                    size=1000,
-                    sort=[{"processed_at": "desc"}],
-                    where=[term("horizon", 1)],
-                ),
-                "_source.window_start",
-                "wape",
-                "WAPE (%)",
-                HITS,
-                [
-                    # wape rỗng khi thực tế bằng 0 (luồng dừng)
-                    {"filter": f"isValid({src('wape')})"},
-                    {"calculate": f"min({src('wape')} * 100, 100)", "as": "wape"},
-                    {"calculate": src("model_name"), "as": "model"},
-                ],
-                series="model",
-                colors=["lightgbm", "baseline"],
-                gap=1.5 * HOUR_MS,
-            ),
-        ),
-        Panel(
-            "Model drift: 24-hour WAPE (%)",
-            "Is the model getting worse?",
-            line(
-                es("ml-drift-alerts*", size=500, sort=[{"processed_at": "desc"}]),
-                "_source.window_start",
-                "wape",
-                "WAPE 24h (%)",
-                HITS,
-                [
-                    {"filter": f"isValid({src('wape_24h')})"},
-                    {"calculate": f"{src('wape_24h')} * 100", "as": "wape"},
-                ],
-                gap=1.5 * HOUR_MS,
-            ),
+            drift_chart(),
+            width=24,
         ),
     ],
     controls=[("dispatch-recommendations", "borough", "Borough")],
@@ -1420,45 +1804,59 @@ K3 = Dashboard(
 
 
 # ---------- K4: crawler và nguồn ----------
-SOURCES = ["curb", "cmt", "mh", "portal"]
-REASON_NAMES = ["invalid_value", "column_count", "invalid_xml"]
+REASON_NAMES = ["invalid value", "column count", "invalid xml"]
+
+
+def per_5m(name, **aggs):
+    """Bucket 5 phút; bỏ bucket rỗng để khung giờ dài không vượt max_buckets của ES."""
+    bucket = histogram(name, "5m", **aggs)
+    bucket["date_histogram"]["min_doc_count"] = 1
+    return bucket
+
+
+# bucket đầu và cuối chưa đủ 5 phút
+WHOLE_5M = [
+    {
+        "joinaggregate": [
+            {"op": "min", "field": "key", "as": "first"},
+            {"op": "max", "field": "key", "as": "last"},
+        ]
+    },
+    {"filter": "datum.key > datum.first && datum.key < datum.last"},
+]
 K4 = Dashboard(
     4,
     "Crawlers & Data Sources",
     [
         notes(
-            "- Time axes use real time.",
+            "- Time axes use real time; the default window is the last 3 hours.",
+            "- `mh` sends only a few trips per hour, so it stays close to zero.",
             "- HTTP errors are injected on purpose; the crawlers retry automatically.",
             "- Gaps appear only when a source no longer keeps the data.",
             "- Corrections and cancellations replace the original trip.",
         ),
         Panel(
-            "Trips received by source (trips/hour)",
+            "Trips received by source (trips/minute)",
             "Is every source sending data?",
             chart(
-                data(
-                    es(
-                        "realtime-trips",
-                        {
-                            "chart": histogram(
-                                "processed_at",
-                                "hour",
-                                s=terms("source", 5),
-                            )
-                        },
-                    )
-                ),
-                {"type": "line", "point": {"size": 10}},
+                data(es("realtime-trips", {"chart": per_5m("processed_at", s=terms("source", 5))})),
+                {"type": "line", "point": {"size": 14}},
                 {
-                    "x": t("key", "Real time"),
+                    "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
                     "detail": SEGMENT,
-                    "y": q("value", "Trips/hour", ",.0f"),
-                    "color": color("source", "Source", SOURCES[:3]),
-                    "tooltip": [t("key"), n("source", "Source"), q("value", "Trips", ",.0f")],
+                    "y": q("value", "Trips/minute", ",.0f"),
+                    "color": color("source", "Source", ["curb", "cmt", "mh"]),
+                    "tooltip": [
+                        {**t("key"), "format": "%b %d %H:%M"},
+                        n("source", "Source"),
+                        q("value", "Trips/minute", ",.1f"),
+                    ],
                 },
                 [
-                    *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count"),
-                    *gaps("datum.key", 1.5 * HOUR_MS, "source"),
+                    *WHOLE_5M,
+                    *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count / 5"),
+                    # mh có thể vắng vài khoảng 5 phút vì ít chuyến
+                    *gaps("datum.key", 3 * 300_000, "source"),
                 ],
             ),
             width=32,
@@ -1503,66 +1901,35 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Crawl lag by source (s)",
-            "Which source is falling behind?",
+            "Curb API crawl lag (simulated minutes)",
+            "Is the crawler keeping up with the API?",
             chart(
                 data(
                     es(
                         "crawler-metrics",
-                        {
-                            "chart": histogram(
-                                "@timestamp",
-                                "hour",
-                                s=terms("source", 5, m=mean("crawl_lag_seconds")),
-                            )
-                        },
+                        {"chart": per_5m("@timestamp", m=mean("crawl_lag_seconds"))},
+                        where=[term("source", "curb")],
                     )
                 ),
-                {"type": "line", "point": {"size": 10}},
                 {
-                    "x": t("key", "Real time"),
+                    "type": "line",
+                    "point": {"size": 14, "color": COLORS["curb"]},
+                    "color": COLORS["curb"],
+                },
+                {
+                    "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
                     "detail": SEGMENT,
-                    "y": q("value", "Seconds"),
-                    "color": color("source", "Source", SOURCES),
-                    "tooltip": [t("key"), n("source", "Source"), q("value", "Seconds", ",.0f")],
+                    "y": q("value", "Simulated minutes"),
+                    "tooltip": [
+                        {**t("key"), "format": "%b %d %H:%M"},
+                        q("value", "Simulated minutes", ",.1f"),
+                    ],
                 },
                 [
-                    *flat("s.buckets", source="datum.b.key", value="datum.b.m.value"),
-                    {"filter": "isValid(datum.value)"},
-                    *gaps("datum.key", 1.5 * HOUR_MS, "source"),
-                ],
-            ),
-        ),
-        Panel(
-            "Catch-up backlog (simulated s)",
-            "Have the crawlers recovered from outages?",
-            chart(
-                data(
-                    es(
-                        "crawler-metrics",
-                        {
-                            "chart": histogram(
-                                "@timestamp",
-                                "hour",
-                                s=terms(
-                                    "source",
-                                    5,
-                                    m={"max": {"field": "catchup_backlog_seconds"}},
-                                ),
-                            )
-                        },
-                    )
-                ),
-                {"type": "area", "opacity": 0.7},
-                {
-                    "x": t("key", "Real time"),
-                    "y": q("value", "Backlog (s)"),
-                    "color": color("source", "Source", SOURCES),
-                    "tooltip": [t("key"), n("source", "Source"), q("value", "Seconds", ",.0f")],
-                },
-                [
-                    *flat("s.buckets", source="datum.b.key", value="datum.b.m.value"),
-                    {"filter": "isValid(datum.value)"},
+                    *WHOLE_5M,
+                    {"calculate": "datum.m.value / 60", "as": "value"},
+                    {"filter": "isValid(datum.m.value)"},
+                    *gaps("datum.key", 1.5 * 300_000),
                 ],
             ),
         ),
@@ -1578,7 +1945,7 @@ K4 = Dashboard(
                     "color": palette("reason", "Reason", *REASON_NAMES),
                     "tooltip": [n("key", "Source"), n("reason", "Reason"), q("value", "Records")],
                 },
-                flat("r.buckets", reason="datum.b.key", value="datum.b.doc_count"),
+                flat("r.buckets", reason=words("datum.b.key"), value="datum.b.doc_count"),
             ),
         ),
         Panel(
@@ -1593,7 +1960,15 @@ K4 = Dashboard(
                                 "source",
                                 5,
                                 voided={"filter": term("record_status", "voided")},
-                                fixed={"filter": {"range": {"record_version": {"gt": 1}}}},
+                                # huỷ cũng tăng version: không đếm vào phần đã sửa
+                                fixed={
+                                    "filter": {
+                                        "bool": {
+                                            "filter": {"range": {"record_version": {"gt": 1}}},
+                                            "must_not": term("record_status", "voided"),
+                                        }
+                                    }
+                                },
                             )
                         },
                     )
@@ -1616,9 +1991,9 @@ K4 = Dashboard(
             ),
         ),
         Panel(
-            "Reconciliation with source ground truth (records)",
+            "Reconciliation with the source, first replay week (records)",
             "Does the crawled data match the source?",
-            chart(
+            table(
                 data(
                     es(
                         "crawler-reconcile",
@@ -1628,41 +2003,83 @@ K4 = Dashboard(
                                 5,
                                 expected=total("expected"),
                                 missing=total("missing"),
+                                extra=total("extra"),
+                                wrong=total("wrong_final_version"),
                                 duplicates=total("duplicates"),
                                 corrupt=total("corrupt_in_dlq"),
-                                wrong=total("wrong_final_version"),
                             )
                         },
+                        time=False,
                     )
                 ),
-                "bar",
-                {
-                    "y": n("key", "Source"),
-                    "x": q("value", "Records"),
-                    "color": palette("kind", "Type", "duplicates", "corrupt", "wrong", "missing"),
-                    "tooltip": [
-                        n("key", "Source"),
-                        n("kind", "Type"),
-                        q("value", "Records"),
-                        q("expected.value", "Expected", ",.0f"),
-                    ],
-                },
                 [
-                    {"fold": ["missing", "duplicates", "corrupt", "wrong"], "as": ["kind", "_k"]},
-                    {"calculate": "datum[datum.kind].value", "as": "value"},
+                    ("key", "Source", 12),
+                    ("expected", "Expected", 14, "right"),
+                    ("missing", "Missing", 12, "right"),
+                    ("extra", "Extra", 11, "right"),
+                    ("wrong", "Wrong version", 17, "right"),
+                    ("duplicates", "Duplicates removed", 19, "right"),
+                    ("corrupt", "Corrupt, rejected", 17, "right"),
                 ],
+                [
+                    {"calculate": "datum.expected.value", "as": "order"},
+                    *(
+                        {"calculate": f"format(datum.{name}.value, ',.0f')", "as": name}
+                        for name in (
+                            "expected",
+                            "missing",
+                            "extra",
+                            "wrong",
+                            "duplicates",
+                            "corrupt",
+                        )
+                    ),
+                ],
+                rows=5,
+                sort=[{"field": "order", "order": "descending"}],
             ),
+            width=32,
         ),
         Panel(
-            "Unrecoverable data gaps",
+            "Catch-up after Curb API outages (whole replay)",
+            "Have the crawlers recovered from outages?",
+            stat(
+                data(
+                    es(
+                        "crawler-metrics",
+                        {
+                            "chart": terms(
+                                "source",
+                                5,
+                                started=total("catchup_jobs_started"),
+                                done=total("catchup_jobs_done"),
+                                records=total("catchup_records"),
+                            )
+                        },
+                        time=False,
+                        where=[term("source", "curb")],
+                    )
+                ),
+                [
+                    {
+                        "calculate": "[datum.done.value + ' / ' + datum.started.value"
+                        " + ' jobs done', format(datum.records.value, ',') + ' trips']",
+                        "as": "label",
+                    }
+                ],
+            ),
+            height=9,
+        ),
+        Panel(
+            "Unrecoverable data gaps (whole replay)",
             "Which source lost data, and when?",
             table(
-                data(es("crawler-gaps", size=20, sort=[{"@timestamp": "desc"}]), HITS),
+                data(es("crawler-gaps", size=20, time=False, sort=[{"@timestamp": "desc"}]), HITS),
                 [
-                    ("source", "Source", 0, 8),
-                    ("start", "From (simulated)", 60, 16),
-                    ("end", "To", 180, 16),
-                    ("reason", "Reason", 300, 40),
+                    ("source", "Source", 12),
+                    ("start", "From (simulated)", 25),
+                    ("end", "To (simulated)", 25),
+                    ("reason", "Reason", 38),
                 ],
                 [
                     {"calculate": src("source"), "as": "source"},
@@ -1681,6 +2098,7 @@ K4 = Dashboard(
             height=9,
         ),
     ],
+    time_from="now-3h",
 )
 
 
@@ -1708,14 +2126,14 @@ K5 = Dashboard(
             table(
                 data(es("batch-runs", size=10, sort=[{"started_at": "desc"}]), HITS),
                 [
-                    ("run_id", "Run", 0, 34),
-                    ("status", "Status", 230, 9),
-                    ("started_at", "Started (UTC)", 300, 16),
-                    ("minutes", "Minutes", 410, 6),
-                    ("batch_cutoff", "Cutoff", 460, 16),
+                    ("started_at", "Started (UTC)", 24),
+                    ("trigger", "Trigger", 18),
+                    ("status", "Status", 16),
+                    ("minutes", "Minutes", 14, "right"),
+                    ("batch_cutoff", "Cutoff (simulated)", 28),
                 ],
                 [
-                    {"calculate": src("run_id"), "as": "run_id"},
+                    {"calculate": f"split({src('run_id')}, '__')[0]", "as": "trigger"},
                     {"calculate": src("status"), "as": "status"},
                     when("started_at"),
                     when("batch_cutoff"),
@@ -1726,16 +2144,16 @@ K5 = Dashboard(
                         "as": "minutes",
                     },
                 ],
+                tones={"status": {"success": GOOD, "failed": BAD}},
             ),
             width=32,
-            height=10,
         ),
         Panel(
             "Current cutoff and serving indices",
             "What does each layer serve?",
             table(
                 data(es("lambda-state", size=5, sort=[{"updated_at": "desc"}]), HITS),
-                [("k", "Item", 0, 12), ("v", "Value", 90, 60)],
+                [("item", "Item", 32), ("v", "Value", 68)],
                 [
                     {
                         "fold": [
@@ -1747,7 +2165,19 @@ K5 = Dashboard(
                         ],
                         "as": ["k", "_k"],
                     },
-                    {"calculate": "datum._source[datum.k]", "as": "v"},
+                    {
+                        "calculate": "{batch_cutoff: 'Batch cutoff', batch_index: 'Batch index',"
+                        " realtime_index: 'Real-time index', kpi_index: 'KPI index',"
+                        " updated_at: 'Updated (UTC)'}[datum.k]",
+                        "as": "item",
+                    },
+                    # bỏ hậu tố mã phiên bản của index, rút gọn thời điểm
+                    {
+                        "calculate": "test(/^20/, datum._source[datum.k])"
+                        " ? replace(substring(datum._source[datum.k], 0, 16), 'T', ' ')"
+                        " : replace(datum._source[datum.k], /-r[0-9a-f]{20,}$/, '')",
+                        "as": "v",
+                    },
                 ],
                 rows=5,
             ),
@@ -1771,19 +2201,24 @@ K5 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("level", "Level", 0, 6),
-                    ("period", "Period", 50, 8),
-                    ("source", "Source", 110, 8),
-                    ("check", "Check", 165, 24),
-                    ("worst", "Max", 315, 6),
-                    ("runs", "Runs", 360, 5),
+                    ("level", "Level", 11),
+                    ("period", "Month", 12),
+                    ("source", "Source", 12),
+                    ("check", "Check", 38),
+                    ("worst", "Highest value", 15, "right"),
+                    ("runs", "Runs", 12, "right"),
                 ],
                 [
                     {"filter": f"{src('kind')} === 'issue'"},
                     {"calculate": src("level"), "as": "level"},
                     {"calculate": src("period"), "as": "period"},
                     {"calculate": f"replace({src('source')}, 'tlc_', '')", "as": "source"},
-                    {"calculate": src("check"), "as": "check"},
+                    {
+                        "calculate": f"replace(replace({src('check')}, 'flag:', 'share of '),"
+                        " 'psi:', 'distribution shift of ')",
+                        "as": "check",
+                    },
+                    {"calculate": words("datum.check"), "as": "check"},
                     {"calculate": src("value"), "as": "value"},
                     {"calculate": f"{src('level')} === 'error' ? 0 : 1", "as": "order"},
                     # mỗi lần chạy batch lặp lại cùng cảnh báo: gộp và đếm số lần
@@ -1798,16 +2233,15 @@ K5 = Dashboard(
                 ],
                 rows=12,
                 sort=[{"field": "order"}, {"field": "period"}],
+                tones={"level": {"error": BAD}},
             ),
-            height=22,
+            width=32,
         ),
         Panel(
-            "Quality gate runs",
+            "Quality gate runs (all time)",
             "How many runs passed the gate?",
-            chart(
+            stat(
                 data(es("dq-checks", {"chart": terms("status.keyword", 5)})),
-                {"type": "text", "fontSize": 44, "fontWeight": "bold", "color": "#8a94a6"},
-                {"text": n("label", "Passed")},
                 [
                     {"calculate": "datum.key === 'success' ? datum.doc_count : 0", "as": "ok"},
                     {
@@ -1819,7 +2253,6 @@ K5 = Dashboard(
                     {"calculate": "datum.ok + ' / ' + datum.all + ' passed'", "as": "label"},
                 ],
             ),
-            width=16,
         ),
     ],
 )
@@ -1890,8 +2323,7 @@ K6 = Dashboard(
                     *flat("h.buckets", hour="datum.b.key", value="datum.b.m.value"),
                     {"filter": f"datum.b.trips.value >= {MIN_TRIPS}"},
                 ],
-                scheme="greens",
-                xsort="ascending",
+                scale={"scheme": "greens", "zero": False},
             ),
             width=32,
         ),
@@ -1922,9 +2354,9 @@ K6 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 10}},
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
+                    "x": HOUR_AXIS,
                     "y": q("value", "$/min", ".2f"),
-                    "color": palette("area", "Area", "airport", "other"),
+                    "color": palette("area", "Pickup zone", "airport", "other"),
                     "tooltip": [{"field": "hour"}, n("area", "Area"), q("value", "$/min", ".2f")],
                 },
                 [
@@ -1932,6 +2364,7 @@ K6 = Dashboard(
                     *flat("bucket.h.buckets", hour="datum.b.key", value="datum.b.m.value"),
                 ],
             ),
+            width=24,
         ),
         Panel(
             "Best-paying zones, 100+ trips: estimate and 95% interval ($/min)",
@@ -1951,7 +2384,8 @@ K6 = Dashboard(
                     "y": n(
                         "label",
                         "Zone · hour · day type",
-                        {"field": "mid", "op": "max", "order": "descending"},
+                        # cùng tiêu chí với truy vấn: cận dưới cao nhất
+                        {"field": "low", "op": "max", "order": "descending"},
                     ),
                     "tooltip": [
                         n("label", "Zone · hour"),
@@ -1963,8 +2397,8 @@ K6 = Dashboard(
                 },
                 [
                     {
-                        "calculate": f"{src('zone_name')} + ' · ' + {src('hour')} + 'h · '"
-                        f" + {src('day_type')}",
+                        "calculate": f"{src('zone_name')} + ' · ' + format({src('hour')}, '02d')"
+                        f" + ':00 · ' + {src('day_type')}",
                         "as": "label",
                     },
                     {"calculate": src("ci_low"), "as": "low"},
@@ -1974,7 +2408,7 @@ K6 = Dashboard(
                 ],
                 layer=[
                     {
-                        "mark": {"type": "rule", "strokeWidth": 2, "color": "#8a94a6"},
+                        "mark": {"type": "rule", "strokeWidth": 2, "color": MUTED},
                         "encoding": {
                             "x": {**q("low", "$/min"), "scale": {"zero": False}},
                             "x2": {"field": "high"},
@@ -2001,7 +2435,7 @@ K6 = Dashboard(
                 ),
                 "bar",
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
+                    "x": HOUR_AXIS,
                     "y": q("mph", "mph", ".1f"),
                     "tooltip": [{"field": "hour"}, q("mph", "mph", ".1f")],
                 },
@@ -2019,7 +2453,6 @@ K6 = Dashboard(
                     {"calculate": "datum.miles / max(datum.minutes / 60, 0.001)", "as": "mph"},
                 ],
             ),
-            width=24,
         ),
         Panel(
             "Tip rate by pickup hour, card trips (% of fare)",
@@ -2028,8 +2461,8 @@ K6 = Dashboard(
                 data(by_hour([CARD], tip=total("tip_amount"), fare=total("fare_amount"))),
                 {"type": "line", "point": True},
                 {
-                    "x": {"field": "hour", "type": "ordinal", "title": "Hour"},
-                    "y": q("pct", "% fare", ".1f"),
+                    "x": HOUR_AXIS,
+                    "y": {**q("pct", "% of fare", ".0f"), "scale": {"zero": False}},
                     "tooltip": [{"field": "hour"}, q("pct", "Tip %", ".1f")],
                 },
                 [
@@ -2067,8 +2500,9 @@ K6 = Dashboard(
                         "ops": ["sum", "sum"],
                         "as": ["trips", "none"],
                     },
+                    {"filter": f"datum.trips >= {MIN_TRIPS}"},
                 ],
-                "datum.borough",
+                "datum.borough + ' (' + format(datum.trips, '.3~s') + ' trips)'",
                 "100 * datum.none / datum.trips",
                 "% without tip",
                 ".1f",
@@ -2088,12 +2522,18 @@ K6 = Dashboard(
                     {"type": "line"},
                     {
                         "x": t("key", "Month"),
-                        "y": q("value", "% fare", ".1f"),
+                        "y": {**q("value", "% of fare", ".0f"), "scale": {"zero": False}},
                         "tooltip": [t("key"), q("value", "Tip %", ".1f")],
                     },
-                    [{"calculate": "datum.m.value * 100", "as": "value"}],
+                    [
+                        # tháng chứa batch_cutoff chưa đủ ngày
+                        {"joinaggregate": [{"op": "max", "field": "key", "as": "last"}]},
+                        {"filter": "datum.key < datum.last"},
+                        {"calculate": "datum.m.value * 100", "as": "value"},
+                    ],
                 )
             ),
+            width=48,
         ),
     ],
     controls=[("batch-earnings_zone_hour", "borough", "Borough")],
@@ -2102,6 +2542,11 @@ K6 = Dashboard(
 
 # ---------- K7: gian lận và bất thường ----------
 TRIP_ALERT = term("kind.keyword", "trip")
+# zone không có trên bản đồ (zone_points)
+ZONE_NAME = (
+    "datum.z ? datum.z._source.zone : datum.key === 1 ? 'Newark Airport'"
+    " : datum.key === 265 ? 'Outside NYC' : 'Unknown zone'"
+)
 K7 = Dashboard(
     7,
     "Suspicious Trips & Anomalies",
@@ -2109,6 +2554,8 @@ K7 = Dashboard(
         notes(
             "- Score = number of quality rules a trip breaks, such as speed, amount or distance.",
             "- Unusual days are explained by holidays, weather or policy changes where possible.",
+            "- 17–18 Sep 2022: trips are missing from the TLC file, demand did not really fall.",
+            "- March 2020 (COVID-19) and days next to holidays are shown as unexplained.",
             height=18,
         ),
         Panel(
@@ -2125,11 +2572,11 @@ K7 = Dashboard(
                     HITS,
                 ),
                 [
-                    ("score", "Score", 0, 4),
-                    ("trip", "Trip ID", 40, 18),
-                    ("when", "Simulated time", 160, 16),
-                    ("zone", "Pickup zone", 270, 22),
-                    ("rules", "Rules", 420, 50),
+                    ("score", "Score", 7, "right"),
+                    ("when", "Simulated time", 17),
+                    ("zone", "Pickup zone", 20),
+                    ("rules", "Broken rules", 38),
+                    ("trip", "Trip ID", 18),
                 ],
                 [
                     {"calculate": f"length({src('rules')})", "as": "score"},
@@ -2138,10 +2585,10 @@ K7 = Dashboard(
                         "calculate": f"replace(substring({src('window_start')}, 0, 16), 'T', ' ')",
                         "as": "when",
                     },
-                    {"calculate": f"join({src('rules')}, ', ')", "as": "rules"},
+                    {"calculate": words(f"join({src('rules')}, ', ')"), "as": "rules"},
                     {"calculate": src("zone_id"), "as": "key"},
                     zone_lookup(),
-                    {"calculate": "datum.z ? datum.z._source.zone : datum.key", "as": "zone"},
+                    {"calculate": ZONE_NAME, "as": "zone"},
                 ],
                 rows=12,
                 sort=[
@@ -2153,7 +2600,7 @@ K7 = Dashboard(
             height=18,
         ),
         Panel(
-            "Flagged trips by source (%)",
+            "Flagged trips by source (% of its trips, live replay)",
             "Which source has more suspicious trips?",
             bars(
                 es(
@@ -2162,24 +2609,12 @@ K7 = Dashboard(
                 ),
                 "% of trips",
                 "100 * datum.f.doc_count / datum.doc_count",
-                "Source",
-                SOURCES,
-            ),
-            height=18,
-        ),
-        Panel(
-            "Suspicious trips by pickup zone, top 15",
-            "Where are suspicious trips concentrated?",
-            zone_bars(
-                es("realtime-alerts", {"chart": terms("zone_id", 15)}, where=[TRIP_ALERT]),
-                [zone_lookup()],
-                "datum.z ? datum.z._source.zone : 'zone ' + datum.key",
-                "datum.doc_count",
-                "Trips",
+                "datum.key + ' (' + format(datum.doc_count, '.3~s') + ' trips)'",
+                fmt=".1f",
             ),
         ),
         Panel(
-            "Suspicious trips over time",
+            "Suspicious trips per hour, last 7 simulated days",
             "Do suspicious trips follow a daily pattern?",
             line(
                 es(
@@ -2187,17 +2622,31 @@ K7 = Dashboard(
                     {"chart": histogram("window_start", "hour")},
                     where=[TRIP_ALERT],
                 ),
-                "key",
-                "doc_count",
-                "Trips",
-                # giờ 0 cảnh báo là lúc luồng dừng
-                transform=[{"filter": "datum.doc_count > 0"}],
+                "Trips/hour",
+                transform=[
+                    # giờ 0 cảnh báo là lúc luồng dừng; giờ cuối chưa đủ 60 phút
+                    {"filter": "datum.doc_count > 0"},
+                    *recent(ny(), 7 * 24),
+                    {"filter": "+datum.at < +datum._end"},
+                    {"calculate": "datum.doc_count", "as": "value"},
+                ],
                 gap=1.5 * HOUR_MS,
             ),
             width=32,
         ),
         Panel(
-            "Unusual days, city-wide (daily z-score)",
+            "Suspicious trips by pickup zone, top 12",
+            "Where are suspicious trips concentrated?",
+            zone_bars(
+                es("realtime-alerts", {"chart": terms("zone_id", 12)}, where=[TRIP_ALERT]),
+                [zone_lookup()],
+                ZONE_NAME,
+                "datum.doc_count",
+                "Trips",
+            ),
+        ),
+        Panel(
+            "Unusual days, city-wide (z-score: distance from normal)",
             "Which days were unusual, and why?",
             chart(
                 data(
@@ -2242,7 +2691,7 @@ K7 = Dashboard(
             width=32,
         ),
         Panel(
-            "Largest unexplained anomalies",
+            "Largest anomalies without a known cause",
             "Which days need investigation?",
             table(
                 data(
@@ -2266,39 +2715,61 @@ K7 = Dashboard(
                     ),
                     HITS,
                 ),
-                [("day", "Date", 0, 10), ("z", "z", 90, 6), ("pk", "Actual / expected", 150, 22)],
+                [
+                    ("day", "Date", 28),
+                    ("z", "z-score", 20, "right"),
+                    ("pk", "Actual", 26, "right"),
+                    ("exp", "Expected", 26, "right"),
+                ],
                 [
                     {"calculate": f"substring({src('window_start')}, 0, 10)", "as": "day"},
                     {"calculate": f"format({src('z_score')}, '.1f')", "as": "z"},
-                    {
-                        "calculate": f"format({src('pickups')}, ',.0f') + ' / '"
-                        f" + format({src('expected')}, ',.0f')",
-                        "as": "pk",
-                    },
+                    {"calculate": f"format({src('pickups')}, ',.0f')", "as": "pk"},
+                    {"calculate": f"format({src('expected')}, ',.0f')", "as": "exp"},
                 ],
             ),
         ),
         Panel(
-            "Demand alerts by direction",
+            "Demand alerts per day, last 7 full simulated days",
             "Are alerts mostly above or below normal?",
             chart(
                 data(
                     es(
                         "realtime-alerts",
-                        {"chart": histogram("window_start", "hour", d=terms("direction", 2))},
+                        {"chart": histogram("window_start", "day", d=terms("direction", 2))},
                         where=[term("kind.keyword", "demand")],
                     )
                 ),
                 "bar",
                 {
-                    "x": t("key", "Simulated time"),
-                    "y": q("value", "Alerts"),
-                    "color": palette("dir", "Direction", "low", "high"),
-                    "tooltip": [t("key"), n("dir", "Direction"), q("value", "Alerts")],
+                    "x": {
+                        **n("day", "Simulated day", {"field": "at", "op": "min"}),
+                        "axis": {"labelAngle": 0},
+                    },
+                    "y": {
+                        **q("signed", "Alerts (below normal ↓, above normal ↑)"),
+                        "axis": {"labelExpr": "format(abs(datum.value), ',')"},
+                    },
+                    "color": palette("dir", None, "below normal", "above normal"),
+                    "tooltip": [
+                        n("day", "Day"),
+                        n("dir", "Demand"),
+                        q("value", "Alerts", ",.0f"),
+                    ],
                 },
-                flat("d.buckets", dir="datum.b.key", value="datum.b.doc_count"),
+                [
+                    *recent(ny(), 8 * 24),
+                    {"filter": "+datum.at < +datum._end"},
+                    {"calculate": "timeFormat(datum.at, '%b %d')", "as": "day"},
+                    *flat(
+                        "d.buckets",
+                        dir="datum.b.key === 'low' ? 'below normal' : 'above normal'",
+                        value="datum.b.doc_count",
+                        signed="datum.b.key === 'low' ? -datum.b.doc_count : datum.b.doc_count",
+                    ),
+                ],
             ),
-            width=48,
+            width=32,
         ),
     ],
 )
@@ -2327,14 +2798,13 @@ K8 = Dashboard(
             "Shared conventions",
             markdown=CONVENTIONS,
             width=16,
-            height=22,
         ),
         Panel(
             "Events marked on charts",
             "Which events do the dashed lines show?",
             table(
                 {"values": [{"date": d, "label": label} for d, label in EVENTS]},
-                [("date", "Date", 0, 10), ("label", "Events", 90, 30)],
+                [("date", "Date", 40), ("label", "Event", 60)],
             ),
             width=12,
         ),
@@ -2343,7 +2813,11 @@ K8 = Dashboard(
             "Which causes are most common?",
             table(
                 data(es("events", {"chart": terms("reason", 15)})),
-                [("key", "Cause", 0, 40), ("events", "Events", 260, 10), ("pct", "Share", 340, 8)],
+                [
+                    ("cause", "Cause", 60),
+                    ("events", "Events", 20, "right"),
+                    ("pct", "Share", 20, "right"),
+                ],
                 [
                     {
                         "type": "joinaggregate",
@@ -2351,6 +2825,7 @@ K8 = Dashboard(
                         "fields": ["doc_count"],
                         "as": ["total"],
                     },
+                    {"calculate": words("datum.key"), "as": "cause"},
                     {"calculate": "format(datum.doc_count, ',')", "as": "events"},
                     {"calculate": "format(datum.doc_count / datum.total, '.2%')", "as": "pct"},
                 ],
@@ -2389,7 +2864,7 @@ DASHBOARDS = [K0, K1, K2, K3, K4, K5, K6, K7, K8]
 
 # ---------- saved objects ----------
 def view_id(index):
-    return "nyc-taxi-" + index.replace("*", "")
+    return "nyc-taxi-" + index.replace("*", "").replace(",", "-")
 
 
 def urls(spec):
