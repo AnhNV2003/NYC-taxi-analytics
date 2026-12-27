@@ -1013,12 +1013,49 @@ K0 = Dashboard(
             width=32,
         ),
         Panel(
-            "Trips received by source (live replay)",
-            "Which source sends the most trips?",
-            bars(
-                es("realtime-trips", {"chart": terms("source", 10)}),
-                "Trips",
-                colors=["curb", "cmt", "mh"],
+            "Trips per day by source, last 14 simulated days",
+            "How many trips does each source send per day? The pale bar is the day in progress.",
+            chart(
+                data(
+                    es(
+                        "realtime-trips",
+                        {"chart": live_buckets("pickup_datetime", "day", s=terms("source", 5))},
+                        time=False,
+                        where=[term("record_status", "active")],
+                    )
+                ),
+                "bar",
+                {
+                    "x": {
+                        "field": "day",
+                        "type": "ordinal",
+                        "title": "Pickup date (New York)",
+                        # hàng trên là ngày, hàng dưới là tháng ở ngày đầu và ngày 01
+                        "axis": {
+                            "labelExpr": "[substring(datum.label, 8, 10),"
+                            " datum.index === 0 || substring(datum.label, 8, 10) === '01'"
+                            " ? timeFormat(toDate(datum.label + 'T00:00:00'), '%b') : '']",
+                            "labelAngle": 0,
+                            "labelOverlap": False,
+                        },
+                    },
+                    "y": q("value", "Trips/day", ",.0f"),
+                    "color": color("source", "Source", ["curb", "cmt", "mh"]),
+                    "opacity": {
+                        "condition": {"test": "+datum.at === +datum._end", "value": 0.45},
+                        "value": 1,
+                    },
+                    "tooltip": [
+                        n("day", "Pickup date"),
+                        n("source", "Source"),
+                        q("value", "Trips", ",.0f"),
+                    ],
+                },
+                [
+                    *recent(ny(), 14 * 24),
+                    {"calculate": "substring(datum.key_as_string, 0, 10)", "as": "day"},
+                    *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count"),
+                ],
             ),
         ),
         Panel(
@@ -3242,12 +3279,12 @@ PANEL_ERRORS = """() => [...document.querySelectorAll('[data-test-subj="embeddab
 
 
 def shrink(path, width):
-    """Thu nhỏ và nén palette để ảnh trong repo nhẹ."""
+    """Thu nhỏ ảnh; không giảm số màu vì ô chú giải nhỏ sẽ sai màu."""
     from PIL import Image
 
     image = Image.open(path).convert("RGB")
     image.thumbnail((width, 4000))
-    image.quantize(colors=128).save(path, optimize=True)
+    image.save(path, optimize=True)
 
 
 def screenshot(base, since, until, boards):

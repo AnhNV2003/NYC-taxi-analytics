@@ -60,12 +60,12 @@ Toàn cảnh:
 - **Cách đọc:** Mỗi cột là một tháng. Xanh do batch phục vụ, đỏ do speed layer phục vụ.
 - **Điều rút ra:** Giảm từ khoảng 12 triệu xuống 0,24 triệu chuyến/tháng vì COVID, rồi quanh 3 triệu. Phần đỏ chỉ có ở tháng mới nhất.
 
-### Trips received by source (live replay)
+### Trips per day by source, last 14 simulated days
 
-<img src="figures/dashboards/panels/k0-2.png" width="720" alt="Trips received by source (live replay)">
+<img src="figures/dashboards/panels/k0-2.png" width="720" alt="Trips per day by source, last 14 simulated days">
 
-- **Cách đọc:** Tổng số chuyến nhận được từ đầu đợt phát lại.
-- **Điều rút ra:** `curb` gần gấp 3 lần `cmt`. `mh` chỉ vài chuyến mỗi ngày.
+- **Cách đọc:** Mỗi cột là một ngày đón khách trong dataset, màu là nguồn. Cột nhạt cuối cùng là ngày đang chạy, chưa đủ chuyến. Mỗi chuyến chỉ thuộc một nguồn; chuyến đã huỷ không tính.
+- **Điều rút ra:** Khoảng 85–127 nghìn chuyến mỗi ngày, `curb` gần gấp 3 lần `cmt`. `mh` chỉ vài chục chuyến mỗi ngày nên không thấy trên cột, rê chuột để xem số.
 
 ### Speed layer throughput, last 40 simulated hours (trips/s)
 
