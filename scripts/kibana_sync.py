@@ -471,6 +471,17 @@ def value_label(fmt=",.0f", **mark):
     }
 
 
+def top_rows(count):
+    """Giữ `count` dòng có `value` lớn nhất."""
+    return [
+        {
+            "window": [{"op": "row_number", "as": "rank"}],
+            "sort": [{"field": "value", "order": "descending"}],
+        },
+        {"filter": f"datum.rank <= {count}"},
+    ]
+
+
 def bars(
     url,
     title,
@@ -478,19 +489,26 @@ def bars(
     label="datum.key",
     colors=None,
     fmt=",.0f",
+    steps=(),
+    top=None,
 ):
-    """Bar ngang từ bucket terms, có ghi giá trị; value/label là biểu thức Vega trên bucket."""
+    """Bar ngang từ bucket terms, có ghi giá trị; value/label là biểu thức Vega trên bucket.
+
+    steps: biến đổi chạy trước; top: chỉ giữ số bar lớn nhất.
+    """
     bar = {"x": q("value", title)}
     if colors:
         bar["color"] = {**color("label", None, colors), "legend": None}
     y = n("label", None, {"field": "value", "op": "max", "order": "descending"})
     steps = [
+        *steps,
         {"calculate": value, "as": "value"},
         {"calculate": label, "as": "label"},
         {
             "aggregate": [{"op": "sum", "field": "value", "as": "value"}],
             "groupby": ["label"],
         },
+        *(top_rows(top) if top else []),
         # chừa chỗ cho chữ ở đầu bar dài nhất
         {"calculate": "datum.value * 1.15", "as": "room"},
     ]
@@ -561,6 +579,20 @@ def vega_steps(steps):
             out.append({"type": "filter", "expr": step["filter"]})
         elif "fold" in step:
             out.append({"type": "fold", "fields": step["fold"], "as": step["as"]})
+        elif "flatten" in step:
+            out.append({"type": "flatten", "fields": step["flatten"], "as": step["as"]})
+        elif "joinaggregate" in step or "aggregate" in step:
+            kind = "joinaggregate" if "joinaggregate" in step else "aggregate"
+            ops = {key: [op[key] for op in step[kind]] for key in ("op", "field", "as")}
+            out.append(
+                {
+                    "type": kind,
+                    "ops": ops["op"],
+                    "fields": ops["field"],
+                    "as": ops["as"],
+                    "groupby": step.get("groupby", []),
+                }
+            )
         else:
             raise ValueError(f"transform không hỗ trợ: {step}")
     return out
@@ -602,8 +634,11 @@ BASEMAP = {
 }
 
 
-def zone_map(metric_url, value, title, scheme="blues", least=0, note=None):
-    """Chấm tại tâm zone trên nền bản đồ; chỉ vẽ zone có giá trị > `least`."""
+def zone_map(metric_url, value, title, scheme="blues", least=0, note=None, steps=()):
+    """Chấm tại tâm zone trên nền bản đồ; chỉ vẽ zone có giá trị > `least`.
+
+    steps: biến đổi bucket thành một dòng mỗi zone, cột `key` là zone_id.
+    """
     spec = vega(
         zone_points(),
         [
@@ -676,7 +711,8 @@ def zone_map(metric_url, value, title, scheme="blues", least=0, note=None):
             }
         ],
     )
-    spec["data"].insert(0, {"name": "metric", **data(metric_url)})
+    metric = {"name": "metric", **data(metric_url), "transform": vega_steps(steps)}
+    spec["data"].insert(0, metric)
     spec["config"] = {"kibana": BASEMAP}
     return spec
 
@@ -1390,11 +1426,21 @@ K1 = Dashboard(
 
 
 # ---------- K2: real-time ----------
-def busiest(metric):
-    """12 zone có tổng `metric` lớn nhất."""
-    top = terms("zone_name", 12, m=total(metric))
-    top["terms"]["order"] = {"m": "desc"}
-    return top
+LIVE_HOURS = 3
+LIVE_WINDOW = f"last {LIVE_HOURS} simulated hours"
+# theo giờ dataset: dữ liệu đến muộn ghi lại cửa sổ cũ nên không lọc theo processed_at
+LIVE_ZONES = [
+    *recent("+datum.key", LIVE_HOURS),
+    *flat("z.buckets", key="datum.b.key", trips="datum.b.m.value"),
+    {"aggregate": [{"op": "sum", "field": "trips", "as": "trips"}], "groupby": ["key"]},
+]
+
+
+def live_zones(metric, by):
+    """Tổng `metric` theo zone trong các cửa sổ 5 phút mới nhất."""
+    windows = terms("window_start", LIVE_HOURS * 12, z=terms(by, 300, m=total(metric)))
+    windows["terms"]["order"] = {"_key": "desc"}
+    return es("realtime-zone-demand", {"chart": windows}, time=False, where=[term("grain", "5m")])
 
 
 K2 = Dashboard(
@@ -1402,56 +1448,49 @@ K2 = Dashboard(
     "Real-Time Demand",
     [
         notes(
-            "- Refreshes every 10 seconds; shows the last 10 simulated hours.",
+            f"- Refreshes every 10 seconds; the map and bars cover the {LIVE_WINDOW}.",
             "- Pickups show demand; dropoffs show taxis about to be free.",
             "- Alerts compare demand with the last 8 weeks at the same weekday and hour.",
             "- Use the filter above to focus on one borough.",
             height=22,
         ),
         Panel(
-            "Live pickup map (trips)",
+            f"Live pickup map, {LIVE_WINDOW} (trips)",
             "Where are passengers now?",
             zone_map(
-                es(
-                    "realtime-zone-demand",
-                    {"chart": terms("zone_id", 300, metric=total("pickups"))},
-                    where=[term("grain", "5m")],
-                ),
-                "datum.m.metric.value",
+                live_zones("pickups", "zone_id"),
+                "datum.m.trips",
                 "Trips",
                 "oranges",
+                steps=LIVE_ZONES,
             ),
             width=32,
             height=22,
         ),
         Panel(
-            "Pickups by zone (trips)",
+            f"Pickups by zone, {LIVE_WINDOW} (trips)",
             "Which zones are busiest?",
             bars(
-                es(
-                    "realtime-zone-demand",
-                    {"chart": busiest("pickups")},
-                    where=[term("grain", "5m")],
-                ),
+                live_zones("pickups", "zone_name"),
                 "Trips",
-                "datum.m.value",
+                "datum.trips",
+                steps=LIVE_ZONES,
+                top=12,
             ),
         ),
         Panel(
-            "Dropoffs by zone: taxis becoming free (trips)",
+            f"Dropoffs by zone, {LIVE_WINDOW} (trips)",
             "Where will taxis be free?",
             bars(
-                es(
-                    "realtime-zone-demand",
-                    {"chart": busiest("dropoffs")},
-                    where=[term("grain", "5m")],
-                ),
+                live_zones("dropoffs", "zone_name"),
                 "Trips",
-                "datum.m.value",
+                "datum.trips",
+                steps=LIVE_ZONES,
+                top=12,
             ),
         ),
         Panel(
-            "Speed layer latency (s)",
+            "Speed layer latency, last 10 simulated hours (s)",
             "Is the pipeline keeping up?",
             chart(
                 data(

@@ -26,7 +26,8 @@ Dữ liệu 20% cuối được phát lại nhanh gấp 40 lần:
 | Thời gian thật | Thời gian trong dataset |
 |---|---|
 | 1,5 phút | 1 giờ |
-| 15 phút (bộ lọc mặc định của K2) | 10 giờ |
+| 4,5 phút (bản đồ K2) | 3 giờ |
+| 15 phút (độ trễ ở K2) | 10 giờ |
 | 36 phút | 1 ngày |
 | 3 giờ (bộ lọc mặc định của K4) | 5 ngày |
 
@@ -170,36 +171,36 @@ Toàn cảnh:
 
 ## 4. K2: Real-Time Demand
 
-Khách đang ở đâu ngay lúc này. Mặc định 10 giờ dataset gần nhất, tự làm mới 10 giây.
+Khách đang ở đâu ngay lúc này. Bản đồ và hai biểu đồ zone tính 3 giờ dataset gần nhất theo giờ đón/trả, tự làm mới 10 giây.
 
 Toàn cảnh:
 
 ![K2](figures/dashboards/k2.png)
 
-### Live pickup map (trips)
+### Live pickup map, last 3 simulated hours (trips)
 
-<img src="figures/dashboards/panels/k2-1.png" width="720" alt="Live pickup map (trips)">
+<img src="figures/dashboards/panels/k2-1.png" width="720" alt="Live pickup map, last 3 simulated hours (trips)">
 
-- **Cách đọc:** Chấm to và đậm là đang có nhiều khách. Chấm xám là không có chuyến.
+- **Cách đọc:** Chấm to và đậm là đang có nhiều khách.
 - **Điều rút ra:** Điểm nóng đổi theo giờ trong ngày.
 
-### Pickups by zone (trips)
+### Pickups by zone, last 3 simulated hours (trips)
 
-<img src="figures/dashboards/panels/k2-2.png" width="720" alt="Pickups by zone (trips)">
+<img src="figures/dashboards/panels/k2-2.png" width="720" alt="Pickups by zone, last 3 simulated hours (trips)">
 
 - **Cách đọc:** 12 zone nhiều lượt đón nhất.
 - **Điều rút ra:** Nơi đang có nhu cầu cao.
 
-### Dropoffs by zone: taxis becoming free (trips)
+### Dropoffs by zone, last 3 simulated hours (trips)
 
-<img src="figures/dashboards/panels/k2-3.png" width="720" alt="Dropoffs by zone: taxis becoming free (trips)">
+<img src="figures/dashboards/panels/k2-3.png" width="720" alt="Dropoffs by zone, last 3 simulated hours (trips)">
 
 - **Cách đọc:** 12 zone nhiều lượt trả nhất.
-- **Điều rút ra:** Nơi sắp có xe trống.
+- **Điều rút ra:** Nơi vừa trả khách, sắp có xe trống.
 
-### Speed layer latency (s)
+### Speed layer latency, last 10 simulated hours (s)
 
-<img src="figures/dashboards/panels/k2-4.png" width="720" alt="Speed layer latency (s)">
+<img src="figures/dashboards/panels/k2-4.png" width="720" alt="Speed layer latency, last 10 simulated hours (s)">
 
 - **Cách đọc:** Giây từ lúc nhận chuyến tới lúc lên dashboard. "median" là mức thường gặp, "slowest batch" là lần chậm nhất.
 - **Điều rút ra:** Thường 4–5 giây khi không có batch chạy.
