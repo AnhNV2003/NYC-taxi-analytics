@@ -181,3 +181,12 @@ def test_live_boards_show_simulated_clock(docs):
         panels = json.loads(attributes["panelsJSON"])
         assert (panels[0]["panelIndex"] == "clock") == board.live
         assert attributes["refreshInterval"]["pause"] != board.live
+
+
+def test_k2_zones_use_dataset_time():
+    # dữ liệu đến muộn ghi lại cửa sổ cũ: lọc theo processed_at sẽ lẫn giờ cũ
+    url = ks.live_zones("pickups", "zone_id")
+    assert "processed_at" not in json.dumps(url)
+    assert url["body"]["aggs"]["chart"]["terms"]["field"] == "window_start"
+    steps = ks.vega_steps(ks.LIVE_ZONES)
+    assert [step["type"] for step in steps][-1] == "aggregate"
