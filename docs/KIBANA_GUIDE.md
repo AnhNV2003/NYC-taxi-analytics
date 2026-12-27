@@ -33,6 +33,12 @@ Dữ liệu 20% cuối được phát lại nhanh gấp 40 lần:
 Chỉ có hai chỗ vẫn tính bằng thời gian thật: ô chọn khoảng thời gian ở góc phải (lọc theo lúc hệ thống xử lý chuyến)
 và các số đo hiệu năng (trips/s, độ trễ tính bằng giây, số phút chạy batch).
 
+**Đồng hồ giả lập.** Dải trên cùng của K0, K2, K3, K4, K5, K7 cho biết trong dataset đang là lúc nào. Xem giờ này trước rồi
+mới đọc biểu đồ: 5 giờ sáng mà ít khách là bình thường, 18 giờ mà ít khách mới đáng lo. Các bảng này tự làm mới mỗi
+10 giây. Khi simulator dừng, dải hiện "Replay paused" màu đỏ và giờ đứng yên.
+
+<img src="figures/dashboards/panels/clock.png" width="720" alt="Simulated clock">
+
 **Màu và ký hiệu.**
 
 - Nguồn: `curb` xanh dương, `cmt` cam, `mh` xanh lá. Tầng: batch xanh dương, realtime đỏ.
@@ -74,12 +80,12 @@ Toàn cảnh:
 - **Cách đọc:** Trục ngang là giờ đón khách của chuyến mới nhất, trục dọc là số chuyến xử lý mỗi giây thật.
 - **Điều rút ra:** Lên xuống theo nhịp ngày đêm của thành phố. Đáy lúc gần sáng là bình thường, không phải hệ thống chậm.
 
-### Trips missing meter data, last 3 simulated days (%, live)
+### Flagged trips by source, last 24 simulated hours (%)
 
-<img src="figures/dashboards/panels/k0-4.png" width="720" alt="Trips missing meter data, last 3 simulated days (%, live)">
+<img src="figures/dashboards/panels/k0-4.png" width="720" alt="Flagged trips by source, last 24 simulated hours (%)">
 
-- **Cách đọc:** % chuyến thiếu nhóm cột số khách, mã giá cước và phụ phí, mỗi điểm gộp 3 giờ. Vạch đỏ 30% là ngưỡng cảnh báo.
-- **Điều rút ra:** `cmt` thiếu nhiều hơn `curb` nhưng vẫn dưới ngưỡng. Bỏ `mh` vì nguồn này luôn thiếu 100%.
+- **Cách đọc:** Số trong ô là % chuyến của nguồn đó vi phạm luật, tính trên 24 giờ dataset gần nhất. Tiêu đề cột ghi số chuyến. Ô trống là không vi phạm. Ý nghĩa từng luật ở [mục 11](#11-các-luật-chất-lượng).
+- **Điều rút ra:** `cmt` hay thiếu dữ liệu đồng hồ và sai quãng đường hơn `curb`. `mh` luôn thiếu cả đồng hồ lẫn zone, và quá ít chuyến nên tỉ lệ dao động mạnh. Thiếu đồng hồ trên 30% là mức cổng chất lượng cảnh báo.
 
 ### Rows flagged by quality rule, 2016–2023 (%, blank = none)
 
@@ -87,13 +93,6 @@ Toàn cảnh:
 
 - **Cách đọc:** Hàng là luật, cột là tháng, màu đậm là tỉ lệ vi phạm cao, ô trống là không có.
 - **Điều rút ra:** `missing meter data` tăng mạnh từ 2020. Ý nghĩa từng luật ở [mục 11](#11-các-luật-chất-lượng).
-
-### Trips flagged by source and rule (%, live replay)
-
-<img src="figures/dashboards/panels/k0-6.png" width="720" alt="Trips flagged by source and rule (%, live replay)">
-
-- **Cách đọc:** Số trong ô là % chuyến của nguồn đó vi phạm luật.
-- **Điều rút ra:** `mh` thiếu cả đồng hồ lẫn zone ở mọi chuyến; `cmt` có nhiều chuyến sai quãng đường (khoảng 11%).
 
 ## 3. K1: Market & Policy
 
