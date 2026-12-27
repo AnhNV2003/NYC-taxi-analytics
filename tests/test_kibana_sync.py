@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-import yaml
 
 PATH = Path(__file__).resolve().parents[1] / "scripts/kibana_sync.py"
 spec = importlib.util.spec_from_file_location("kibana_sync", PATH)
@@ -98,7 +97,7 @@ def test_time_field_convention():
     assert ks.DATA_VIEWS["realtime-zone-demand"] == "processed_at"
     assert ks.DATA_VIEWS["batch-monthly_trend"] == "month"
     k2 = ks.DASHBOARDS[2]
-    assert k2.refresh and k2.time_from == "now-15m"
+    assert k2.live and k2.time_from == "now-15m"
 
 
 def test_es_query_has_context_and_time_filter():
@@ -166,13 +165,16 @@ def test_corrected_trips_exclude_cancelled():
     assert fixed["must_not"] == {"term": {"record_status": "voided"}}
 
 
-def test_live_missing_meter_uses_gate_limit():
-    gates = yaml.safe_load((PATH.parents[1] / "conf/dq_gates.yaml").read_text())
-    assert gates["flag_rates"]["missing_meter_data"]["warn"] == ks.METER_WARN
-    assert ks.K0.refresh
-
-
 def test_no_machine_time_on_dashboards(docs):
     text = "".join(json.dumps(doc) for doc in docs)
     for label in ("Real time", "Started (UTC)", "Updated (UTC)", "Processed at"):
         assert label not in text
+
+
+def test_live_boards_show_simulated_clock(docs):
+    boards = {d["id"]: d for d in by_type(docs, "dashboard")}
+    for board in ks.DASHBOARDS:
+        attributes = boards[f"nyc-taxi-k{board.number}"]["attributes"]
+        panels = json.loads(attributes["panelsJSON"])
+        assert (panels[0]["panelIndex"] == "clock") == board.live
+        assert attributes["refreshInterval"]["pause"] != board.live

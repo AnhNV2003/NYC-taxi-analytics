@@ -102,7 +102,8 @@ class Dashboard:
     title: str
     panels: list[Panel]
     time_from: str = "2016-01-01T00:00:00.000Z"
-    refresh: bool = False
+    # có dữ liệu live: hiện đồng hồ giả lập ở đầu và tự làm mới 10 giây
+    live: bool = False
     # bộ lọc dùng chung: (data view, field, nhãn)
     controls: list[tuple[str, str, str]] = field(default_factory=list)
 
@@ -903,66 +904,6 @@ def src(name):
 
 # ---------- K0: dữ liệu và 3V ----------
 REDS = ["#fee5d9", "#fcae91", "#fb6a4a", "#de2d26", "#a50f15"]
-METER_WARN = 0.30  # ngưỡng warn của missing_meter_data trong conf/dq_gates.yaml
-
-
-def missing_meter_chart():
-    """Tỉ lệ chuyến thiếu dữ liệu đồng hồ mỗi 3 giờ đón khách; bỏ mh vì luôn thiếu 100%."""
-    missing = {"filter": term("dq_flags", "missing_meter_data")}
-    url = es(
-        "realtime-trips",
-        {"chart": live_buckets("pickup_datetime", "3h", s=terms("source", 5, missing=missing))},
-        time=False,
-        where=[{"terms": {"source": ["curb", "cmt"]}}],
-    )
-    line_layer = {
-        "mark": {"type": "line", "point": {"size": 20}},
-        "encoding": {
-            "x": {
-                **t("at", "Simulated time (New York)"),
-                "axis": {"format": "%b %d %H:%M", "tickCount": 4},
-            },
-            "y": q("value", "% of trips"),
-            "detail": SEGMENT,
-            "color": color("source", "Source", ["curb", "cmt"]),
-            "tooltip": [
-                {**t("at", "Pickup from"), "format": "%b %d %H:%M"},
-                n("source", "Source"),
-                q("value", "% missing", ".1f"),
-                q("trips", "Trips", ",.0f"),
-            ],
-        },
-    }
-    label = f"Warning limit {METER_WARN:.0%}"
-    limit = {
-        "transform": [{"aggregate": [{"op": "count", "as": "rows"}]}],
-        "encoding": {"y": {"datum": 100 * METER_WARN}},
-        "layer": [
-            {"mark": {"type": "rule", "strokeDash": [4, 3], "color": BAD}},
-            {
-                "mark": {
-                    "type": "text",
-                    "color": MUTED,
-                    "align": "left",
-                    "dy": -8,
-                    "fontSize": 12,
-                },
-                "encoding": {"x": {"value": 6}, "text": {"value": label}},
-            },
-        ],
-    }
-    steps = [
-        *recent(ny(), 72),
-        COMPLETE,
-        *flat(
-            "s.buckets",
-            source="datum.b.key",
-            trips="datum.b.doc_count",
-            value="100 * datum.b.missing.doc_count / datum.b.doc_count",
-        ),
-        *gaps("datum.at", 1.5 * 3 * HOUR_MS, "source"),
-    ]
-    return chart(data(url), None, {}, steps, layer=[line_layer, limit])
 
 
 K0 = Dashboard(
@@ -977,7 +918,7 @@ K0 = Dashboard(
             "**Velocity**: replayed at 40× speed; one hour of demand takes 90 seconds.",
             "",
             "**Veracity**: bad records are flagged, not deleted. `mh` never sends meter data,"
-            " so it is left out of the live chart.",
+            " so 100% is normal there.",
         ),
         Panel(
             "Trips per month by serving layer",
@@ -1106,46 +1047,21 @@ K0 = Dashboard(
             ),
         ),
         Panel(
-            "Trips missing meter data, last 3 simulated days (%, live)",
-            "Is a source sending incomplete trips right now?",
-            missing_meter_chart(),
-        ),
-        Panel(
-            "Rows flagged by quality rule, 2016–2023 (%, blank = none)",
-            "How does data quality change over time?",
-            heatmap(
-                data(es("batch-dq_monthly", size=3000), HITS),
-                ("month", "Month"),
-                ("flag", "Rule"),
-                "pct",
-                "% of rows",
-                [
-                    {"calculate": f"substring({src('month')}, 0, 7)", "as": "month"},
-                    {
-                        "calculate": words(f"replace({src('flag')}, 'quarantine:', '')"),
-                        "as": "flag",
-                    },
-                    *pooled_share(),
-                ],
-                # thang ngưỡng: vài cờ vượt 10% sẽ làm chìm các cờ dưới 1%
-                scale={"type": "threshold", "domain": [0.1, 1, 5, 10], "range": REDS},
-                xaxis={
-                    "labelExpr": "substring(datum.label, 5, 7) % 3 !== 1"
-                    " ? '' : [substring(datum.label, 5, 7), substring(datum.label, 5, 7) === '01'"
-                    " ? substring(datum.label, 0, 4) : '']",
-                    "labelAngle": 0,
-                    "labelOverlap": False,
-                    "ticks": False,
-                },
-            ),
-            width=32,
-        ),
-        Panel(
-            "Trips flagged by source and rule (%, live replay)",
+            "Flagged trips by source, last 24 simulated hours (%)",
             "Which source sends more bad records, and why?",
             chart(
                 data(
-                    es("realtime-trips", {"chart": terms("source", 5, flag=terms("dq_flags", 15))})
+                    es(
+                        "realtime-trips",
+                        {
+                            "chart": live_buckets(
+                                "pickup_datetime",
+                                "1h",
+                                s=terms("source", 5, flag=terms("dq_flags", 15)),
+                            )
+                        },
+                        time=False,
+                    )
                 ),
                 None,
                 {
@@ -1162,12 +1078,27 @@ K0 = Dashboard(
                     ],
                 },
                 [
-                    *flat("flag.buckets", rule=words("datum.b.key"), hits="datum.b.doc_count"),
-                    {"calculate": "datum.doc_count", "as": "trips"},
+                    *recent(ny(), 24),
+                    *flat(
+                        "s.buckets",
+                        name="datum.b.key",
+                        count="datum.b.doc_count",
+                        flags="datum.b.flag.buckets",
+                    ),
+                    # mẫu số tính trước khi bung cờ: giờ không có cờ vẫn phải góp chuyến
+                    {
+                        "joinaggregate": [{"op": "sum", "field": "count", "as": "trips"}],
+                        "groupby": ["name"],
+                    },
+                    *flat("flags", rule=words("datum.b.key"), hits="datum.b.doc_count"),
+                    {
+                        "aggregate": [{"op": "sum", "field": "hits", "as": "hits"}],
+                        "groupby": ["name", "rule", "trips"],
+                    },
                     {"calculate": "100 * datum.hits / datum.trips", "as": "pct"},
                     # số chuyến ở tiêu đề cột: mh rất ít chuyến nên tỉ lệ dao động mạnh
                     {
-                        "calculate": "datum.key + ' (' + format(datum.trips, '.3~s') + ' trips)'",
+                        "calculate": "datum.name + ' (' + format(datum.trips, '.3~s') + ' trips)'",
                         "as": "source",
                     },
                 ],
@@ -1200,8 +1131,38 @@ K0 = Dashboard(
                 ],
             ),
         ),
+        Panel(
+            "Rows flagged by quality rule, 2016–2023 (%, blank = none)",
+            "How does data quality change over time?",
+            heatmap(
+                data(es("batch-dq_monthly", size=3000), HITS),
+                ("month", "Month"),
+                ("flag", "Rule"),
+                "pct",
+                "% of rows",
+                [
+                    {"calculate": f"substring({src('month')}, 0, 7)", "as": "month"},
+                    {
+                        "calculate": words(f"replace({src('flag')}, 'quarantine:', '')"),
+                        "as": "flag",
+                    },
+                    *pooled_share(),
+                ],
+                # thang ngưỡng: vài cờ vượt 10% sẽ làm chìm các cờ dưới 1%
+                scale={"type": "threshold", "domain": [0.1, 1, 5, 10], "range": REDS},
+                xaxis={
+                    "labelExpr": "substring(datum.label, 5, 7) % 3 !== 1"
+                    " ? '' : [substring(datum.label, 5, 7), substring(datum.label, 5, 7) === '01'"
+                    " ? substring(datum.label, 0, 4) : '']",
+                    "labelAngle": 0,
+                    "labelOverlap": False,
+                    "ticks": False,
+                },
+            ),
+            width=48,
+        ),
     ],
-    refresh=True,
+    live=True,
 )
 
 
@@ -1730,7 +1691,7 @@ K2 = Dashboard(
         ),
     ],
     time_from="now-15m",
-    refresh=True,
+    live=True,
     controls=[("realtime-zone-demand", "borough", "Borough")],
 )
 
@@ -1994,6 +1955,7 @@ K3 = Dashboard(
         ),
     ],
     controls=[("dispatch-recommendations", "borough", "Borough")],
+    live=True,
 )
 
 
@@ -2293,6 +2255,7 @@ K4 = Dashboard(
         ),
     ],
     time_from="now-3h",
+    live=True,
 )
 
 
@@ -2446,6 +2409,7 @@ K5 = Dashboard(
             ),
         ),
     ],
+    live=True,
 )
 
 
@@ -2951,6 +2915,7 @@ K7 = Dashboard(
             width=32,
         ),
     ],
+    live=True,
 )
 
 
@@ -3036,6 +3001,77 @@ K8 = Dashboard(
         ),
     ],
 )
+
+CLOCK_ID = "nyc-taxi-clock"
+CLOCK_HEIGHT = 3
+
+
+def clock():
+    """Đồng hồ giả lập: giờ ảo crawler ghi gần nhất, chạy tiếp theo tốc độ phát lại."""
+
+    def text(value, x, size, align="left", **extra):
+        style = {"x": x, "y": {"signal": "height / 2"}, "text": {"signal": value}, **extra}
+        fixed = {"baseline": "middle", "fontSize": size, "align": align}
+        style |= {name: {"value": setting} for name, setting in fixed.items()}
+        return {"type": "text", "from": {"data": "rows"}, "encode": {"update": style}}
+
+    latest = es(
+        "crawler-metrics",
+        size=5,
+        sort=[{"@timestamp": "desc"}],
+        time=False,
+        context=False,
+        where=[term("source", "curb"), {"exists": {"field": "virtual_now"}}],
+        source=["@timestamp", "virtual_now"],
+    )
+    spec = vega(
+        data(latest, HITS),
+        [
+            {
+                "calculate": f"+toDate(substring({src('virtual_now')}, 0, 23) + 'Z')",
+                "as": "virtual",
+            },
+            {"calculate": f"+toDate({src('@timestamp')})", "as": "seen"},
+            {
+                "type": "aggregate",
+                "fields": ["virtual", "virtual", "seen", "seen"],
+                "ops": ["min", "max", "min", "max"],
+                "as": ["from", "virtual", "since", "seen"],
+            },
+            {
+                "calculate": "round((datum.virtual - datum.from) / (datum.seen - datum.since))",
+                "as": "speed",
+            },
+            # so với lúc tải: dashboard mở lâu không làm mới vẫn chạy tiếp
+            {"calculate": "loaded - datum.seen > 90000", "as": "paused"},
+            {
+                "calculate": "datum.virtual"
+                " + (datum.paused ? 0 : datum.speed * max(0, now - datum.seen))",
+                "as": "at",
+            },
+        ],
+        [
+            text("'Simulated time now (New York)'", {"value": 8}, 14, fill={"value": MUTED}),
+            {
+                **text("utcFormat(datum.at, '%a, %b %d, %Y   %H:%M')", {"value": 232}, 24),
+                "style": "guide-label",
+            },
+            text(
+                "datum.paused ? '● Replay paused' : '● Live replay, 1 hour = '"
+                " + format(3600 / datum.speed, '.0f') + ' seconds'",
+                {"signal": "width - 8"},
+                14,
+                "right",
+                fill={"signal": f"datum.paused ? '{BAD}' : '{GOOD}'"},
+            ),
+        ],
+    )
+    spec["signals"] = [
+        {"name": "loaded", "init": "now()"},
+        {"name": "now", "init": "now()", "on": [{"events": "timer{1000}", "update": "now()"}]},
+    ]
+    return Panel("Simulated clock", "What time is it in the replay?", spec, width=48)
+
 
 DASHBOARDS = [K0, K1, K2, K3, K4, K5, K6, K7, K8]
 
@@ -3161,9 +3197,23 @@ def controls(board):
 
 
 def objects():
-    used = {}
+    used = {"crawler-metrics": DATA_VIEWS["crawler-metrics"]}
+    yield saved_object(clock(), CLOCK_ID)
     for board in DASHBOARDS:
         panels, refs = [], []
+        top = CLOCK_HEIGHT if board.live else 0
+        if board.live:
+            refs.append({"type": "visualization", "id": CLOCK_ID, "name": "panel_clock"})
+            panels.append(
+                {
+                    "type": "visualization",
+                    "panelIndex": "clock",
+                    "panelRefName": "panel_clock",
+                    "embeddableConfig": {"hidePanelTitles": True},
+                    "version": KIBANA_VERSION,
+                    "gridData": {"x": 0, "y": 0, "w": 48, "h": CLOCK_HEIGHT, "i": "clock"},
+                }
+            )
         for position, (panel, grid) in enumerate(
             zip(board.panels, layout(board.panels), strict=True)
         ):
@@ -3180,7 +3230,7 @@ def objects():
                     "panelRefName": ref,
                     "embeddableConfig": {},
                     "version": KIBANA_VERSION,
-                    "gridData": {**grid, "i": str(position)},
+                    "gridData": {**grid, "y": grid["y"] + top, "i": str(position)},
                 }
             )
         attrs = {
@@ -3192,7 +3242,7 @@ def objects():
             "timeRestore": True,
             "timeFrom": board.time_from,
             "timeTo": "now",
-            "refreshInterval": {"pause": not board.refresh, "value": 10000},
+            "refreshInterval": {"pause": not board.live, "value": 10000},
             "kibanaSavedObjectMeta": {
                 "searchSourceJSON": json.dumps(
                     {"query": {"language": "kuery", "query": ""}, "filter": []}
@@ -3325,7 +3375,11 @@ def screenshot(base, since, until, boards):
             titles = [panel.title for panel in board.panels]
             for panel in page.query_selector_all('[data-test-subj="embeddablePanel"]'):
                 title = panel.query_selector('[data-test-subj="embeddablePanelTitle"]')
-                order = titles.index(title.inner_text().strip())
+                name = title.inner_text().strip() if title else ""
+                if name not in titles:  # đồng hồ không có tiêu đề
+                    panel.screenshot(path=str(folder / "clock.png"))
+                    continue
+                order = titles.index(name)
                 if board.panels[order].markdown is None:
                     image = folder / f"k{board.number}-{order}.png"
                     panel.screenshot(path=str(image))
