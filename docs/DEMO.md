@@ -25,7 +25,7 @@ gần nhất (2023-10-06 01:00) và dữ liệu realtime sau cutoff được gi�
 **T−30 phút**:
 
 - [ ] `scripts/demo.sh check`: mọi vai trò `running`, ES `green`, ISR 3/3, đồng hồ ảo đang tăng, RAM còn dư.
-- [ ] `scripts/demo.sh links`: mở các link Kibana đã đặt sẵn khung giờ (K2: 15 phút, K4: 3 giờ gần nhất theo giờ thật) và refresh 10 s.
+- [ ] `scripts/demo.sh links`: mở các link Kibana đã đặt sẵn khung giờ (K2: 15 phút thật = 10 giờ dataset, K4: 3 giờ thật = 5 ngày dataset) và refresh 10 s. Cách đọc từng biểu đồ: [KIBANA_GUIDE.md](KIBANA_GUIDE.md).
 - [ ] Tunnel: `ssh -N -L 5601:10.13.31.11:5601 -L 8010:127.0.0.1:8010 -L 8080:10.13.31.11:8080 host`.
 - [ ] Mở sẵn tab: Kibana K0, K4, K2, K5, K3, K1, K6, K7; Airflow (graph `lambda_recompute`, `ml_forecast`); console cụm.
 - [ ] Terminal trên host, đã `cd` vào repo.

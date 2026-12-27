@@ -18,7 +18,14 @@ trip records, 2016-01 → latest published month (~689M trips, ~9.7 GB parquet).
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Requirements, scope, features, dependencies and critical path |
 | [`docs/ASSIGNMENTS.md`](docs/ASSIGNMENTS.md) | Per-member task cards (steps, inputs, outputs, done criteria) |
 | [`docs/DATA_INSIGHTS.md`](docs/DATA_INSIGHTS.md) | Data exploration findings (EDA v1) |
+| [`docs/KIBANA_GUIDE.md`](docs/KIBANA_GUIDE.md) | Every dashboard chart with a screenshot and how to read it (Vietnamese); no need to run the system |
 | [`docs/README.md`](docs/README.md) | Environment setup and how to run the dev stack |
+
+## Dashboards
+
+![K3 Forecast & Dispatch](docs/figures/dashboards/k3.png)
+
+All nine dashboards, chart by chart: [`docs/KIBANA_GUIDE.md`](docs/KIBANA_GUIDE.md).
 
 ## Quick start (single machine)
 

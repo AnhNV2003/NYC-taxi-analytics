@@ -18,8 +18,8 @@ HITS = "hits.hits"
 BUCKETS = "aggregations.chart.buckets"
 KIBANA_VERSION = "9.5.7"
 
-# Quy ước K8: time field của từng index. Batch dùng event time, real-time dùng processed_at
-# (giờ thật) để lọc "15 phút gần nhất"; None = bảng tổng hợp không có trục thời gian.
+# Quy ước K8: mọi thời điểm hiển thị là giờ trong dataset (New York). Bảng này chỉ là field
+# cho bộ lọc thời gian: luồng live lọc theo lúc xử lý để "15 phút gần nhất" có nghĩa.
 DATA_VIEWS = {
     "batch-monthly_trend": "month",
     "batch-daily_kpi": "window_start",
@@ -171,18 +171,6 @@ def live_buckets(name, interval, **aggs):
     return bucket
 
 
-# bucket đầu và cuối chưa đủ thời gian
-WHOLE_BUCKETS = [
-    {
-        "joinaggregate": [
-            {"op": "min", "field": "key", "as": "first"},
-            {"op": "max", "field": "key", "as": "last"},
-        ]
-    },
-    {"filter": "datum.key > datum.first && datum.key < datum.last"},
-]
-
-
 def total(name):
     return {"sum": {"field": name}}
 
@@ -255,6 +243,10 @@ def ny(name="datum.key_as_string"):
     return f"toDate(substring({name}, 0, 19))"
 
 
+# bucket mới nhất chưa đủ chuyến; đặt ngay sau recent()
+COMPLETE = {"filter": "+datum.at < +datum._end"}
+
+
 def words(expr):
     """Mã nội bộ (bad_amount) thành chữ thường dễ đọc."""
     return f"replace({expr}, /_/g, ' ')"
@@ -267,14 +259,19 @@ def flat(path, **fields):
     return steps
 
 
-def annotate(spec, marks=None):
+def annotate(spec, marks=None, since=""):
     """Thêm đường dọc + nhãn các mốc lên biểu đồ thời gian.
 
-    marks: `data`/`transform` cho ra cột `date`, `label`; mặc định là EVENTS.
+    marks: `data`/`transform` cho ra cột `date`, `label`; mặc định là EVENTS từ ngày `since`.
     """
     base = {k: v for k, v in spec.items() if k != "$schema"}
     if marks is None:
-        shown = [{"date": d, "label": label} for d, label in EVENTS if d <= REPLAY_END]
+        # có giờ thì Vega đọc theo giờ địa phương, khớp với ny()
+        shown = [
+            {"date": f"{d}T00:00:00", "label": label}
+            for d, label in EVENTS
+            if since <= d <= REPLAY_END
+        ]
         marks = {"data": {"values": shown}}
     x = {"field": "date", "type": "temporal"}
     return {
@@ -321,13 +318,64 @@ def monthly(metric, title, scale=1.0, fmt=",.1f"):
             full_months(metric),
             {"type": "line", "point": {"size": 10}},
             {
-                "x": {**t("key", "Month"), "axis": MONTH_AXIS},
+                "x": MONTH,
                 "y": q("value", title, fmt),
-                "tooltip": [t("key"), q("value", title, fmt)],
+                "tooltip": [MONTH_TIP, q("value", title, fmt)],
             },
-            [FULL_MONTH, {"calculate": f"datum.metric.value / {scale}", "as": "value"}],
+            [FULL_MONTH, AT, {"calculate": f"datum.metric.value / {scale}", "as": "value"}],
         )
     )
+
+
+def recovery():
+    """Chuyến mỗi tháng so với cùng tháng năm 2019 (= 100%), từ 2020."""
+    spec = annotate(
+        chart(
+            full_months(total("trips")),
+            {"type": "line", "point": {"size": 20}},
+            {
+                "x": MONTH,
+                "y": q("value", "% of the same month in 2019", ",.0f"),
+                "tooltip": [
+                    MONTH_TIP,
+                    q("value", "% of 2019", ",.0f"),
+                    q("metric.value", "Trips", ",.0f"),
+                    q("base", "Trips in 2019", ",.0f"),
+                ],
+            },
+            [
+                FULL_MONTH,
+                AT,
+                {"calculate": "month(datum.at)", "as": "m"},
+                {"calculate": "year(datum.at) === 2019 ? datum.metric.value : 0", "as": "v2019"},
+                {
+                    "joinaggregate": [{"op": "max", "field": "v2019", "as": "base"}],
+                    "groupby": ["m"],
+                },
+                {"filter": "year(datum.at) >= 2020"},
+                {"calculate": "100 * datum.metric.value / datum.base", "as": "value"},
+            ],
+        ),
+        since="2020-01-01",
+    )
+    same = {"data": {"values": [{"value": 100, "label": "2019 level"}]}}
+    spec["layer"] += [
+        {
+            **same,
+            "mark": {"type": "rule", "strokeDash": [4, 3], "color": GOOD},
+            "encoding": {"y": q("value", None)},
+        },
+        {
+            **same,
+            "mark": {"type": "text", "align": "right", "dy": 10, "color": MUTED, "fontSize": 12},
+            "encoding": {
+                "x": {"value": {"expr": "width - 8"}},
+                "y": q("value", None),
+                "text": n("label", None),
+            },
+        },
+    ]
+    return spec
 
 
 def pooled_share():
@@ -398,6 +446,9 @@ MONTH_AXIS = {
     "labelOverlap": False,
     "labelFlush": False,
 }
+AT = {"calculate": ny(), "as": "at"}
+MONTH = {**t("at", "Month"), "axis": MONTH_AXIS}
+MONTH_TIP = {**t("at", "Month"), "format": "%m/%Y"}
 DAY_AXIS = {"format": "%b %d", "tickCount": {"interval": "day", "step": 1}}
 
 
@@ -835,6 +886,17 @@ def notes(*lines, width=16, height=15):
     )
 
 
+# Giờ dataset của chuyến mới nhất (cột `event`), đổi sang New York; cả đợt replay là UTC-4
+TRIP_TIME = {
+    "calculate": f"toDate(utcFormat(datum.event - {4 * HOUR_MS}, '%Y-%m-%dT%H:%M:%S'))",
+    "as": "trip_time",
+}
+SIMULATED = {
+    **t("trip_time", "Simulated time (New York)"),
+    "axis": {"format": "%b %d %H:%M", "tickCount": 4},
+}
+
+
 def src(name):
     return f"datum._source['{name}']"
 
@@ -845,26 +907,26 @@ METER_WARN = 0.30  # ngưỡng warn của missing_meter_data trong conf/dq_gates
 
 
 def missing_meter_chart():
-    """Tỉ lệ chuyến thiếu dữ liệu đồng hồ theo 15 phút thật; bỏ mh vì nguồn này luôn thiếu 100%."""
+    """Tỉ lệ chuyến thiếu dữ liệu đồng hồ mỗi 3 giờ đón khách; bỏ mh vì luôn thiếu 100%."""
     missing = {"filter": term("dq_flags", "missing_meter_data")}
     url = es(
         "realtime-trips",
-        {"chart": live_buckets("processed_at", "15m", s=terms("source", 5, missing=missing))},
+        {"chart": live_buckets("pickup_datetime", "3h", s=terms("source", 5, missing=missing))},
         time=False,
-        where=[
-            {"terms": {"source": ["curb", "cmt"]}},
-            {"range": {"processed_at": {"gte": "now-3h"}}},
-        ],
+        where=[{"terms": {"source": ["curb", "cmt"]}}],
     )
     line_layer = {
         "mark": {"type": "line", "point": {"size": 20}},
         "encoding": {
-            "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
+            "x": {
+                **t("at", "Simulated time (New York)"),
+                "axis": {"format": "%b %d %H:%M", "tickCount": 4},
+            },
             "y": q("value", "% of trips"),
             "detail": SEGMENT,
             "color": color("source", "Source", ["curb", "cmt"]),
             "tooltip": [
-                {**t("key", "From"), "format": "%H:%M"},
+                {**t("at", "Pickup from"), "format": "%b %d %H:%M"},
                 n("source", "Source"),
                 q("value", "% missing", ".1f"),
                 q("trips", "Trips", ",.0f"),
@@ -890,14 +952,15 @@ def missing_meter_chart():
         ],
     }
     steps = [
-        *WHOLE_BUCKETS,
+        *recent(ny(), 72),
+        COMPLETE,
         *flat(
             "s.buckets",
             source="datum.b.key",
             trips="datum.b.doc_count",
             value="100 * datum.b.missing.doc_count / datum.b.doc_count",
         ),
-        *gaps("datum.key", 1.5 * 900_000, "source"),
+        *gaps("datum.at", 1.5 * 3 * HOUR_MS, "source"),
     ]
     return chart(data(url), None, {}, steps, layer=[line_layer, limit])
 
@@ -936,12 +999,15 @@ K0 = Dashboard(
                     ),
                     "bar",
                     {
-                        "x": {**t("key", "Month"), "axis": MONTH_AXIS},
+                        "x": MONTH,
                         "y": q("value", "Trips", ",.0f"),
                         "color": color("layer", "Layer", ["batch", "realtime"]),
-                        "tooltip": [t("key"), n("layer", "Layer"), q("value", "Trips", ",.0f")],
+                        "tooltip": [MONTH_TIP, n("layer", "Layer"), q("value", "Trips", ",.0f")],
                     },
-                    flat("layer.buckets", layer="datum.b.key", value="datum.b.metric.value"),
+                    [
+                        AT,
+                        *flat("layer.buckets", layer="datum.b.key", value="datum.b.metric.value"),
+                    ],
                 )
             ),
             width=32,
@@ -956,7 +1022,7 @@ K0 = Dashboard(
             ),
         ),
         Panel(
-            "Speed layer throughput, latest hour (trips/s)",
+            "Speed layer throughput, last 40 simulated hours (trips/s)",
             "How many trips does the speed layer process each second?",
             chart(
                 data(
@@ -971,17 +1037,24 @@ K0 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 10}},
                 {
-                    "x": {**t("minute", "Real time"), "axis": {"format": "%H:%M"}},
-                    "y": q("rate", "Trips/s"),
+                    "x": SIMULATED,
+                    "y": q("rate", "Trips processed per second"),
                     "detail": SEGMENT,
-                    "tooltip": [t("minute"), q("rate", "Trips/s", ",.1f")],
+                    "tooltip": [
+                        {**t("trip_time", "Trip time"), "format": "%b %d %H:%M"},
+                        q("rate", "Trips/s", ",.1f"),
+                    ],
                 },
                 [
                     {"calculate": f"+toDate({src('@timestamp')})", "as": "at"},
                     {"calculate": "floor(datum.at / 60000) * 60000", "as": "minute"},
                     {"calculate": src("trips"), "as": "trips"},
+                    {"calculate": f"+toDate({src('max_event_time')})", "as": "event"},
                     {
-                        "aggregate": [{"op": "sum", "field": "trips", "as": "trips"}],
+                        "aggregate": [
+                            {"op": "sum", "field": "trips", "as": "trips"},
+                            {"op": "max", "field": "event", "as": "event"},
+                        ],
                         "groupby": ["minute"],
                     },
                     # bỏ phút cuối vì chưa đủ 60 giây
@@ -990,12 +1063,13 @@ K0 = Dashboard(
                     {"filter": f"datum.minute >= datum.last - {HOUR_MS}"},
                     # chia cho 60 giây đồng hồ, không chia cho thời gian Spark xử lý
                     {"calculate": "datum.trips / 60", "as": "rate"},
+                    TRIP_TIME,
                     *gaps("datum.minute", 120_000),
                 ],
             ),
         ),
         Panel(
-            "Trips missing meter data, last 3 hours (%, live)",
+            "Trips missing meter data, last 3 simulated days (%, live)",
             "Is a source sending incomplete trips right now?",
             missing_meter_chart(),
         ),
@@ -1102,14 +1176,15 @@ K1 = Dashboard(
     [
         notes(
             "- **90.5%** of trips start in Manhattan and 5.5% at airports.",
+            "- In August 2023, trips were still only **46%** of August 2019.",
             "- 2019 surcharge: trips within Manhattan fell **10.8%** (p < 0.001).",
             "- 2025 CBD toll: not measured yet; the replay has not reached 2025.",
             "- Dashed lines mark policy changes and COVID-19.",
         ),
         Panel(
-            "Trips per month (millions)",
-            "How did COVID and fare changes affect demand?",
-            monthly(total("trips"), "Trips (millions)", 1e6, ",.2f"),
+            "Trips compared with the same month of 2019 (%)",
+            "How far has demand recovered since COVID?",
+            recovery(),
             width=32,
         ),
         Panel(
@@ -1479,7 +1554,7 @@ K2 = Dashboard(
     "Real-Time Demand",
     [
         notes(
-            "- Refreshes every 10 seconds; shows the last 15 minutes by default.",
+            "- Refreshes every 10 seconds; shows the last 10 simulated hours.",
             "- Pickups show demand; dropoffs show taxis about to be free.",
             "- Alerts compare demand with the last 8 weeks at the same weekday and hour.",
             "- Use the filter above to focus on one borough.",
@@ -1528,7 +1603,7 @@ K2 = Dashboard(
             ),
         ),
         Panel(
-            "Speed layer latency per minute (s)",
+            "Speed layer latency (s)",
             "Is the pipeline keeping up?",
             chart(
                 data(
@@ -1543,11 +1618,11 @@ K2 = Dashboard(
                 ),
                 {"type": "line", "point": {"size": 20}},
                 {
-                    "x": {**t("minute", "Real time"), "axis": {"format": "%H:%M"}},
+                    "x": SIMULATED,
                     "y": q("value", "Seconds from arrival to dashboard"),
                     "color": palette("kind", None, "median", "slowest batch"),
                     "tooltip": [
-                        {**t("minute"), "format": "%H:%M"},
+                        {**t("trip_time", "Trip time"), "format": "%b %d %H:%M"},
                         n("kind", "Latency"),
                         q("value", "Seconds", ".1f"),
                     ],
@@ -1558,13 +1633,19 @@ K2 = Dashboard(
                         "as": "minute",
                     },
                     {"calculate": src("lag_s"), "as": "lag"},
+                    {"calculate": f"+toDate({src('max_event_time')})", "as": "event"},
                     {
                         "aggregate": [
                             {"op": "median", "field": "lag", "as": "median"},
                             {"op": "max", "field": "lag", "as": "slowest batch"},
+                            {"op": "max", "field": "event", "as": "event"},
                         ],
                         "groupby": ["minute"],
                     },
+                    # bỏ phút cuối vì chưa đủ 60 giây
+                    {"joinaggregate": [{"op": "max", "field": "minute", "as": "last"}]},
+                    {"filter": "datum.minute < datum.last"},
+                    TRIP_TIME,
                     {"fold": ["median", "slowest batch"], "as": ["kind", "value"]},
                 ],
             ),
@@ -1886,39 +1967,41 @@ K4 = Dashboard(
     "Crawlers & Data Sources",
     [
         notes(
-            "- Time axes use real time; the default window is the last 3 hours.",
-            "- `mh` sends only a few trips per hour, so it stays close to zero.",
+            "- Line charts show the last 5 simulated days, in New York time.",
+            "- `mh` sends only a few trips per day, so it stays close to zero.",
             "- HTTP errors are injected on purpose; the crawlers retry automatically.",
             "- Gaps appear only when a source no longer keeps the data.",
             "- Corrections and cancellations replace the original trip.",
         ),
         Panel(
-            "Trips received by source (trips/minute)",
+            "Trips received by source (trips/hour)",
             "Is every source sending data?",
             chart(
                 data(
                     es(
                         "realtime-trips",
-                        {"chart": live_buckets("processed_at", "5m", s=terms("source", 5))},
+                        {"chart": live_buckets("pickup_datetime", "1h", s=terms("source", 5))},
+                        time=False,
                     )
                 ),
                 {"type": "line", "point": {"size": 14}},
                 {
-                    "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
+                    "x": {**t("at", "Simulated time (New York)"), "axis": DAY_AXIS},
                     "detail": SEGMENT,
-                    "y": q("value", "Trips/minute", ",.0f"),
+                    "y": q("value", "Trips/hour", ",.0f"),
                     "color": color("source", "Source", ["curb", "cmt", "mh"]),
                     "tooltip": [
-                        {**t("key"), "format": "%b %d %H:%M"},
+                        {**t("at", "Hour from"), "format": "%b %d %H:%M"},
                         n("source", "Source"),
-                        q("value", "Trips/minute", ",.1f"),
+                        q("value", "Trips/hour", ",.0f"),
                     ],
                 },
                 [
-                    *WHOLE_BUCKETS,
-                    *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count / 5"),
-                    # mh có thể vắng vài khoảng 5 phút vì ít chuyến
-                    *gaps("datum.key", 3 * 300_000, "source"),
+                    *recent(ny(), 5 * 24),
+                    COMPLETE,
+                    *flat("s.buckets", source="datum.b.key", value="datum.b.doc_count"),
+                    # mh có thể vắng nhiều giờ vì ít chuyến
+                    *gaps("datum.at", 24 * HOUR_MS, "source"),
                 ],
             ),
             width=32,
@@ -1969,7 +2052,18 @@ K4 = Dashboard(
                 data(
                     es(
                         "crawler-metrics",
-                        {"chart": live_buckets("@timestamp", "5m", m=mean("crawl_lag_seconds"))},
+                        # virtual_now đã là giờ New York không kèm múi giờ
+                        {
+                            "chart": {
+                                "date_histogram": {
+                                    "field": "virtual_now",
+                                    "fixed_interval": "1h",
+                                    "min_doc_count": 1,
+                                },
+                                "aggs": {"m": mean("crawl_lag_seconds")},
+                            }
+                        },
+                        time=False,
                         where=[term("source", "curb")],
                     )
                 ),
@@ -1979,19 +2073,20 @@ K4 = Dashboard(
                     "color": COLORS["curb"],
                 },
                 {
-                    "x": {**t("key", "Real time"), "axis": {"format": "%H:%M"}},
+                    "x": {**t("at", "Simulated time (New York)"), "axis": DAY_AXIS},
                     "detail": SEGMENT,
                     "y": q("value", "Simulated minutes"),
                     "tooltip": [
-                        {**t("key"), "format": "%b %d %H:%M"},
+                        {**t("at", "Hour from"), "format": "%b %d %H:%M"},
                         q("value", "Simulated minutes", ",.1f"),
                     ],
                 },
                 [
-                    *WHOLE_BUCKETS,
+                    *recent(ny(), 5 * 24),
+                    COMPLETE,
                     {"calculate": "datum.m.value / 60", "as": "value"},
                     {"filter": "isValid(datum.m.value)"},
-                    *gaps("datum.key", 1.5 * 300_000),
+                    *gaps("datum.at", 1.5 * HOUR_MS),
                 ],
             ),
         ),
@@ -2188,7 +2283,6 @@ K5 = Dashboard(
             table(
                 data(es("batch-runs", size=10, sort=[{"started_at": "desc"}]), HITS),
                 [
-                    ("started_at", "Started (UTC)", 24),
                     ("trigger", "Trigger", 18),
                     ("status", "Status", 16),
                     ("minutes", "Minutes", 14, "right"),
@@ -2197,7 +2291,6 @@ K5 = Dashboard(
                 [
                     {"calculate": f"split({src('run_id')}, '__')[0]", "as": "trigger"},
                     {"calculate": src("status"), "as": "status"},
-                    when("started_at"),
                     when("batch_cutoff"),
                     {
                         "calculate": f"isValid({src('finished_at')})"
@@ -2223,14 +2316,13 @@ K5 = Dashboard(
                             "batch_index",
                             "realtime_index",
                             "kpi_index",
-                            "updated_at",
                         ],
                         "as": ["k", "_k"],
                     },
                     {
                         "calculate": "{batch_cutoff: 'Batch cutoff', batch_index: 'Batch index',"
-                        " realtime_index: 'Real-time index', kpi_index: 'KPI index',"
-                        " updated_at: 'Updated (UTC)'}[datum.k]",
+                        " realtime_index: 'Real-time index', kpi_index: 'KPI index'}"
+                        "[datum.k]",
                         "as": "item",
                     },
                     # bỏ hậu tố mã phiên bản của index, rút gọn thời điểm
@@ -2583,14 +2675,15 @@ K6 = Dashboard(
                     ),
                     {"type": "line"},
                     {
-                        "x": {**t("key", "Month"), "axis": MONTH_AXIS},
+                        "x": MONTH,
                         "y": {**q("value", "% of fare", ".0f"), "scale": {"zero": False}},
-                        "tooltip": [t("key"), q("value", "Tip %", ".1f")],
+                        "tooltip": [MONTH_TIP, q("value", "Tip %", ".1f")],
                     },
                     [
                         # tháng chứa batch_cutoff chưa đủ ngày
                         {"joinaggregate": [{"op": "max", "field": "key", "as": "last"}]},
                         {"filter": "datum.key < datum.last"},
+                        AT,
                         {"calculate": "datum.m.value * 100", "as": "value"},
                     ],
                 )
@@ -2722,7 +2815,7 @@ K7 = Dashboard(
                 ),
                 {"type": "point", "filled": True, "size": 40},
                 {
-                    "x": t("_source.window_start", "Date"),
+                    "x": {**t("at", "Date"), "axis": MONTH_AXIS},
                     "y": q("_source.z_score", "z-score"),
                     "color": palette(
                         "cause",
@@ -2733,7 +2826,7 @@ K7 = Dashboard(
                         other="unexplained",
                     ),
                     "tooltip": [
-                        t("_source.window_start", "Date"),
+                        {**t("at", "Date"), "format": "%Y-%m-%d"},
                         n("_source.reason", "Label"),
                         q("_source.z_score", "z", ".1f"),
                         q("_source.pickups", "Trips", ",.0f"),
@@ -2741,13 +2834,14 @@ K7 = Dashboard(
                     ],
                 },
                 [
+                    {"calculate": ny("datum._source.window_start"), "as": "at"},
                     {
                         "calculate": f"{src('reason')} === 'unexplained' ? 'unexplained'"
                         f" : test(/severe_weather/, {src('reason')}) ? 'bad weather'"
                         f" : test(/fare_increase|congestion/, {src('reason')}) ? 'policy change'"
                         " : 'holiday'",
                         "as": "cause",
-                    }
+                    },
                 ],
             ),
             width=32,
@@ -2842,7 +2936,7 @@ CONVENTIONS = "\n".join(
     [
         "**Dashboards as code**: generated by one script and rebuilt with one command.",
         "",
-        "**Time**: batch charts use trip time; live charts use processing time.",
+        "**Time**: every chart uses the trip time in the dataset (New York).",
         "",
         "**Colors**: Curb blue, CMT orange, Myle green, portal purple; batch blue, real-time red.",
         "",
@@ -2905,7 +2999,6 @@ K8 = Dashboard(
                 "columns": [
                     "trip_uid",
                     "source",
-                    "pickup_datetime",
                     "pu_location_id",
                     "do_location_id",
                     "fare_amount",
@@ -2913,7 +3006,7 @@ K8 = Dashboard(
                     "dq_flags",
                     "record_status",
                 ],
-                "sort": [["processed_at", "desc"]],
+                "sort": [["pickup_datetime", "desc"]],
             },
             width=48,
             height=20,
@@ -3096,6 +3189,9 @@ def objects():
         }
     for index, time_field in used.items():
         attrs = {"title": index, "name": index}
+        # bảng drill-down hiện time field làm cột đầu: phải là giờ đón khách
+        if index == "realtime-trips":
+            time_field = "pickup_datetime"
         if time_field:
             attrs["timeFieldName"] = time_field
         yield {"type": "index-pattern", "id": view_id(index), "attributes": attrs, "references": []}
@@ -3159,21 +3255,32 @@ PANEL_ERRORS = """() => [...document.querySelectorAll('[data-test-subj="embeddab
   .map(([title, err]) => (title ? title.innerText : '?') + ': ' + err.innerText.trim())"""
 
 
-def screenshot(base, since, until, boards):
-    """Chụp PNG từng dashboard bằng Playwright, nén palette (< 300 KB); trả về panel lỗi."""
+def shrink(path, width):
+    """Thu nhỏ và nén palette để ảnh trong repo nhẹ."""
     from PIL import Image
+
+    image = Image.open(path).convert("RGB")
+    image.thumbnail((width, 4000))
+    image.quantize(colors=128).save(path, optimize=True)
+
+
+def screenshot(base, since, until, boards):
+    """Chụp PNG từng dashboard (kN.png) và từng panel (panels/kN-i.png); trả về panel lỗi."""
     from playwright.sync_api import sync_playwright
 
-    FIGURES.mkdir(parents=True, exist_ok=True)
+    folder = FIGURES / "panels"
+    folder.mkdir(parents=True, exist_ok=True)
     problems = {}
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1600, "height": 1000}, timezone_id=NY)
+        page = browser.new_page(
+            viewport={"width": 1600, "height": 1000}, timezone_id=NY, device_scale_factor=1.5
+        )
         for board in (b for b in DASHBOARDS if not boards or b.number in boards):
             page.set_viewport_size({"width": 1600, "height": 1000})
             page.goto(
                 f"{base}/app/dashboards#/view/nyc-taxi-k{board.number}"
-                f"?_g=(time:(from:'{since}',to:'{until}'))",
+                f"?_g=(time:(from:'{since or board.time_from}',to:'{until}'))",
                 wait_until="networkidle",
                 timeout=120_000,
             )
@@ -3189,9 +3296,17 @@ def screenshot(base, since, until, boards):
                 problems[board.number] = errors
             path = FIGURES / f"k{board.number}.png"
             page.screenshot(path=str(path))
-            image = Image.open(path).convert("RGB")
-            image.thumbnail((1400, 4000))
-            image.quantize(colors=128).save(path, optimize=True)
+            shrink(path, 1400)
+            for old in folder.glob(f"k{board.number}-*.png"):
+                old.unlink()
+            titles = [panel.title for panel in board.panels]
+            for panel in page.query_selector_all('[data-test-subj="embeddablePanel"]'):
+                title = panel.query_selector('[data-test-subj="embeddablePanelTitle"]')
+                order = titles.index(title.inner_text().strip())
+                if board.panels[order].markdown is None:
+                    image = folder / f"k{board.number}-{order}.png"
+                    panel.screenshot(path=str(image))
+                    shrink(image, 1200)
             print(f"K{board.number}: {path.stat().st_size // 1024} KB, {len(errors)} panel lỗi")
         browser.close()
     return problems
@@ -3201,9 +3316,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["generate", "import", "export", "screenshot"])
     parser.add_argument("--url", default=os.environ.get("KIBANA_URL", "http://127.0.0.1:5601"))
-    parser.add_argument(
-        "--since", default="2016-01-01T00:00:00.000Z", help="mốc thời gian khi chụp"
-    )
+    parser.add_argument("--since", help="mốc đầu khi chụp, mặc định theo từng dashboard")
     parser.add_argument("--until", default="now", help="mốc cuối khi chụp")
     parser.add_argument("--boards", type=int, nargs="*", help="số K cần chụp, mặc định tất cả")
     args = parser.parse_args()
@@ -3235,6 +3348,13 @@ def main():
         if not result.get("success"):
             raise RuntimeError(result.get("errors"))
         print(f"Đã import {result['successCount']} saved objects.")
+        # giờ New York trên mọi máy, không theo múi giờ của trình duyệt
+        requests.post(
+            base + "/internal/kibana/settings",
+            headers=headers | {"x-elastic-internal-origin": "Kibana"},
+            json={"changes": {"dateFormat:tz": "America/New_York"}},
+            timeout=30,
+        ).raise_for_status()
     else:
         response = requests.post(
             url + "/_export",

@@ -46,7 +46,8 @@ def test_every_index_has_generated_data_view(docs):
             for index in ks.panel_indices(panel):
                 assert index in ks.DATA_VIEWS, (panel.title, index)
                 assert index in views, (panel.title, index)
-                expected = ks.DATA_VIEWS[index]
+                # bảng drill-down phải hiện giờ đón khách, không phải giờ xử lý
+                expected = "pickup_datetime" if index == "realtime-trips" else ks.DATA_VIEWS[index]
                 assert views[index]["attributes"].get("timeFieldName") == expected
 
 
@@ -169,3 +170,9 @@ def test_live_missing_meter_uses_gate_limit():
     gates = yaml.safe_load((PATH.parents[1] / "conf/dq_gates.yaml").read_text())
     assert gates["flag_rates"]["missing_meter_data"]["warn"] == ks.METER_WARN
     assert ks.K0.refresh
+
+
+def test_no_machine_time_on_dashboards(docs):
+    text = "".join(json.dumps(doc) for doc in docs)
+    for label in ("Real time", "Started (UTC)", "Updated (UTC)", "Processed at"):
+        assert label not in text

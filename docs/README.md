@@ -533,6 +533,8 @@ của mỗi lượt.
 
 ## Dashboard Kibana (K0–K8)
 
+Cách đọc từng biểu đồ: [KIBANA_GUIDE.md](KIBANA_GUIDE.md).
+
 Dashboard được viết dưới dạng code trong `scripts/kibana_sync.py`. Script sinh
 `kibana/taxi.ndjson` gồm data view, visualization Vega/markdown, saved search và
 dashboard, rồi import qua saved objects API (ghi đè các object `nyc-taxi-*`).
@@ -551,8 +553,8 @@ trả exit code 1 nếu có panel báo lỗi.
 
 | Dashboard | Nội dung chính | Ảnh |
 |---|---|---|
-| K0 Dữ liệu & 3V | Chuyến theo tháng tách batch/real-time, bản ghi theo nguồn, throughput micro-batch, heatmap cờ DQ × tháng, cờ DQ theo nguồn, tỷ lệ null | [k0](figures/dashboards/k0.png) |
-| K1 Thị trường & chính sách | Chuyến, doanh thu, giá TB theo tháng có vạch sự kiện; heatmap giờ × thứ; mùa vụ; thị phần hãng; bản đồ zone; đường Lorenz; tỷ trọng borough theo năm; kết quả DiD A7 | [k1](figures/dashboards/k1.png) |
+| K0 Dữ liệu & 3V | Chuyến theo tháng tách batch/real-time, bản ghi theo nguồn, throughput micro-batch, heatmap cờ DQ × tháng, cờ DQ theo nguồn, chuyến thiếu dữ liệu đồng hồ theo thời gian thực | [k0](figures/dashboards/k0.png) |
+| K1 Thị trường & chính sách | Chuyến so với cùng tháng 2019, doanh thu, giá TB theo tháng có vạch sự kiện; heatmap giờ × thứ; mùa vụ; thị phần hãng; bản đồ zone; đường Lorenz; tỷ trọng borough theo năm; kết quả DiD A7 | [k1](figures/dashboards/k1.png) |
 | K2 Real-time | Bản đồ lượt đón 5 phút, top zone đón/trả, cảnh báo S3, độ trễ pipeline; tự làm mới 10 s | [k2](figures/dashboards/k2.png) |
 | K3 Điều phối & dự báo | Bản đồ thiếu xe giờ tới, Top 10 zone kèm lý do, dự báo so với thực tế, precision@10, WAPE, drift O6 | [k3](figures/dashboards/k3.png) |
 | K4 Crawler & nguồn | Throughput, lỗi 429/5xx/mạng, độ trễ crawl, backlog catch-up, DLQ, sửa/huỷ C7, đối soát C5, khoảng mất | [k4](figures/dashboards/k4.png) |
@@ -563,8 +565,9 @@ trả exit code 1 nếu có panel báo lỗi.
 
 Quy ước:
 
-- Index batch lọc theo event time. Index real-time lọc theo `processed_at`
-  (giờ thật). Riêng `realtime-alerts` chỉ có `window_start`.
+- Mọi mốc thời gian hiển thị là giờ trong dataset, múi giờ New York (lệnh `import`
+  đặt `dateFormat:tz`). Riêng bộ lọc thời gian của index real-time dùng
+  `processed_at` (giờ thật) để "15 phút gần nhất" có nghĩa.
 - Mỗi nguồn và hãng có màu cố định. Tiêu đề panel ghi đơn vị. Phần mô tả panel
   ghi câu hỏi và index.
 - Bản đồ vẽ điểm tại tâm zone lấy từ index `zones` (X2). Kibana không tải được
