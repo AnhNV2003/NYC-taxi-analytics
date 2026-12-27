@@ -560,7 +560,7 @@ trả exit code 1 nếu có panel báo lỗi.
 | K4 Crawler & nguồn | Throughput, lỗi 429/5xx/mạng, độ trễ crawl, backlog catch-up, DLQ, sửa/huỷ C7, đối soát C5, khoảng mất | [k4](figures/dashboards/k4.png) |
 | K5 Lambda & pipeline | Các lần chạy batch, `batch_cutoff` và index đang phục vụ, chuyến quanh cutoff theo tầng, cổng DQ DC6 | [k5](figures/dashboards/k5.png) |
 | K6 Tài xế & tip | $/phút borough × giờ, sân bay so với nơi khác, top ô thu nhập chắc chắn, tốc độ và tip % theo giờ, tỷ lệ không tip theo borough | [k6](figures/dashboards/k6.png) |
-| K7 Gian lận & bất thường | Chuyến nghi vấn theo số luật vi phạm, phân bố theo nguồn/zone/giờ, lịch ngày bất thường A5, cảnh báo S3 | [k7](figures/dashboards/k7.png) |
+| K7 Gian lận & bất thường | Chuyến nghi vấn theo số luật vi phạm, phân bố theo zone/giờ, lịch ngày bất thường A5, cảnh báo S3 | [k7](figures/dashboards/k7.png) |
 | K8 Nền tảng | Quy ước chung, bảng mốc sự kiện, nhãn nguyên nhân trong `events`, Discover chuyến bị gắn cờ | [k8](figures/dashboards/k8.png) |
 
 Quy ước:

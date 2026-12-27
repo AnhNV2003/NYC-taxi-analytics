@@ -1974,7 +1974,7 @@ K4 = Dashboard(
             "- Corrections and cancellations replace the original trip.",
         ),
         Panel(
-            "Trips received by source (trips/hour)",
+            "Trips per hour by source",
             "Is every source sending data?",
             chart(
                 data(
@@ -2755,20 +2755,6 @@ K7 = Dashboard(
             height=18,
         ),
         Panel(
-            "Flagged trips by source (% of its trips, live replay)",
-            "Which source has more suspicious trips?",
-            bars(
-                es(
-                    "realtime-trips",
-                    {"chart": terms("source", 5, f={"filter": {"exists": {"field": "dq_flags"}}})},
-                ),
-                "% of trips",
-                "100 * datum.f.doc_count / datum.doc_count",
-                "datum.key + ' (' + format(datum.doc_count, '.3~s') + ' trips)'",
-                fmt=".1f",
-            ),
-        ),
-        Panel(
             "Suspicious trips per hour, last 7 simulated days",
             "Do suspicious trips follow a daily pattern?",
             line(
@@ -2787,7 +2773,7 @@ K7 = Dashboard(
                 ],
                 gap=1.5 * HOUR_MS,
             ),
-            width=32,
+            width=48,
         ),
         Panel(
             "Suspicious trips by pickup zone, top 12",

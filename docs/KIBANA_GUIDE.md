@@ -281,9 +281,9 @@ Toàn cảnh:
 
 ![K4](figures/dashboards/k4.png)
 
-### Trips received by source (trips/hour)
+### Trips per hour by source
 
-<img src="figures/dashboards/panels/k4-1.png" width="720" alt="Trips received by source (trips/hour)">
+<img src="figures/dashboards/panels/k4-1.png" width="720" alt="Trips per hour by source">
 
 - **Cách đọc:** Số chuyến theo giờ đón khách, 5 ngày gần nhất.
 - **Điều rút ra:** Mỗi ngày một đỉnh vào chiều tối. Đường nào đột ngột về 0 là nguồn đó mất dữ liệu.
@@ -452,44 +452,37 @@ Toàn cảnh:
 - **Cách đọc:** Score là số luật bị vi phạm, càng cao càng cần kiểm tra trước.
 - **Điều rút ra:** Đây là danh sách ứng viên để kiểm tra, chưa kết luận là gian lận.
 
-### Flagged trips by source (% of its trips, live replay)
-
-<img src="figures/dashboards/panels/k7-2.png" width="720" alt="Flagged trips by source (% of its trips, live replay)">
-
-- **Cách đọc:** % chuyến của nguồn có ít nhất một cờ.
-- **Điều rút ra:** `mh` 100% vì luôn thiếu dữ liệu đồng hồ và zone.
-
 ### Suspicious trips per hour, last 7 simulated days
 
-<img src="figures/dashboards/panels/k7-3.png" width="720" alt="Suspicious trips per hour, last 7 simulated days">
+<img src="figures/dashboards/panels/k7-2.png" width="720" alt="Suspicious trips per hour, last 7 simulated days">
 
 - **Cách đọc:** Số chuyến đáng ngờ mỗi giờ.
 - **Điều rút ra:** Đi theo nhịp nhu cầu. Đỉnh lệch hẳn nhịp đó mới đáng xem.
 
 ### Suspicious trips by pickup zone, top 12
 
-<img src="figures/dashboards/panels/k7-4.png" width="720" alt="Suspicious trips by pickup zone, top 12">
+<img src="figures/dashboards/panels/k7-3.png" width="720" alt="Suspicious trips by pickup zone, top 12">
 
 - **Cách đọc:** 12 zone nhiều chuyến đáng ngờ nhất.
 - **Điều rút ra:** JFK đứng đầu, một phần vì có rất nhiều chuyến.
 
 ### Unusual days, city-wide (z-score: distance from normal)
 
-<img src="figures/dashboards/panels/k7-5.png" width="720" alt="Unusual days, city-wide (z-score: distance from normal)">
+<img src="figures/dashboards/panels/k7-4.png" width="720" alt="Unusual days, city-wide (z-score: distance from normal)">
 
 - **Cách đọc:** Mỗi chấm là một ngày bất thường. Trên 0 là đông hơn, dưới 0 là vắng hơn. Màu là nguyên nhân.
 - **Điều rút ra:** Phần lớn là ngày vắng, do lễ hoặc thời tiết xấu.
 
 ### Largest anomalies without a known cause
 
-<img src="figures/dashboards/panels/k7-6.png" width="720" alt="Largest anomalies without a known cause">
+<img src="figures/dashboards/panels/k7-5.png" width="720" alt="Largest anomalies without a known cause">
 
 - **Cách đọc:** Ngày lệch mạnh nhưng chưa gán được nguyên nhân.
 - **Điều rút ra:** 17–18/09/2022 là do file TLC thiếu dữ liệu; 03/2020 là COVID; 23/11/2018 và 25/11/2016 là ngày sau Thanksgiving.
 
 ### Demand alerts per day, last 7 full simulated days
 
-<img src="figures/dashboards/panels/k7-7.png" width="720" alt="Demand alerts per day, last 7 full simulated days">
+<img src="figures/dashboards/panels/k7-6.png" width="720" alt="Demand alerts per day, last 7 full simulated days">
 
 - **Cách đọc:** Trên trục là đông hơn thường lệ, dưới trục là vắng hơn.
 - **Điều rút ra:** Đa số cảnh báo là đông hơn.
