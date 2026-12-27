@@ -45,6 +45,39 @@ Replayed as live sources & 09/2023 -- 09/2026 & 136,557,010 & 19.82\% \\ \bottom
 \caption{How the data is split}\label{tab:split}
 \end{table}
 
+Each row is one trip. Table~\ref{tab:fields} lists the 21 fields. The types changed over the years, so every file is converted to one standard schema when it is read.
+
+\begin{table}[H]\centering\footnotesize
+\begin{tabularx}{\linewidth}{l l l Y}
+\toprule
+\textbf{Field} & \textbf{Type in files} & \textbf{Standard type} & \textbf{Meaning} \\ \midrule
+\texttt{VendorID} & int64, int32 & integer & Company that supplied the record \\
+\texttt{tpep\_pickup\_datetime} & timestamp & timestamp & Pickup time, New York time, to the second \\
+\texttt{tpep\_dropoff\_datetime} & timestamp & timestamp & Drop-off time, New York time, to the second \\
+\texttt{passenger\_count} & int64, double & integer & Number of passengers \\
+\texttt{trip\_distance} & double & double & Distance in miles \\
+\texttt{RatecodeID} & int64, double & integer & Rate type: standard, JFK, Newark, negotiated, \ldots \\
+\texttt{store\_and\_fwd\_flag} & string & string & Y if the trip was stored in the taxi before sending \\
+\texttt{PULocationID} & int64, int32 & integer & Pickup taxi zone \\
+\texttt{DOLocationID} & int64, int32 & integer & Drop-off taxi zone \\
+\texttt{payment\_type} & int64 & integer & Code: card, cash, no charge, dispute, \ldots \\ \midrule
+\texttt{fare\_amount} & double & double & Metered fare \\
+\texttt{extra} & double & double & Extra charges such as rush hour and night \\
+\texttt{mta\_tax} & double & double & MTA tax \\
+\texttt{tip\_amount} & double & double & Tip, recorded for card payments only \\
+\texttt{tolls\_amount} & double & double & Tolls paid \\
+\texttt{improvement\_surcharge} & double & double & Improvement surcharge \\
+\texttt{congestion\_surcharge} & null, double & double & Congestion surcharge, in effect from February 2019 \\
+\texttt{airport\_fee} & null, double & double & Airport pickup fee, in effect from 2021 \\
+\texttt{cbd\_congestion\_fee} & double & double & Manhattan congestion zone fee, from January 2025 \\
+\texttt{total\_amount} & double & double & Total charged, without cash tips \\ \midrule
+\texttt{request\_source} & string & string & Short code such as HV0003; meaning not documented in our sources \\ \bottomrule
+\end{tabularx}
+\caption{Fields of a trip record. Amounts are in US dollars}\label{tab:fields}
+\end{table}
+
+Three details matter when reading the files. \texttt{passenger\_count} and \texttt{RatecodeID} are stored as double in 55 of the 129 files; the airport fee is spelled \texttt{Airport\_fee} from February 2023; and the last two fields to be added, \texttt{cbd\_congestion\_fee} and \texttt{request\_source}, exist only in the most recent files (21 and 4 files).
+
 \begin{itemize}
   \item \textbf{Volume:} 9.7~GB of compressed Parquet, 689 million rows.
   \item \textbf{Velocity:} the 20\% part is replayed on a virtual clock that runs faster than real time. The cluster runs it at 40 times speed: one hour of data passes in 1.5 minutes, or about 56 trips per second.
