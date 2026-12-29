@@ -111,7 +111,7 @@ def _map_col(column: Column, mapping: dict[int, str]) -> Column:
     return expr[column]
 
 
-def conform(df: DataFrame) -> DataFrame:
+def conform(df: DataFrame, *extra: str) -> DataFrame:
     """Ép DataFrame có cột chuẩn (thiếu cột nào thì null) về đúng thứ tự và kiểu của BASE_SCHEMA."""
     cols = []
     for field in BASE_SCHEMA.fields:
@@ -119,21 +119,59 @@ def conform(df: DataFrame) -> DataFrame:
             cols.append(F.col(field.name).cast(field.dataType).alias(field.name))
         else:
             cols.append(F.lit(None).cast(field.dataType).alias(field.name))
-    return df.select(*cols)
+    return df.select(*cols, *extra)
 
 
-def read_trip_file(spark: SparkSession, path: str, source: str = SOURCE_HISTORICAL) -> DataFrame:
-    """Đọc **một** file parquet TLC (bất kỳ phiên bản schema nào) và trả về BASE_SCHEMA."""
+def _local_time_flags(raw: DataFrame, lower: dict[str, str]) -> Column:
+    """Phát hiện giờ bị bỏ qua hoặc lặp lại trước khi mất thông tin giờ gốc."""
+    gap, overlap = F.lit(False), F.lit(False)
+    for name in ("tpep_pickup_datetime", "tpep_dropoff_datetime"):
+        actual = lower.get(name)
+        if actual is None or not isinstance(raw.schema[actual].dataType, T.TimestampNTZType):
+            continue
+        local = F.col(actual)
+        instant = local.cast("timestamp_ltz")
+        # Mùa xuân: Spark đẩy giờ không tồn tại sang giờ kế tiếp.
+        gap = gap | (instant.cast("timestamp_ntz") != local)
+        # Mùa thu: Spark chọn lần đầu. Sau 1 giờ thực, đồng hồ lại chỉ cùng giờ.
+        later = instant + F.expr("INTERVAL 1 HOUR")
+        overlap = overlap | (later.cast("timestamp_ntz") == local)
+    return F.array_compact(
+        F.array(F.when(gap, F.lit("dst_gap")), F.when(overlap, F.lit("dst_overlap")))
+    )
+
+
+def read_trip_file(
+    spark: SparkSession,
+    path: str,
+    source: str = SOURCE_HISTORICAL,
+    *,
+    with_time_flags: bool = False,
+) -> DataFrame:
+    """Đọc một file Parquet TLC về BASE_SCHEMA, thêm dq_flags cho B1 nếu bật with_time_flags."""
     raw = spark.read.parquet(path)
     lower = {c.lower(): c for c in raw.columns}
     period = period_of(path)
     cols = []
+    cast_error = F.lit(False)
     for raw_name, name in RAW_TO_CANONICAL.items():
         dtype = CANONICAL_TYPES[name]
         actual = lower.get(raw_name.lower())
         # timestamp_ntz là giờ New York; session timezone = America/New_York nên cast giữ đúng giờ.
         src = F.lit(None) if actual is None else F.col(actual)
-        cols.append(src.cast(dtype).alias(name))
+        value = src.try_cast(dtype) if with_time_flags else src.cast(dtype)
+        if with_time_flags and actual is not None and raw.schema[actual].dataType != dtype:
+            cast_error = cast_error | (src.isNotNull() & value.isNull())
+        cols.append(value.alias(name))
+    if with_time_flags:
+        if spark.conf.get("spark.sql.session.timeZone") != "America/New_York":
+            raise ValueError("DC2 yêu cầu spark.sql.session.timeZone = America/New_York")
+        flags = _local_time_flags(raw, lower)
+        cols.append(
+            F.when(cast_error, F.array_append(flags, "cast_error"))
+            .otherwise(flags)
+            .alias("dq_flags")
+        )
     row = F.col("_metadata.row_index")
     df = raw.select(
         *cols,
@@ -149,7 +187,7 @@ def read_trip_file(spark: SparkSession, path: str, source: str = SOURCE_HISTORIC
         .withColumn("updated_at", F.lit(None).cast("timestamp"))
         .withColumn("ingested_at", F.current_timestamp())
     )
-    return conform(df)
+    return conform(df, "dq_flags") if with_time_flags else conform(df)
 
 
 def add_derived(df: DataFrame) -> DataFrame:

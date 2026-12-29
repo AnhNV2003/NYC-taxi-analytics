@@ -17,11 +17,11 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from spark_session import build_spark_session
-from taxi.cleaning import DEFAULT_RULES_PATH, load_rules
 from taxi.eda.profile import trip_files
 from taxi.es import zones
 from taxi.jobs.b1_silver import prepare
 from taxi.jobs.common import JOB_CONFIGS
+from taxi.rules import DEFAULT_RULES_PATH, load_rules
 from taxi.schema import read_trip_file
 from taxi.storage import GOLD, key, object_store, s3a
 

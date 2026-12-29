@@ -197,21 +197,38 @@ def bronze_periods(s3: fs.S3FileSystem, start: str, end: str) -> dict[str, str]:
 
 
 def process_period(
-    spark: SparkSession, s3: fs.S3FileSystem, period: str, path: str, rules: Rulebook, run_id: str
+    spark: SparkSession,
+    s3: fs.S3FileSystem,
+    period: str,
+    path: str,
+    rules: Rulebook,
+    run_id: str,
+    batch_cutoff: str | None = None,
 ) -> dict:
     started = time.monotonic()
     bronze = parquet_rows(s3, path)
-    df = read_trip_file(spark, "s3a://" + path)
+    df = read_trip_file(spark, "s3a://" + path, with_time_flags=True)
     # persist trước khi tách để không chạy lại window khử trùng cho mỗi đầu ra
     full = with_period(prepare(df, rules), period, run_id).persist(StorageLevel.DISK_ONLY)
     try:
-        silver, quar = write_silver(full, s3, {period: bronze})
+        eligible = full
+        deferred = 0
+        if batch_cutoff:
+            # Dòng hỏng vẫn cần cách ly, kể cả khi không xác định được giờ đón.
+            later = F.col("quarantine_reason").isNull() & (
+                F.col("pickup_datetime") >= F.lit(batch_cutoff).cast("timestamp")
+            )
+            deferred = full.where(later).count()
+            eligible = full.where(~later)
+        silver, quar = write_silver(eligible, s3, {period: bronze - deferred})
     finally:
         full.unpersist()
     return {
         "period": period,
         "source_file": "s3a://" + path,
         "rows_bronze": bronze,
+        "rows_deferred": deferred,
+        "batch_cutoff": batch_cutoff,
         "rows_silver": silver,
         "rows_quarantine": quar,
         "dq_rule_version": rules.version,
@@ -222,7 +239,12 @@ def process_period(
 
 
 def run_historical(
-    spark: SparkSession, start: str, end: str, run_id: str, force: bool = False
+    spark: SparkSession,
+    start: str,
+    end: str,
+    run_id: str,
+    force: bool = False,
+    batch_cutoff: str | None = None,
 ) -> list[dict]:
     s3 = object_store()
     rules = load_rules()
@@ -234,15 +256,27 @@ def run_historical(
         if not force:
             silver, quar = silver_counts(s3, period)
             manifest = read_manifest(s3, period)
-            if is_up_to_date(manifest, rules.version, parquet_rows(s3, path), silver, quar):
+            if (
+                is_up_to_date(manifest, rules.version, parquet_rows(s3, path), silver, quar)
+                and manifest.get("source_file") == "s3a://" + path
+                and (
+                    not batch_cutoff
+                    or (
+                        manifest.get("batch_cutoff")
+                        and datetime.fromisoformat(manifest["batch_cutoff"])
+                        <= datetime.fromisoformat(batch_cutoff)
+                    )
+                )
+            ):
                 print(f"skip {period}: đã có (rule {rules.version})", flush=True)
                 results.append({**manifest, "skipped": True})
                 continue
-        result = process_period(spark, s3, period, path, rules, run_id)
+        result = process_period(spark, s3, period, path, rules, run_id, batch_cutoff)
         write_manifest(s3, period, result)
         print(
             f"{period}: bronze {result['rows_bronze']:,} = silver {result['rows_silver']:,}"
-            f" + quarantine {result['rows_quarantine']:,} ({result['duration_s']}s)",
+            f" + quarantine {result['rows_quarantine']:,} + chờ {result['rows_deferred']:,}"
+            f" ({result['duration_s']}s)",
             flush=True,
         )
         results.append(result)
