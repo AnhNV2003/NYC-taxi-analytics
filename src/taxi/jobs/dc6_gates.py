@@ -274,6 +274,10 @@ def write_report(checks: list[dict], run_id: str, cutoff: str | None) -> dict:
     if issues:
         from elasticsearch import helpers
 
+        # ES ánh xạ period kiểu ngày. Giữ nhãn "crawl" trong Parquet và ID để đối soát.
+        for issue in issues:
+            if issue["check"].startswith("c5."):
+                issue.pop("period")
         helpers.bulk(es, issues)
     return summary
 
