@@ -471,8 +471,10 @@ python -m taxi.jobs.ml_forecast --at 2023-09-02T10:00
 `make train` đọc gold, silver và `reference/` rồi train trên 365 ngày,
 chọn cấu hình trên 182 ngày tiếp theo, chấm holdout trên 92 ngày cuối.
 Model lưu ở `models/lightgbm/<version>/` kèm metrics và phiên bản DC7.
-Job chỉ promote khi WAPE holdout không tệ hơn trung bình 4 tuần ở cả ba
-horizon. DAG `ml_retrain` mặc định train `lightgbm`, có thể đặt `ML_MODEL`.
+Job chỉ promote khi trên cùng holdout, model mới không tệ hơn trung bình
+4 tuần ở cả ba horizon và có WAPE trung bình thấp hơn model đang phục vụ.
+Điểm của model đang phục vụ nằm ở `serving_metrics` trong `meta.json`;
+`--force` bỏ qua điều kiện này. DAG `ml_retrain` mặc định train `lightgbm`, có thể đặt `ML_MODEL`.
 
 O8 dựng feature bằng `taxi.ml.features` như lúc train. Số chuyến của hai
 giờ gần nhất lấy từ `realtime-trips` theo luật công bố của nguồn, không
@@ -489,10 +491,15 @@ holdout lúc train; model hiện tại là 1.5 x 13.96% = 20.9%. Vượt ngưỡ
 
 - ghi cảnh báo vào ES `ml-drift-alerts` (K3 đọc index này);
 - DAG `ml_forecast` kích hoạt `ml_retrain` qua `o6_drift_gate` và `o6_trigger_retrain`, tối đa
-  một lần mỗi 24 giờ ảo cho mỗi model version. Model mới chỉ được promote nếu tốt hơn baseline
-  trên cùng khoảng holdout.
+  một lần mỗi 24 giờ ảo cho mỗi model version. Model mới chỉ được promote nếu tốt hơn cả baseline
+  lẫn model đang phục vụ trên cùng khoảng holdout.
 
-Service `forecast` chạy ngoài Airflow nên chỉ ghi cảnh báo, không tự train lại.
+Service `forecast` chạy ngoài Airflow nên chỉ ghi cảnh báo, không tự train lại và không đụng tới
+`retrain_requested`. Muốn tự train lại thì phải bật DAG `ml_forecast` (mặc định tạm dừng).
+
+Train LightGBM cần ít nhất 6 GB RAM (đo ngày 30/12/2026 trên một máy riêng), còn `MEM_AIRFLOW` trên cụm là 3 GB
+nên `ml_retrain` nhiều khả năng bị OOM ở đó. Khi có cảnh báo, train trên host bằng
+`make train UNTIL=<ngày cutoff của gold>`; không đặt `UNTIL` thì job train lại đúng khoảng dữ liệu cũ.
 
 ## Train thử GBT cho nhu cầu taxi
 

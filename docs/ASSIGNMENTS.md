@@ -524,7 +524,7 @@ cụm zone A6).
   bay / ngoại ô, thị phần hãng → `gold/a1_*`, ES `analytics-trend`.
 
 ### TV5-13 · A7 Tác động chính sách (M)
-- **Làm gì**: difference-in-differences cho phí CBD 2025 (19 zone CBD vs ngoài CBD) và phụ phí 2019 (nội
+- **Làm gì**: difference-in-differences cho phí CBD 2025 (38 zone CBD vs ngoài CBD) và phụ phí 2019 (nội
   Manhattan vs còn lại); kiểm tra xu hướng song song; chỉ số: số chuyến, tốc độ, giá → `gold/a7_policy_did`.
 
 ### TV5-14 · K1 Dashboard thị trường & chính sách (M)

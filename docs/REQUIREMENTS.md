@@ -747,7 +747,7 @@ Giới hạn, ghi rõ trong báo cáo: simulator phát lại dữ liệu lịch 
   cho dashboard.
 
 **A7: Tác động chính sách giá**
-- Phí CBD (2025-01-05): nhóm xử lý = chuyến trong/vào 19 zone CBD; nhóm đối chứng = chuyến ngoài CBD; so
+- Phí CBD (2025-01-05): nhóm xử lý = chuyến đón hoặc trả trong 38 zone CBD (`CBD_ZONES`); nhóm đối chứng = chuyến ngoài CBD; so
   sánh trước/sau, kiểm tra giả định xu hướng song song.
 - Phụ phí congestion (2019-02): chuyến nội Manhattan so với nhóm còn lại.
 - Chỉ số: số chuyến, tốc độ, giá trung bình. EDA v1: tốc độ trong CBD không đổi (7.10 mph), chuyến vào CBD

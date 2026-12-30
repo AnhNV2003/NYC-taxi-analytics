@@ -160,7 +160,7 @@ Dashboard-as-code (`scripts/kibana_sync.py`). Ảnh: `docs/figures/dashboards/`.
 ## 9. Vận hành
 
 - Airflow: `lambda_recompute` (mỗi ngày ảo: B1 → B3 → B4 → đổi alias + dọn realtime), `ml_forecast`
-  (mỗi giờ ảo), `ml_retrain` (trigger tay), `maintenance`.
+  (mỗi giờ ảo), `ml_retrain` (trigger tay hoặc từ `ml_forecast` khi O6 vượt ngưỡng), `maintenance`.
 - `scripts/healthcheck.py`: Kafka ISR, ES, Silo, Spark workers, Airflow, đồng hồ simulator, crawler,
   stream, forecast, `lambda-state`.
 - `conf/cluster.yaml` (cụm tĩnh 3 VM), `scripts/cluster.sh render|push|up|down|status`, `scripts/deploy.sh up|down|status <vai-trò>`; web console (tổng quan, bật/tắt vai trò qua SSH).
@@ -197,7 +197,7 @@ thêm máy thật.
 - A7 chưa có kết quả cho phí CBD 2025; A3 (gian lận) tuỳ chọn chưa làm.
 - Crawler chạy cả 4 nguồn trong 1 container; G3 chỉ replay 1 giờ ảo nên crawler chết > 1 phút thật ở
   60× sẽ mất dữ liệu.
-- Hướng phát triển: Silo phân tán, retrain tự động theo drift, tách crawler theo nguồn, bật security ES.
+- Hướng phát triển: Silo phân tán, đủ RAM để retrain tự động theo drift ngay trên cụm, tách crawler theo nguồn, bật security ES.
 
 ## 12. Đối chiếu nội dung môn học
 

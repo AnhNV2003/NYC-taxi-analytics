@@ -135,7 +135,8 @@ Percentile trên **toàn bộ** dòng (chưa lọc):
 - Dữ liệu có các điểm gãy cấu trúc: phụ phí 2019-02, COVID 2020-03, tăng cước 2022-12, phí CBD 2025-01.
 
 **Tác động chính sách:**
-- Phí CBD (từ 2025-01-05), ngày thường 7–19h, nửa đầu năm, chuyến trong nội vùng CBD (19 zone):
+- Phí CBD (từ 2025-01-05), ngày thường 7–19h, nửa đầu năm, chuyến trong nội vùng CBD (EDA v1 dùng danh sách hẹp
+  19 zone; A7 dùng 38 zone, xem `CBD_ZONES`):
   - Tốc độ **không đổi**: 7.10 mph cả năm 2024 lẫn 2025.
   - Số chuyến tăng từ 2.39 triệu lên 2.53 triệu.
   - Chuyến đi vào CBD từ bên ngoài tăng 10% (3.58 triệu lên 3.95 triệu).

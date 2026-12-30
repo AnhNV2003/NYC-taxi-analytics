@@ -41,7 +41,7 @@ gần nhất (2023-10-06 01:00) và dữ liệu realtime sau cutoff được gi�
 | 2:00–3:15 | Kibana **K0**, rồi `demo.sh raw` | 16 phiên bản schema, 4 định dạng. Đây là JSON lồng nhau (tiền tính bằng cent), XML qua SSE và CSV nén đang chảy vào Kafka. | P2 Variety, P3 |
 | 3:15–4:45 | **K4**, rồi **K2** (refresh 10 s) | 4 crawler, bản ghi hỏng cài sẵn vào DLQ. Khoảng 56 chuyến/giây; số trên K2 đổi mỗi phút thật; độ trễ trung vị khoảng 5 s. | P1 collection và speed, P2 Velocity |
 | 4:45–6:45 | Airflow `lambda_recompute` (run gần nhất), `demo.sh lambda`, **K5** | Trước cutoff phục vụ từ batch, sau cutoff từ realtime. Batch sửa phần lệch khoảng 1% do chuyến bị huỷ tới sau watermark 24 giờ; đó là lý do cần batch layer. | P1 batch, serving, query |
-| 6:45–9:00 | **K3**, `demo.sh dispatch`, graph `ml_forecast` | Dự báo 1–3 giờ cho 263 zone. LightGBM WAPE 13,96% so với baseline 18,59% (MLlib GBT 18,27%); online trên cụm 15,6–15,7% ở những ngày đủ dữ liệu, baseline 25,1%; tuần 1–7/9 là 81,8% vì batch đầu chưa nạp lịch sử. Top 10 zone cần điều xe là quyết định; sai số thực tế vượt ngưỡng thì drift gate tự retrain. | P1 feedback loop, P4 ML |
+| 6:45–9:00 | **K3**, `demo.sh dispatch`, graph `ml_forecast` | Dự báo 1–3 giờ cho 263 zone. LightGBM WAPE 13,96% so với baseline 18,59% (MLlib GBT 18,27%); online trên cụm 15,6–15,7% ở những ngày đủ dữ liệu, baseline 25,1%; tuần 1–7/9 là 81,8% vì batch đầu chưa nạp lịch sử. Top 10 zone cần điều xe là quyết định; sai số thực tế vượt ngưỡng thì hệ thống cảnh báo và xin train lại. | P1 feedback loop, P4 ML |
 | 9:00–10:30 | **K1**, **K6**, (**K7** 15 s) | Số chuyến tháng 8/2023 chỉ bằng 46% tháng 8/2019; 10% số zone chiếm 72% số chuyến. JFK 5 giờ sáng cuối tuần cho $2,74/phút (có khoảng tin cậy 95%). Gian lận phát hiện bằng luật, ngày bất thường bằng z-score. | P4 thống kê |
 | 10:30–13:15 | `demo.sh fault-es`, sau đó `demo.sh fault-kafka` | ES mất 1 node: `yellow`, API và Kibana vẫn chạy, bật lại về `green` (đã đo 32 s). Kafka mất 1 broker: ISR 2 ≥ min ISR 2, producer vẫn ghi, bật lại đủ 3. CAP: cả hai ưu tiên nhất quán khi ghi (Kafka cần 2 ISR; ES mất đa số master thì từ chối ghi), nhưng ES vẫn cho đọc, dữ liệu có thể cũ. Mất 1 Spark worker đã đo: job vẫn xong 72/72 task. | Chịu lỗi, CAP |
 | 13:15–14:00 | K4, panel đối soát C5 | Đối soát với đáp án: 0 thiếu, 0 thừa ở cả 4 nguồn. | Toàn vẹn dữ liệu |
@@ -50,9 +50,11 @@ gần nhất (2023-10-06 01:00) và dữ liệu realtime sau cutoff được gi�
 Nếu bị cắt giờ, bỏ theo thứ tự: K7, panel C5 (chỉ nói số), `fault-kafka`.
 
 **Vòng phản hồi, nói thẳng**: danh sách điều xe là quyết định, nhưng trong giả lập quyết định đó không làm thay đổi
-nhu cầu. Vòng được khép bằng việc chấm sai số thực tế so với dự báo; khi sai số vượt ngưỡng thì retrain, và model mới
-chỉ được dùng nếu tốt hơn. Nếu Airflow chưa có run nào chạy tới `o6_trigger_retrain`, giải thích: bước đó bị bỏ qua
-vì WAPE đang dưới ngưỡng.
+nhu cầu. Vòng được khép bằng việc chấm sai số thực tế so với dự báo; khi sai số vượt ngưỡng thì cảnh báo và xin
+train lại, model mới chỉ được dùng nếu tốt hơn model đang phục vụ. Nếu Airflow chưa có run nào chạy tới
+`o6_trigger_retrain`, xem trước lý do rồi mới nói: DAG `ml_forecast` đang tạm dừng (service `forecast` chỉ cảnh báo),
+hoặc WAPE đang dưới ngưỡng. Đừng nói vòng train lại tự động hoàn toàn khi chưa có run `ml_retrain` thành công trên cụm
+(giới hạn RAM: `docs/README.md`, mục O6).
 
 ## 2. Không làm live
 
@@ -79,7 +81,7 @@ vì WAPE đang dưới ngưỡng.
 ## 4. Câu hỏi hay gặp
 
 1. **Feedback loop nằm ở đâu?** Dự báo → Top 10 điều xe → chấm sai số so với thực tế → `o6_drift_gate` → `ml_retrain`;
-   model mới chỉ dùng khi tốt hơn. Trong giả lập, quyết định điều xe không tác động ngược lên nhu cầu.
+   model mới chỉ dùng khi tốt hơn model đang phục vụ. Trong giả lập, quyết định điều xe không tác động ngược lên nhu cầu.
 2. **Vì sao Lambda mà không phải Kappa? Làm sao không đếm trùng?** Batch tính lại từ bronze bất biến nên sửa được
    lỗi logic và dữ liệu đến muộn. Alias lọc batch `< cutoff`, realtime `≥ cutoff`, đổi bằng một lệnh nguyên khối.
 3. **Có exactly-once không? Mất broker có mất dữ liệu không?** Producer idempotent `acks=all`, RF3, min ISR 2;
