@@ -9,24 +9,27 @@ TARGET = datetime(2023, 9, 10, 12)
 
 
 class FakeES:
-    def __init__(self, asked: int = 0) -> None:
-        self.asked = asked
+    """Đủ `count` theo khoảng giờ và `update` kiểu upsert (gộp trường) như Elasticsearch."""
+
+    def __init__(self) -> None:
         self.docs = {}
 
     def count(self, index, query, ignore_unavailable):
-        return {"count": self.asked}
+        window = query["bool"]["filter"][2]["range"]["window_start"]
+        asked = [d["window_start"] for d in self.docs.values() if d.get("retrain_requested")]
+        return {"count": sum(window["gt"] < at < window["lt"] for at in asked)}
 
-    def index(self, index, id, document):
-        self.docs[id] = document
+    def update(self, index, id, doc, doc_as_upsert, retry_on_conflict):
+        self.docs[id] = {**self.docs.get(id, {}), **doc}
 
 
 def scores(hours: int, wape: float) -> list[dict]:
     return [{"_source": {"mae": wape, "zones": 100, "actual_total": 100.0}} for _ in range(hours)]
 
 
-def run(monkeypatch, hits, es):
+def run(monkeypatch, hits, es, target=TARGET, can_retrain=True):
     monkeypatch.setattr(mf.helpers, "scan", lambda *a, **k: iter(hits))
-    return mf.drift(es, TARGET, META, "now")
+    return mf.drift(es, target, META, "now", can_retrain)
 
 
 def test_rolling_wape_weights_hours_by_volume():
@@ -53,8 +56,26 @@ def test_breach_writes_alert_and_requests_retrain_once(monkeypatch):
     doc = es.docs[f"{TARGET:%Y%m%d%H}-v1"]
     assert doc["retrain_requested"] and doc["model_version"] == "v1"
     # đã xin retrain trong 24 giờ qua: chỉ cảnh báo
-    again = run(monkeypatch, scores(24, 0.5), FakeES(asked=1))
+    again = run(monkeypatch, scores(24, 0.5), es, TARGET + timedelta(hours=1))
     assert again["breach"] and not again["retrain"]
+
+
+@pytest.mark.parametrize("order", [("dag",), ("service", "dag"), ("dag", "service")])
+def test_service_does_not_block_or_repeat_dag_retrain(monkeypatch, order):
+    # service `forecast` và DAG `ml_forecast` cùng chạy: vẫn đúng một lần xin / 24 giờ ảo
+    es, asked = FakeES(), {"dag": 0, "service": 0}
+    for hour in range(24):
+        for who in order:
+            target = TARGET + timedelta(hours=hour)
+            asked[who] += run(monkeypatch, scores(24, 0.5), es, target, who == "dag")["retrain"]
+    assert asked == {"dag": 1, "service": 0}
+    assert len(es.docs) == 24
+
+
+def test_rerun_of_same_hour_repeats_the_request(monkeypatch):
+    es = FakeES()
+    assert run(monkeypatch, scores(24, 0.5), es)["retrain"]
+    assert run(monkeypatch, scores(24, 0.5), es)["retrain"]
 
 
 def test_healthy_model_raises_nothing(monkeypatch):

@@ -261,8 +261,12 @@ def rolling_wape(scores: list[dict]) -> tuple[float | None, int]:
     return (round(err / actual, 4) if actual else None), len(scores)
 
 
-def drift(es, target: datetime, meta: dict, now: str) -> dict | None:
-    """O6: WAPE h+1 trượt 24 giờ ảo của model đang phục vụ; vượt ngưỡng thì ghi cảnh báo."""
+def drift(es, target: datetime, meta: dict, now: str, can_retrain: bool = False) -> dict | None:
+    """O6: WAPE h+1 trượt 24 giờ ảo của model đang phục vụ; vượt ngưỡng thì ghi cảnh báo.
+
+    Chỉ nơi kích hoạt được `ml_retrain` (DAG) mới truyền `can_retrain`. Service `forecast` cập nhật
+    cùng document nhưng không đụng tới `retrain_requested`, nên không chặn hay xoá yêu cầu của DAG.
+    """
     version = meta.get("version")
     lo = target - timedelta(hours=DRIFT_WINDOW_HOURS - 1)
     query = {
@@ -282,36 +286,44 @@ def drift(es, target: datetime, meta: dict, now: str) -> dict | None:
     result = {"wape_24h": wape, "limit": limit, "hours": hours, "breach": wape > limit}
     result["retrain"] = False
     if result["breach"]:
-        recent = {
-            "bool": {
-                "filter": [
-                    {"term": {"model_version": version}},
-                    {"term": {"retrain_requested": True}},
-                    {"range": {"window_start": {"gt": esu.iso_ny(target - timedelta(hours=24))}}},
-                ]
-            }
+        doc = {
+            "window_start": esu.iso_ny(target),
+            "model_name": meta.get("name", meta.get("spec")),
+            "model_version": version,
+            "wape_24h": wape,
+            "limit": limit,
+            "hours": hours,
+            "processed_at": now,
         }
-        asked = es.count(index=DRIFT_INDEX, query=recent, ignore_unavailable=True)["count"]
-        result["retrain"] = asked == 0
-        es.index(
+        if can_retrain:
+            # không tính giờ `target`: task Airflow chạy lại cùng giờ vẫn ra cùng kết quả
+            window = {
+                "gt": esu.iso_ny(target - timedelta(hours=24)),
+                "lt": esu.iso_ny(target),
+            }
+            recent = {
+                "bool": {
+                    "filter": [
+                        {"term": {"model_version": version}},
+                        {"term": {"retrain_requested": True}},
+                        {"range": {"window_start": window}},
+                    ]
+                }
+            }
+            asked = es.count(index=DRIFT_INDEX, query=recent, ignore_unavailable=True)["count"]
+            result["retrain"] = doc["retrain_requested"] = asked == 0
+        es.update(
             index=DRIFT_INDEX,
             id=f"{target:%Y%m%d%H}-{version}",
-            document={
-                "window_start": esu.iso_ny(target),
-                "model_name": meta.get("name", meta.get("spec")),
-                "model_version": version,
-                "wape_24h": wape,
-                "limit": limit,
-                "hours": hours,
-                "retrain_requested": result["retrain"],
-                "processed_at": now,
-            },
+            doc=doc,
+            doc_as_upsert=True,
+            retry_on_conflict=3,
         )
         log.warning("O6: WAPE 24h %.3f > %.3f (model %s)", wape, limit, version)
     return result
 
 
-def step(es, issue: datetime, settle_hours: int) -> dict:
+def step(es, issue: datetime, settle_hours: int, can_retrain: bool = False) -> dict:
     """Một giờ ảo: dự báo từ giờ `issue`, chấm điểm giờ `issue - 1 - settle`."""
     now = datetime.now(UTC).isoformat()
     model, meta = models.current()
@@ -328,7 +340,7 @@ def step(es, issue: datetime, settle_hours: int) -> dict:
     es.indices.refresh(index=FORECAST_INDEX)
     scored = score(es, series, target, now)
     version = docs[0]["model_version"] if docs else meta["version"]
-    watch = drift(es, target, meta, now) if scored else None
+    watch = drift(es, target, meta, now, can_retrain) if scored else None
     return {
         "issue": issue,
         "forecasts": len(docs),

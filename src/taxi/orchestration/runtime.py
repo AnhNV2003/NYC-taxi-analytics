@@ -103,7 +103,7 @@ def forecast(issue):
     es = esu.client()
     esu.ensure_templates(es)
     # True khi O6 xin retrain: DAG dùng để kích hoạt `ml_retrain`
-    watch = step(es, datetime.fromisoformat(issue), 3)["drift"]
+    watch = step(es, datetime.fromisoformat(issue), 3, can_retrain=True)["drift"]
     return bool(watch and watch["retrain"])
 
 
