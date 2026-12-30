@@ -210,3 +210,83 @@ def test_training_windows_match_experiment_split():
     assert split["train"] == (datetime(2021, 12, 1), datetime(2022, 12, 1))
     assert split["selection"] == (datetime(2022, 12, 1), datetime(2023, 6, 1))
     assert split["holdout"] == (datetime(2023, 6, 1), datetime(2023, 9, 1))
+
+
+def wapes(*values):
+    return {f"wape_h{k}": v for k, v in zip(HORIZONS, values, strict=True)}
+
+
+@pytest.mark.parametrize(
+    ("new", "serving", "expected"),
+    [
+        (wapes(0.13, 0.14, 0.14), wapes(0.14, 0.14, 0.15), True),
+        (wapes(0.16, 0.16, 0.16), wapes(0.14, 0.14, 0.15), False),  # hơn baseline, kém model cũ
+        (wapes(0.14, 0.14, 0.15), wapes(0.14, 0.14, 0.15), False),  # ngang nhau thì giữ model cũ
+        (wapes(0.13, 0.13, 0.19), wapes(0.20, 0.20, 0.20), False),  # h+3 kém baseline
+        (wapes(0.16, 0.16, 0.16), None, True),  # chưa có model đang phục vụ
+    ],
+)
+def test_promotion_requires_beating_baseline_and_serving_model(new, serving, expected):
+    from taxi.jobs.ml_train import better
+
+    assert better(new, wapes(0.18, 0.18, 0.18), serving) is expected
+
+
+class Scaled:
+    """Model giả: dự báo = hệ số x nhu cầu thật (WAPE = |1 - hệ số|), cần cột riêng `extra`."""
+
+    name = "scaled"
+    columns = ["extra"]
+
+    def __init__(self, factor=1.0):
+        self.factor = factor
+
+    def fit(self, df, valid=None):
+        return self
+
+    def predict(self, df):
+        assert "extra" in df
+        return self.factor * df[[f"y_h{k}" for k in HORIZONS]].to_numpy()
+
+
+@pytest.mark.parametrize(("factor", "promoted"), [(0.95, True), (0.85, False)])
+def test_train_run_scores_serving_model_on_same_holdout(monkeypatch, factor, promoted):
+    from taxi.jobs import ml_train
+
+    hours = pd.date_range("2021-12-01", "2023-09-01", freq="D", inclusive="left")
+    frame = pd.DataFrame({"zone_id": 1, "hour": hours, "extra": 0.0})
+    for k in HORIZONS:
+        frame[f"y_h{k}"], frame[f"same_hour_4w_h{k}"] = 10.0, 8.0  # baseline WAPE = 20%
+    seen, done = {}, {}
+
+    def build_cache(start, end, columns, folder):
+        seen["columns"] = columns
+        frame[columns].to_parquet(folder / "all.parquet", index=False)
+
+    monkeypatch.setattr(ml_train, "build_cache", build_cache)
+    monkeypatch.setattr(ml_train, "dataset_version", dict)
+    monkeypatch.setattr(
+        ml_train, "read_gold_manifest", lambda: {"batch_cutoff": "2023-09-01T00:00:00"}
+    )
+    monkeypatch.setattr(models, "resolve", lambda spec: Scaled(factor))
+    monkeypatch.setattr(models, "current", lambda: (Scaled(0.9), {"version": "old"}))
+    monkeypatch.setattr(models, "save", lambda model, meta: done.update(meta=meta) or "new")
+    monkeypatch.setattr(models, "promote", lambda *a: done.update(promoted=a))
+
+    out = ml_train.run("scaled", datetime(2023, 9, 1))
+    assert "extra" in seen["columns"]
+    assert out["serving_version"] == "old" and out["serving_metrics"]["wape_h1"] == 0.1
+    assert out["promoted"] is promoted and done["meta"]["promoted"] is promoted
+    assert ("promoted" in done) is promoted
+
+
+def test_unusable_serving_model_does_not_block_promotion():
+    from taxi.jobs.ml_train import evaluate_serving
+
+    class Broken:
+        def predict(self, df):
+            raise KeyError("zone_vis_1h")
+
+    frame = pd.DataFrame({f"y_h{k}": [1.0] for k in HORIZONS})
+    assert evaluate_serving(Broken(), {"version": "v1"}, frame) is None
+    assert evaluate_serving(models.SameHourBaseline(), models.FALLBACK, frame) is None

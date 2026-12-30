@@ -3,7 +3,7 @@
 Cắm model mới: viết class có `name`, `fit(df, valid)`, `predict(df) -> ndarray (n, len(HORIZONS))`
 (df là bảng feature của `taxi.ml.features.build_features`), rồi chạy
 `python -m taxi.jobs.ml_train --model my_pkg.my_module:MyModel`. Model chỉ được promote khi
-WAPE trên tập holdout không tệ hơn baseline ở mọi horizon.
+WAPE trên tập holdout không tệ hơn baseline ở mọi horizon và tốt hơn model đang phục vụ.
 """
 
 from __future__ import annotations
